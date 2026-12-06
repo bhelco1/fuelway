@@ -18,7 +18,7 @@ function createBridge({ storage, geolocation, planFullTrip, testKey, createTileS
     platform: 'phone',
     async getSettings() {
       const own = savedKey(), k = getKey();
-      let lastInputs = null;
+      let lastInputs;
       try { lastInputs = JSON.parse(store.get('fuelway.lastInputs') || 'null'); } catch { lastInputs = null; }
       return { hasKey: !!k, builtIn: !own && !!k, keyHint: own ? '••••' + own.slice(-4) : '', lastInputs };
     },
