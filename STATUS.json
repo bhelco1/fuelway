@@ -46,7 +46,7 @@
       "status": "todo"
     }
   ],
-  "now": "Weather is done and checked on a real key (B0-B6). Small fixes next, then Stops along the way (Phase C).",
+  "now": "Stops along the way: planner and search done (C1, C2; 96 tests). Building the Add a stop box (C3).",
   "next": [
     "B5-B6: the sentence, balloons and route colouring, play the drive, real-key check",
     "Then stops along the way (Phase C)",
