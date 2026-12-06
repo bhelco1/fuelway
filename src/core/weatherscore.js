@@ -19,6 +19,11 @@
 //       condition: 'Light snow',       // weatherCondition.description.text, the provider's word (display only, not scored)
 //       tempF: 31,                     // temperature.degrees in °F (display only, not scored)
 //     }],
+//     alerts: [{                       // active NWS alerts at the point (row B4); [] when none, null when they
+//       event: 'Winter Storm Warning', //   couldn't be checked. event: the NWS event name
+//       start: '2026-12-07T10:00:00Z', // ISO UTC, inclusive: onset, else effective
+//       end: '2026-12-08T06:00:00Z',   // ISO UTC, exclusive: ends, else expires
+//     }],                              // Cancel messages and any status but Actual are left out by weather.js.
 //   }
 // A missing (null or undefined) field triggers nothing.
 
@@ -43,9 +48,19 @@ const THRESHOLDS = [
   { level: 'some', value: h => h.gustMph, min: 35, label: h => `Wind gusts ${Math.round(h.gustMph)} mph` },
   { level: 'some', value: h => h.visibilityMiles, under: 1, label: () => 'Low visibility' },
   { level: 'some', value: h => h.thunderPercent, min: 40, label: () => 'Thunderstorms' },
-  // Row B4 adds the NWS rows here: an active warning for winter storm, blizzard, ice storm or high wind → postpone;
-  // any active NWS advisory → some. Not implemented yet.
 ];
+
+// The NWS rows (row B4): an alert active at the arrival instant scores by its event name, the first row that matches.
+// Any other event (watches, statements, outlooks) is ignored. Names as NWS lists them (docs/weather-api-notes.md, 3).
+const NWS_ALERTS = [
+  { level: 'postpone', events: ['Winter Storm Warning', 'Blizzard Warning', 'Ice Storm Warning', 'High Wind Warning'] },
+  { level: 'some', suffix: ' Warning' },
+  { level: 'some', suffix: ' Advisory' },
+];
+const alertLevel = event => {
+  const row = NWS_ALERTS.find(r => (r.events ? r.events.includes(event) : typeof event === 'string' && event.endsWith(r.suffix)));
+  return row ? row.level : null;
+};
 
 const RANK = { clear: 0, unknown: 1, some: 2, postpone: 3 };
 const matches = (row, h) => {
@@ -55,13 +70,27 @@ const matches = (row, h) => {
 };
 
 // Level for one forecast hour, at a point that is dark or not at arrival. null hour → unknown.
-function scoreHour(hour, dark) {
+function forecastLevel(hour, dark) {
   if (!hour) return { level: 'unknown', condition: null };
   const hits = THRESHOLDS.filter(r => matches(r, hour));
   const row = hits.find(r => r.level === 'postpone') || (dark && hits.find(r => r.postponeAfterDark)) || hits[0];
   if (!row) return { level: 'clear', condition: null };
   return { level: row.level === 'some' && dark && row.postponeAfterDark ? 'postpone' : row.level, condition: row.label(hour) };
 }
+
+// The forecast's level, raised (never lowered) by the worst of the NWS alerts active then; the alert is named only when
+// it raised the level.
+function scoreHour(hour, dark, alerts = []) {
+  const scored = forecastLevel(hour, dark);
+  for (const a of alerts) {
+    const level = alertLevel(a.event);
+    if (level && RANK[level] > RANK[scored.level]) Object.assign(scored, { level, condition: a.event });
+  }
+  return scored;
+}
+
+// The alerts whose [start, end) holds the instant.
+const alertsAt = (forecast, ms) => (forecast.alerts || []).filter(a => Date.parse(a.start) <= ms && ms < Date.parse(a.end));
 
 // The forecast hour whose [start, end) holds the instant; null when the forecast doesn't reach it.
 const hourAt = (forecast, ms) => forecast.hours.find(h => Date.parse(h.start) <= ms && ms < Date.parse(h.end)) || null;
@@ -76,7 +105,7 @@ function scoreDeparture(points, departure) {
   const timed = atDeparture(points, departure).map((p, i) => {
     const fc = p.forecast, hour = fc ? hourAt(fc, p.arrival) : null;
     const timeZone = fc ? fc.timeZone : null;
-    return { ...p, ...scoreHour(hour, p.dark), tempF: hour ? hour.tempF ?? null : null, conditionWord: hour ? hour.condition ?? null : null,
+    return { ...p, ...scoreHour(hour, p.dark, fc ? alertsAt(fc, p.arrival) : []), tempF: hour ? hour.tempF ?? null : null, conditionWord: hour ? hour.condition ?? null : null,
       timeZone, localTime: timeZone ? formatTime(p.arrival, timeZone) : null, place: placeLabel(points, i) };
   });
   const top = timed.reduce((a, p) => (RANK[p.level] > RANK[a.level] ? p : a), timed[0]);
@@ -179,12 +208,13 @@ function candidateDepartures(points, now) {
   return { departures };
 }
 
-// Stretches of route whose forecasts failed, as mile ranges; neighbouring failed points merge into one.
-function missingStretches(points) {
+// Stretches of route whose forecasts failed (or, given `has`, that lack something else), as mile ranges; neighbouring
+// points that lack it merge into one.
+function missingStretches(points, has = p => p.forecast) {
   const out = [];
   points.forEach((p, i) => {
-    if (p.forecast) return;
-    if (i > 0 && !points[i - 1].forecast) out[out.length - 1].toMile = p.mile;
+    if (has(p)) return;
+    if (i > 0 && !has(points[i - 1])) out[out.length - 1].toMile = p.mile;
     else out.push({ fromMile: p.mile, toMile: p.mile });
   });
   return out;
@@ -211,4 +241,4 @@ function weatherWindow(points, { now }) {
   return { status: 'ok', candidates, defaultDeparture: candidates.length ? candidates[0].departure : null, missing };
 }
 
-module.exports = { THRESHOLDS, SNOW_ICE, RAIN, scoreHour, scoreDeparture, betterDeparture, sentence, switchLabel, zonedTimeToUtc, candidateDepartures, weatherWindow };
+module.exports = { THRESHOLDS, NWS_ALERTS, SNOW_ICE, RAIN, scoreHour, scoreDeparture, betterDeparture, sentence, switchLabel, zonedTimeToUtc, candidateDepartures, weatherWindow, missingStretches };

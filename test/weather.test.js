@@ -8,7 +8,7 @@ const { planFullTrip } = require('../src/core/trip');
 const { buildTimeline } = require('../src/core/timeline');
 const { createBridge } = require('../mobile/bridge-core');
 const { INPUT, fakeGoogle } = require('./fake-google');
-const { fakeWeather, pagesAt } = require('./fake-weather');
+const { fakeWeather, pagesAt, nwsAlert } = require('./fake-weather');
 
 const HOUR = 3600000, MIN = 60000;
 // Mon 7 Dec 2026, 5:20 am in Denver (MST, UTC-7). The last candidate departure is Fri 11 Dec, 6 pm MST = 12 Dec 01:00 UTC.
@@ -21,6 +21,8 @@ const tripOnce = planFullTrip(INPUT, { apiKey: 'k', fetchImpl: fakeGoogle({ upda
 const planned = async () => structuredClone(await tripOnce);
 const run = (trip, fake, opts = {}) => weatherFor(trip, { apiKey: 'KEY', fetchImpl: fake.fetchImpl, now: NOW, sleep: noSleep, cache: createForecastCache(), ...opts });
 const locations = calls => [...new Set(calls.pages.map(p => `${p.lat},${p.lng}`))];
+const nwsPoints = calls => calls.nws.map(c => new URL(c.url).searchParams.get('point'));
+const USER_AGENT = 'Fuelway (github.com/bhelco1/fuelway)';
 const nudge = (trip, d) => {
   const move = o => ({ ...o, lat: o.lat + d, lng: o.lng + d });
   return { ...trip, from: move(trip.from), to: move(trip.to), stops: trip.stops.map(move), points: trip.points.map(([a, b]) => [a + d, b + d]) };
@@ -82,14 +84,23 @@ test('weather: call budget: ≤ 30 points, one chain per point, ≤ 6 at a time,
   }
   assert.equal(fake.calls.urls.length, 5 + (chains.length - 1) * 6);
   assert.ok(fake.calls.maxInFlight <= 6, `${fake.calls.maxInFlight} requests at once`);
+  // NWS alerts: one request per point, beside its forecast, ≤ 6 at a time; the Google key never goes to NWS.
+  assert.deepEqual(nwsPoints(fake.calls).sort(), [...chains].sort(), 'one alerts request per point');
+  assert.ok(fake.calls.nwsMaxInFlight <= 6, `${fake.calls.nwsMaxInFlight} alerts requests at once`);
+  for (const c of fake.calls.nws) {
+    assert.equal(c.headers['User-Agent'], USER_AGENT);
+    assert.ok(!new URL(c.url).searchParams.has('key') && !JSON.stringify(c).includes('KEY'), `the key went to NWS: ${JSON.stringify(c)}`);
+  }
 
   const again = fakeWeather({ now: NOW + 29 * MIN });
   await run(trip, again, { cache, now: NOW + 29 * MIN });
   await run(nudge(trip, 0.0004), again, { cache, now: NOW + 29 * MIN });
   assert.equal(again.calls.urls.length, 0, 'within 30 minutes, the same or nearly the same points ask nothing');
+  assert.equal(again.calls.nws.length, 0, 'alerts are cached with the forecasts');
   const later = fakeWeather({ now: NOW + 31 * MIN });
   const fresh = await run(trip, later, { cache, now: NOW + 31 * MIN });
   assert.deepEqual(locations(later.calls), chains, 'after 30 minutes every point is fetched again');
+  assert.deepEqual(nwsPoints(later.calls).sort(), [...chains].sort(), 'and its alerts');
   assert.equal(fresh.status, 'ok');
 });
 
@@ -126,6 +137,7 @@ test('weather: with the weather switch off nothing is fetched', async () => {
   assert.equal(off.status, 'off');
   assert.deepEqual(off, { status: 'off' });
   assert.equal(fake.calls.urls.length, 0);
+  assert.equal(fake.calls.nws.length, 0, 'NWS is not asked either');
 });
 
 test('weather: the phone bridge fetches with the saved key, returns the result without it, and reports errors plainly', async () => {
@@ -150,4 +162,59 @@ test('weather: the phone bridge fetches with the saved key, returns the result w
   const broken = await phone.weatherFor(null);
   assert.equal(broken.ok, false);
   assert.equal(typeof broken.error, 'string');
+});
+
+test('weather: NWS alerts join each point\'s forecast: Cancel and non-Actual dropped, onset before effective, ends else expires; they change the level', async () => {
+  const trip = await planned();
+  // Candidates at the start, Mon 7 Dec MST: 6 am = 13:00Z, 9 am = 16:00Z, noon = 19:00Z, 3 pm = 22:00Z.
+  const atStart = q => q.lat === START.lat && q.lng === START.lng;
+  const fake = fakeWeather({ now: NOW, alerts: q => (atStart(q) ? [
+    nwsAlert('Winter Storm Warning', { onset: '2026-12-07T09:00:00-07:00', ends: null, expires: '2026-12-07T12:00:00-07:00' }),
+    nwsAlert('Wind Advisory', { onset: null, effective: '2026-12-07T05:00:00-07:00', ends: '2026-12-07T08:00:00-07:00', expires: '2026-12-08T00:00:00-07:00' }),
+    nwsAlert('Blizzard Warning', { messageType: 'Cancel' }),
+    nwsAlert('Ice Storm Warning', { status: 'Test' }),
+    nwsAlert('High Wind Watch', {}),
+  ] : []) });
+  const result = await run(trip, fake);
+  assert.equal(result.status, 'ok');
+  assert.deepEqual(result.points[0].forecast.alerts, [
+    { event: 'Winter Storm Warning', start: '2026-12-07T16:00:00.000Z', end: '2026-12-07T19:00:00.000Z' },
+    { event: 'Wind Advisory', start: '2026-12-07T12:00:00.000Z', end: '2026-12-07T15:00:00.000Z' },
+    { event: 'High Wind Watch', start: '2026-12-07T07:00:00.000Z', end: '2026-12-09T07:00:00.000Z' },
+  ]);
+  assert.ok(result.points.slice(1).every(p => p.forecast && Array.isArray(p.forecast.alerts) && p.forecast.alerts.length === 0));
+  const at = iso => result.candidates.find(c => c.departure === Date.parse(iso));
+  const levels = ['13', '16', '19', '22'].map(h => at(`2026-12-07T${h}:00:00Z`).level);
+  assert.deepEqual(levels, ['some', 'postpone', 'clear', 'clear'], '6 am advisory; 9 am warning; noon both over; Cancel, Test and the watch never count');
+  assert.equal(at('2026-12-07T16:00:00Z').sentence.split('.')[0], 'Winter Storm Warning near Provo, UT around 9:00 am');
+  assert.deepEqual([result.alertsMissing, result.alertsNote], [[], null]);
+});
+
+test('weather: an NWS failure leaves the forecast scoring and adds a note; a 4xx (outside NWS\'s area) is no alerts and no note; 429 and 5xx retried once after 5 s', async () => {
+  const trip = await planned();
+  const points = buildTimeline(trip);
+  const near = p => q => Math.abs(q.lat - p.lat) < 0.006 && Math.abs(q.lng - p.lng) < 0.006;
+  const fail = { 1: (_q, n) => (n === 0 ? 429 : null), 3: () => 503, 4: () => 'network', 5: () => 404, 7: () => 'garbage' };
+  const which = q => Object.keys(fail).find(i => near(points[i])(q));
+  const sleeps = [];
+  const fake = fakeWeather({ now: NOW, weather: q => (near(points[3])(q) ? { gustMph: 40 } : {}),
+    alerts: q => (near(points[1])(q) ? [nwsAlert('Wind Advisory')] : []),
+    alertsFail: (q, n) => (which(q) ? fail[which(q)](q, n) : null) });
+  const result = await run(trip, fake, { sleep: async ms => { sleeps.push(ms); } });
+  assert.equal(result.status, 'ok');
+  assert.deepEqual(result.missing, [], 'every forecast arrived');
+  assert.deepEqual(result.points.map(p => p.forecast.alerts === null), points.map((_, i) => [3, 4, 7].includes(i)));
+  assert.deepEqual(result.points[5].forecast.alerts, [], '404: no alerts available here');
+  assert.deepEqual(result.points[1].forecast.alerts.map(a => a.event), ['Wind Advisory'], 'a 429 is retried and the retry counts');
+  assert.ok(result.candidates.every(c => c.points[3].level === 'some' && c.points[3].condition === 'Wind gusts 40 mph'), 'scored on its forecast alone');
+  const r = m => Math.round(m);
+  assert.deepEqual(result.alertsMissing, [{ fromMile: points[3].mile, toMile: points[4].mile }, { fromMile: points[7].mile, toMile: points[7].mile }]);
+  assert.equal(result.alertsNote, `Weather Service warnings couldn't be checked between mile ${r(points[3].mile)} and ${r(points[4].mile)}, at mile ${r(points[7].mile)}.`);
+  const tries = i => fake.calls.nws.filter(c => { const [lat, lng] = new URL(c.url).searchParams.get('point').split(',').map(Number); return near(points[i])({ lat, lng }); }).length;
+  assert.deepEqual([1, 3, 4, 5, 7].map(tries), [2, 2, 1, 1, 1], 'one retry on 429 or 5xx only');
+  assert.deepEqual(sleeps, [5000, 5000], 'NWS asks for about 5 s before a retry');
+
+  const abroad = await run(trip, fakeWeather({ now: NOW, alertsFail: () => 400 }));
+  assert.deepEqual([abroad.status, abroad.alertsMissing, abroad.alertsNote], ['ok', [], null]);
+  assert.ok(abroad.points.every(p => Array.isArray(p.forecast.alerts) && p.forecast.alerts.length === 0));
 });
