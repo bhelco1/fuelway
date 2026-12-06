@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fuelway trip with weather on the map</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#f5f5ed;color:#183b36;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+a{color:#216451}a:hover{color:#183b36}
+button{font:inherit;cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #8eb9a4;outline-offset:2px}
+input[type=range]{accent-color:#216451}
+</style>
+</helmet>
+<div style="max-width: 1280px; margin: 0 auto; padding: 0 0 40px">
+<header style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; padding: 18px 32px; background: #fffefa; border-bottom: 1px solid #dde4dc">
+<div style="font-size: 24px; font-weight: 800; letter-spacing: -1px">fuelway</div>
+<div style="font-size: 14px; color: #536660">Provo, UT → Albany, OR · 880 mi · 21.4 gal tank · 18 MPG</div>
+<div style="font-size: 12px; padding: 6px 12px; border-radius: 20px; background: #eaf0df; border: 1px solid #cbd9c8">Mockup · made-up data</div>
+</header>
+
+<main style="padding: 28px 32px">
+<section style="background: #fffefa; border: 1px solid #dde4dc; border-radius: 18px; padding: 24px; display: flex; flex-direction: column; gap: 18px">
+
+<div style="display: flex; flex-wrap: wrap; gap: 16px; justify-content: space-between; align-items: flex-end">
+<div style="flex: 999 1 360px; min-width: 0">
+<h1 style="margin: 0; font: 500 30px Georgia, serif; letter-spacing: -0.8px">Provo to Albany</h1>
+<p style="margin: 6px 0 0; font-size: 14px; color: #536660; line-height: 1.5">Your usual trip plan. The weather is the forecast for each place at the time you get there.</p>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end">
+<div><label for="depday" style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 6px">Leave on</label>
+<select id="depday" value="{{dayVal}}" onChange="{{setDay}}" style="min-height: 44px; padding: 10px; border: 1px solid #cfd9d2; border-radius: 8px; font-size: 16px; color: #183b36; background: #fff">
+<option value="0">Sat Dec 12</option><option value="1">Sun Dec 13</option><option value="2">Mon Dec 14</option><option value="3">Tue Dec 15</option><option value="4">Wed Dec 16</option>
+</select></div>
+<div><label for="deptime" style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 6px">At</label>
+<select id="deptime" value="{{slotVal}}" onChange="{{setSlot}}" style="min-height: 44px; padding: 10px; border: 1px solid #cfd9d2; border-radius: 8px; font-size: 16px; color: #183b36; background: #fff">
+<option value="0">6:00 am</option><option value="1">9:00 am</option><option value="2">Noon</option><option value="3">3:00 pm</option><option value="4">6:00 pm</option>
+</select></div>
+</div>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between; background: #183b36; color: #fff; border-radius: 13px; padding: 18px 20px">
+<div style="flex: 999 1 420px; min-width: 0">
+<div style="font-size: 12px; letter-spacing: 1.5px; color: #c0d4c4">LEAVING {{depLabel}} · ARRIVING {{arrLabel}}</div>
+<div style="font-size: 20px; font-weight: 600; margin-top: 6px; line-height: 1.35">{{verdict}}</div>
+</div>
+<sc-if value="{{showBest}}" hint-placeholder-val="{{ false }}">
+<button type="button" onClick="{{useBest}}" style="min-height: 44px; padding: 10px 16px; border-radius: 8px; border: 0; background: #fffefa; color: #183b36; font-weight: 700">{{bestText}}</button>
+</sc-if>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px">
+<div style="border: 1px solid #dde4dc; border-radius: 12px; padding: 14px 16px"><div style="font-size: 11px; letter-spacing: 1.2px; color: #536660">DRIVING DISTANCE</div><div style="font-size: 24px; font-weight: 700; margin-top: 4px">880 mi</div></div>
+<div style="border: 1px solid #dde4dc; border-radius: 12px; padding: 14px 16px"><div style="font-size: 11px; letter-spacing: 1.2px; color: #536660">TOTAL TIME</div><div style="font-size: 24px; font-weight: 700; margin-top: 4px">15h 12m</div></div>
+<div style="border: 1px solid #dde4dc; border-radius: 12px; padding: 14px 16px"><div style="font-size: 11px; letter-spacing: 1.2px; color: #536660">FUEL STOPS</div><div style="font-size: 24px; font-weight: 700; margin-top: 4px">2</div></div>
+<div style="border: 1px solid #216451; border-radius: 12px; padding: 14px 16px; background: #216451; color: #fff"><div style="font-size: 11px; letter-spacing: 1.2px; color: #d6e6dc">COST AT THE PUMP</div><div style="font-size: 24px; font-weight: 700; margin-top: 4px">$163.40</div></div>
+</div>
+
+<div style="position: relative; width: 100%; aspect-ratio: 1000 / 630; border-radius: 13px; border: 1px solid #dde4dc; background: #eef0e4">
+<svg viewBox="0 0 1000 630" role="img" aria-label="Simplified map of the route from Provo, Utah to Albany, Oregon" style="position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 13px">
+<path d="M0 0 L79 0 L75 188 L55 357 L68 630 L0 630 Z" style="fill: #cfe0e3"></path>
+<path d="M89 33 L164 94 L275 94 L425 63 L567 56 L1000 56" style="fill: none; stroke: #c3ccbf; stroke-width: 2"></path>
+<path d="M68 433 L560 433 M764 433 L969 433 M764 433 L764 630 M969 0 L969 630 M559 0 L567 56 L560 226 L560 433 M560 433 L764 433" style="fill: none; stroke: #c3ccbf; stroke-width: 2"></path>
+<ellipse cx="868" cy="512" rx="16" ry="30" style="fill: #cfe0e3"></ellipse>
+<text x="250" y="300" style="font-size: 20px; letter-spacing: 6px; fill: #5f6d64">OREGON</text>
+<text x="640" y="170" style="font-size: 20px; letter-spacing: 6px; fill: #5f6d64">IDAHO</text>
+<text x="820" y="610" style="font-size: 20px; letter-spacing: 6px; fill: #5f6d64">UTAH</text>
+<text x="600" y="560" style="font-size: 20px; letter-spacing: 6px; fill: #5f6d64">NEVADA</text>
+<text x="240" y="36" style="font-size: 20px; letter-spacing: 6px; fill: #5f6d64">WASHINGTON</text>
+<path d="{{dAll}}" style="fill: none; stroke: #fffefa; stroke-width: 13; stroke-linecap: round; stroke-linejoin: round"></path>
+<path d="{{dClear}}" style="fill: none; stroke: #3f7f6b; stroke-width: 6; stroke-linecap: round; stroke-linejoin: round"></path>
+<path d="{{dSome}}" style="fill: none; stroke: #e9a23b; stroke-width: 11; stroke-linecap: round; stroke-linejoin: round"></path>
+<path d="{{dBad}}" style="fill: none; stroke: #7a2e1f; stroke-width: 11; stroke-linecap: round; stroke-linejoin: round"></path>
+<path d="{{dBad}}" style="fill: none; stroke: #ffffff; stroke-width: 2; stroke-dasharray: 5 7"></path>
+<circle cx="927" cy="599" r="8" style="fill: #183b36"></circle>
+<circle cx="143" cy="184" r="8" style="fill: #183b36"></circle>
+<circle cx="651" cy="326" r="7" style="fill: #fffefa; stroke: #183b36; stroke-width: 3"></circle>
+<circle cx="377" cy="71" r="7" style="fill: #fffefa; stroke: #183b36; stroke-width: 3"></circle>
+<text x="912" y="604" style="font-size: 16px; font-weight: 700; fill: #183b36; text-anchor: end">Provo</text>
+<text x="128" y="212" style="font-size: 16px; font-weight: 700; fill: #183b36; text-anchor: end">Albany</text>
+<text x="666" y="350" style="font-size: 14px; fill: #183b36">Mountain Home · fuel</text>
+<text x="377" y="52" style="font-size: 14px; fill: #183b36; text-anchor: middle">Boardman · fuel</text>
+<text x="800" y="378" style="font-size: 14px; fill: #183b36">Burley</text>
+<text x="632" y="276" style="font-size: 14px; fill: #183b36">Boise</text>
+<text x="521" y="184" style="font-size: 14px; fill: #183b36">Baker City</text>
+<text x="173" y="88" style="font-size: 14px; fill: #183b36; text-anchor: middle">Portland</text>
+</svg>
+
+<div aria-hidden="true" style="position: absolute; z-index: 1; left: {{carLeft}}; top: {{carTop}}; transform: translate(-50%, -50%); width: 38px; height: 38px; border-radius: 50%; background: #183b36; border: 3px solid #fffefa; box-shadow: 0 2px 8px rgba(24,59,54,0.35); display: flex; align-items: center; justify-content: center; color: #fff">
+<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" style="stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><path d="M3 14l1.6-4.6A2 2 0 0 1 6.5 8h11a2 2 0 0 1 1.9 1.4L21 14v4H3z"></path><circle cx="7.5" cy="18" r="1.6"></circle><circle cx="16.5" cy="18" r="1.6"></circle></svg>
+</div>
+
+<sc-if value="{{driving}}" hint-placeholder-val="{{ false }}">
+<div role="status" style="position: absolute; z-index: 2; left: {{bubLeft}}; top: {{carTop}}; transform: {{bubShift}}; width: 210px; box-sizing: border-box; padding: 12px 14px; border-radius: 14px; background: #fffefa; border: 2px solid {{bubBorder}}; box-shadow: 0 6px 18px rgba(24,59,54,0.22)">
+<div style="font-size: 11px; font-weight: 700; letter-spacing: 1.2px; color: #536660">{{bubTime}}</div>
+<div style="display: flex; align-items: center; gap: 10px; margin-top: 6px">
+<div style="width: 40px; height: 40px; flex: none; border-radius: 10px; background: {{bubBg}}; color: {{bubFg}}; display: flex; align-items: center; justify-content: center">
+<sc-if value="{{icSun}}" hint-placeholder-val="{{ true }}">
+<svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" style="stroke-width: 2; stroke-linecap: round"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path></svg>
+</sc-if>
+<sc-if value="{{icMoon}}" hint-placeholder-val="{{ false }}">
+<svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" style="stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"></path></svg>
+</sc-if>
+<sc-if value="{{icRain}}" hint-placeholder-val="{{ false }}">
+<svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" style="stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><path d="M7 15a4 4 0 0 1 .5-8 5 5 0 0 1 9.6 1.2A3.5 3.5 0 0 1 17 15z"></path><path d="M8 18l-1 3M12 18l-1 3M16 18l-1 3"></path></svg>
+</sc-if>
+<sc-if value="{{icSnow}}" hint-placeholder-val="{{ false }}">
+<svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" style="stroke-width: 2; stroke-linecap: round"><path d="M12 2v20M3.3 7l17.4 10M20.7 7L3.3 17M9.5 3.5L12 6l2.5-2.5M9.5 20.5L12 18l2.5 2.5"></path></svg>
+</sc-if>
+<sc-if value="{{icWind}}" hint-placeholder-val="{{ false }}">
+<svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" style="stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><path d="M3 9h10a3 3 0 1 0-3-3M3 13h15a3 3 0 1 1-3 3M3 17h7"></path></svg>
+</sc-if>
+<sc-if value="{{icFog}}" hint-placeholder-val="{{ false }}">
+<svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" style="stroke-width: 2; stroke-linecap: round"><path d="M4 8h16M4 12h12M8 16h12M4 20h9"></path></svg>
+</sc-if>
+</div>
+<div style="min-width: 0">
+<div style="font-size: 18px; font-weight: 700; line-height: 1.2">{{bubCond}}</div>
+<div style="font-size: 13px; color: #536660; margin-top: 2px">{{bubTemp}}</div>
+</div>
+</div>
+<div style="font-size: 13px; margin-top: 8px; line-height: 1.4">{{bubPlace}}</div>
+</div>
+</sc-if>
+<sc-for list="{{stops}}" as="w" hint-placeholder-count="4">
+<div style="position: absolute; opacity: {{stopOpacity}}; left: {{w.left}}; top: {{w.top}}; transform: {{w.shift}}; width: 128px; box-sizing: border-box; padding: 8px 10px; border-radius: 12px; background: #fffefa; border: 2px solid {{w.border}}; box-shadow: 0 4px 12px rgba(24,59,54,0.2)">
+<div style="font-size: 13px; font-weight: 700; line-height: 1.2">{{w.name}}</div>
+<div style="font-size: 12px; color: #536660; margin-top: 2px; font-variant-numeric: tabular-nums">{{w.time}}</div>
+<div style="display: flex; align-items: center; gap: 8px; margin-top: 6px">
+<div style="width: 30px; height: 30px; flex: none; border-radius: 8px; background: {{w.bg}}; color: {{w.fg}}; display: flex; align-items: center; justify-content: center">
+<sc-if value="{{w.icSun}}" hint-placeholder-val="{{ true }}">
+<svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" style="stroke-width: 2; stroke-linecap: round"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path></svg>
+</sc-if>
+<sc-if value="{{w.icMoon}}" hint-placeholder-val="{{ false }}">
+<svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" style="stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"></path></svg>
+</sc-if>
+<sc-if value="{{w.icRain}}" hint-placeholder-val="{{ false }}">
+<svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" style="stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><path d="M7 15a4 4 0 0 1 .5-8 5 5 0 0 1 9.6 1.2A3.5 3.5 0 0 1 17 15z"></path><path d="M8 18l-1 3M12 18l-1 3M16 18l-1 3"></path></svg>
+</sc-if>
+<sc-if value="{{w.icSnow}}" hint-placeholder-val="{{ false }}">
+<svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" style="stroke-width: 2; stroke-linecap: round"><path d="M12 2v20M3.3 7l17.4 10M20.7 7L3.3 17M9.5 3.5L12 6l2.5-2.5M9.5 20.5L12 18l2.5 2.5"></path></svg>
+</sc-if>
+<sc-if value="{{w.icWind}}" hint-placeholder-val="{{ false }}">
+<svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" style="stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><path d="M3 9h10a3 3 0 1 0-3-3M3 13h15a3 3 0 1 1-3 3M3 17h7"></path></svg>
+</sc-if>
+<sc-if value="{{w.icFog}}" hint-placeholder-val="{{ false }}">
+<svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" style="stroke-width: 2; stroke-linecap: round"><path d="M4 8h16M4 12h12M8 16h12M4 20h9"></path></svg>
+</sc-if>
+</div>
+<div style="font-size: 13px; font-weight: 700; line-height: 1.2">{{w.cond}}<div style="font-weight: 400; color: #536660">{{w.temp}}</div></div>
+</div>
+</div>
+</sc-for>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center">
+<button type="button" onClick="{{togglePlay}}" style="min-height: 46px; min-width: 120px; padding: 10px 20px; border: 0; border-radius: 8px; background: #216451; color: #fff; font-weight: 700; font-size: 15px">{{playText}}</button>
+<div role="group" aria-label="Playback speed" style="display: flex; gap: 6px; align-items: center">
+<span style="font-size: 13px; color: #536660">Speed</span>
+<sc-for list="{{speeds}}" as="s" hint-placeholder-count="3">
+<button type="button" onClick="{{s.pick}}" aria-pressed="{{s.pressed}}" style="min-height: 44px; min-width: 48px; padding: 6px 10px; border-radius: 8px; border: 1px solid #216451; background: {{s.bg}}; color: {{s.fg}}; font-weight: 700; font-size: 14px">{{s.label}}</button>
+</sc-for>
+</div>
+<div style="font-size: 13px; color: #536660; margin-left: auto">{{tripLine}}</div>
+</div>
+<div aria-hidden="true" style="display: flex; height: 10px; border-radius: 5px; overflow: hidden">
+<sc-for list="{{strip}}" as="b" hint-placeholder-count="3">
+<div style="flex: {{b.grow}} 1 0; background: {{b.bg}}"></div>
+</sc-for>
+</div>
+<label for="scrub" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%)">Position along the trip</label>
+<input id="scrub" type="range" min="0" max="1000" step="1" value="{{pos}}" onChange="{{scrub}}" style="width: 100%; min-height: 32px; margin: 0">
+<div style="display: flex; justify-content: space-between; font-size: 12px; color: #536660; font-variant-numeric: tabular-nums">
+<span>{{startClock}} · Provo</span><span>{{endClock}} · Albany</span>
+</div>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 16px; font-size: 13px; align-items: center">
+<span style="display: inline-flex; align-items: center; gap: 6px"><span style="width: 22px; height: 6px; border-radius: 3px; background: #3f7f6b"></span>Clear when you get there</span>
+<span style="display: inline-flex; align-items: center; gap: 6px"><span style="width: 22px; height: 10px; border-radius: 5px; background: #e9a23b"></span>Some weather</span>
+<span style="display: inline-flex; align-items: center; gap: 6px"><span style="width: 22px; height: 10px; border-radius: 5px; background: #7a2e1f"></span>Bad enough to postpone</span>
+<span style="color: #536660">Map simplified, weather and prices invented for the mockup.</span>
+</div>
+
+<div>
+<h2 style="margin: 0 0 4px; font-size: 18px">Your stops</h2>
+<sc-for list="{{rows}}" as="r" hint-placeholder-count="4">
+<div style="display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; gap: 12px; align-items: center; border-top: 1px solid #dde4dc; padding: 12px 0">
+<div style="font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums">{{r.time}}</div>
+<div style="min-width: 0"><div style="font-size: 15px; font-weight: 600">{{r.place}}</div><div style="font-size: 12px; color: #536660; margin-top: 2px">{{r.note}}</div></div>
+<span style="font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 20px; background: {{r.bg}}; color: {{r.fg}}">{{r.chip}}</span>
+</div>
+</sc-for>
+</div>
+
+</section>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1680}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { day: 0, slot: 1, t: 0, playing: false, speed: 1 }; this.timer = null; }
+  componentWillUnmount() { if (this.timer) clearInterval(this.timer); }
+  stop() { if (this.timer) { clearInterval(this.timer); this.timer = null; } }
+  renderVals() {
+    var self = this, st = this.state, T = 15.2;
+    var DAYS = ['Sat Dec 12', 'Sun Dec 13', 'Mon Dec 14', 'Tue Dec 15', 'Wed Dec 16'], SHORT = ['SAT', 'SUN', 'MON', 'TUE', 'WED', 'THU'];
+    var HOURS = [6, 9, 12, 15, 18], SLOT = ['6:00 am', '9:00 am', 'noon', '3:00 pm', '6:00 pm'];
+    // x, y on the map, hours into the trip, name, fuel stop number
+    var PATH = [[927, 599, 0, 'Provo, UT'], [904, 506, 1.1, 'Ogden, UT'], [892, 460, 1.75, 'Tremonton, UT'], [782, 382, 3.4, 'Burley, ID'],
+      [651, 326, 5.6, 'Mountain Home, ID', 1], [651, 326, 5.85, 'Mountain Home, ID', 1], [616, 282, 6.5, 'Boise, ID'], [564, 242, 7.3, 'Ontario, OR'],
+      [505, 172, 8.3, 'Baker City, OR'], [487, 120, 9.0, 'La Grande, OR'], [462, 99, 9.6, 'the Blue Mountains pass, OR'], [439, 87, 9.95, 'Pendleton, OR'],
+      [377, 71, 11.2, 'Boardman, OR', 2], [377, 71, 11.45, 'Boardman, OR', 2], [275, 94, 12.6, 'The Dalles, OR'], [173, 102, 13.9, 'Portland, OR'],
+      [149, 156, 14.7, 'Salem, OR'], [143, 184, 15.2, 'Albany, OR']];
+    // hours into the trip of each place a forecast cell can point at
+    var W = [0, 1.75, 3.4, 5.6, 8.3, 9.6, 11.2, 13.9, 15.2];
+    var WNAME = ['Provo', 'Tremonton', 'Burley', 'Mountain Home', 'Baker City', 'the Blue Mountains pass', 'Boardman', 'Portland', 'Albany'];
+    var G = ['g', -1, ''];
+    var GRID = [
+      [G, G, ['c', 7, 'Rain'], ['b', 5, 'Snow'], ['b', 5, 'Heavy snow']],
+      [['b', 5, 'Heavy snow'], ['b', 5, 'Snow'], ['b', 4, 'Snow'], ['c', 2, 'Wind gusts 45 mph'], ['c', 2, 'Wind gusts 40 mph']],
+      [['c', 4, 'Fog'], G, G, ['c', 7, 'Rain'], ['c', 5, 'Freezing fog']],
+      [G, G, G, ['c', 7, 'Rain'], ['c', 7, 'Rain']],
+      [['c', 2, 'Wind gusts 40 mph'], ['c', 5, 'Light snow'], ['b', 5, 'Snow'], ['b', 5, 'Heavy snow'], ['b', 5, 'Heavy snow']]];
+    var COL = { g: ['#dcebd9', '#183b36'], c: ['#e9a23b', '#2b1a00'], b: ['#7a2e1f', '#ffffff'] };
+    function clock(h) { var d = Math.floor(h / 24), x = h - d * 24, hr = Math.floor(x), m = Math.round((x - hr) * 60); if (m === 60) { hr++; m = 0; }
+      var ap = hr >= 12 ? 'pm' : 'am', h12 = hr % 12 === 0 ? 12 : hr % 12; return { text: h12 + ':' + (m < 10 ? '0' : '') + m + ' ' + ap, day: d }; }
+    function isDark(h) { var x = h % 24; return x < 7.5 || x >= 17.25; }
+    function at(h) { for (var i = 1; i < PATH.length; i++) { if (h <= PATH[i][2]) { var a = PATH[i - 1], b = PATH[i], f = b[2] === a[2] ? 0 : (h - a[2]) / (b[2] - a[2]);
+      return { x: a[0] + (b[0] - a[0]) * f, y: a[1] + (b[1] - a[1]) * f, near: f < 0.5 ? a : b }; } } var e = PATH[PATH.length - 1]; return { x: e[0], y: e[1], near: e }; }
+
+    var cell = GRID[st.day][st.slot], h0 = HOURS[st.slot], lvl = cell[0], wh = cell[1] >= 0 ? W[cell[1]] : -99;
+    function level(h) { return Math.abs(h - wh) <= 0.8 ? lvl : 'g'; }
+
+    // route drawn in short pieces, each coloured by the weather when the car reaches it
+    var d = { g: '', c: '', b: '' }, dAll = '';
+    for (var k = 0; k < 152; k++) { var p = at(k * 0.1), q = at(Math.min(T, k * 0.1 + 0.1)), seg = 'M' + p.x.toFixed(1) + ' ' + p.y.toFixed(1) + 'L' + q.x.toFixed(1) + ' ' + q.y.toFixed(1);
+      d[level(k * 0.1 + 0.05)] += seg; dAll += seg; }
+
+    var lo = Math.max(0, wh - 0.8), hi = Math.min(T, wh + 0.8);
+    var strip = lvl === 'g' ? [{ grow: 1, bg: '#3f7f6b' }] : [{ grow: lo, bg: '#3f7f6b' }, { grow: hi - lo, bg: COL[lvl][0] }, { grow: T - hi, bg: '#3f7f6b' }];
+
+    var TB = [[0, 34], [3.4, 30], [5.6, 33], [8.3, 27], [9.6, 22], [11.2, 36], [13.9, 43], [15.2, 41]];
+    function wx(t) { var abs = h0 + t, ck = clock(abs), dark = isDark(abs), here = level(t);
+      var cond = here === 'g' ? (dark ? 'Clear night' : 'Clear') : cell[2], low = cond.toLowerCase();
+      var kind = here === 'g' ? (dark ? 'moon' : 'sun') : low.indexOf('snow') >= 0 ? 'snow' : low.indexOf('rain') >= 0 ? 'rain' : low.indexOf('wind') >= 0 ? 'wind' : 'fog';
+      var temp = 41;
+      for (var j = 1; j < TB.length; j++) if (t <= TB[j][0]) { var f2 = (t - TB[j - 1][0]) / (TB[j][0] - TB[j - 1][0]); temp = TB[j - 1][1] + (TB[j][1] - TB[j - 1][1]) * f2; break; }
+      temp = Math.round(temp - (dark ? 5 : 0) - st.day);
+      if (kind === 'snow' || low.indexOf('freezing') >= 0) temp = Math.min(temp, 29);
+      return { ck: ck, dark: dark, here: here, cond: cond, kind: kind, temp: temp,
+        icSun: kind === 'sun', icMoon: kind === 'moon', icRain: kind === 'rain', icSnow: kind === 'snow', icWind: kind === 'wind', icFog: kind === 'fog' }; }
+    var car = at(st.t), now = wx(st.t), ck = now.ck, dark = now.dark, here = now.here, cond = now.cond, kind = now.kind, temp = now.temp;
+    var SHIFT = { above: 'translate(-50%, calc(-100% - 14px))', below: 'translate(-50%, 14px)', left: 'translate(calc(-100% - 16px), -50%)', right: 'translate(16px, -50%)' };
+    function cap(d3) { return d3.charAt(0) + d3.slice(1).toLowerCase(); }
+    var PLACE = [null, 'left', 'above', null, 'right', 'above', null, 'above', null];
+    var BASE = [['Provo · start', 0, 'left', 'Start with a full tank'], ['Mountain Home · fuel', 5.6, 'below', 'Fuel stop 1 · 15 min · $3.29 a gallon'],
+      ['Boardman · fuel', 11.2, 'below', 'Fuel stop 2 · 15 min · $3.61 a gallon'], ['Albany · arrive', 15.2, 'below', 'Arrive with fuel to spare']];
+    var list = BASE.slice();
+    // the trouble spot gets its own balloon when it is not at one of your stops
+    if (cell[1] >= 0 && PLACE[cell[1]]) list.push([cap(WNAME[cell[1]].replace('the ', '')), wh, PLACE[cell[1]], '']);
+    list.sort(function (x, y) { return x[1] - y[1]; });
+    var stops = list.map(function (sp) {
+      var pt = at(sp[1]), w = wx(sp[1]);
+      return { name: sp[0], left: (pt.x / 10) + '%', top: (pt.y / 6.3) + '%', shift: SHIFT[sp[2]], time: cap(SHORT[st.day + w.ck.day]) + ' ' + w.ck.text,
+        cond: w.cond, temp: w.temp + '°F', border: w.here === 'g' ? '#b9cfb5' : COL[w.here][0], bg: COL[w.here][0], fg: COL[w.here][1],
+        icSun: w.icSun, icMoon: w.icMoon, icRain: w.icRain, icSnow: w.icSnow, icWind: w.icWind, icFog: w.icFog }; });
+    var rows = BASE.map(function (sp) { var w = wx(sp[1]);
+      return { time: cap(SHORT[st.day + w.ck.day]) + ' ' + w.ck.text, place: sp[0].split(' · ')[0], note: sp[3], chip: w.cond + ' · ' + w.temp + '°F', bg: COL[w.here][0], fg: COL[w.here][1] }; });
+    // nearest departure with a clear run; earlier wins a tie
+    var best = null, mine = st.day * 24 + h0;
+    GRID.forEach(function (row, di) { row.forEach(function (c, si) { if (c[0] !== 'g') return; var diff = di * 24 + HOURS[si] - mine;
+      if (!best || Math.abs(diff) < Math.abs(best.diff) || (Math.abs(diff) === Math.abs(best.diff) && diff < best.diff)) best = { day: di, slot: si, diff: diff }; }); });
+    var driving = st.playing || (st.t > 0 && st.t < T);
+    var fuel = car.near[4] && st.t >= car.near[2] - 0.001 && st.t <= car.near[2] + 0.251 && at(st.t).x === car.near[0];
+    var place = st.t <= 0 ? 'Leaving ' + car.near[3] : st.t >= T ? 'Arriving in ' + car.near[3] : fuel ? 'Fuel stop ' + car.near[4] + ' in ' + car.near[3] + ', 15 min' : 'Near ' + car.near[3];
+    var below = car.y < 250, bubX = Math.min(88, Math.max(12, car.x / 10));
+
+    var arr = clock(h0 + T), wt = cell[1] >= 0 ? clock(h0 + wh) : null, wpt = cell[1] >= 0 ? at(wh) : null;
+    var hrs = best ? Math.abs(best.diff) : 0, when = best ? (hrs < 24 ? hrs + ' hours ' + (best.diff < 0 ? 'earlier' : 'later') : cap(SHORT[best.day]) + ' at ' + SLOT[best.slot]) : '';
+    var verdict = lvl === 'g' ? 'Good to go. Dry roads the whole way.'
+      : cell[2] + ' near ' + WNAME[cell[1]] + ' around ' + wt.text + (isDark(h0 + wh) ? ', after dark' : '') + '. '
+        + (best ? 'Leaving ' + when + ' misses it.' : 'No clear time in the next five days.');
+
+    function tick() { var step = T / (16 / self.state.speed * 25), nt = self.state.t + step;
+      if (nt >= T) { self.stop(); self.setState({ t: T, playing: false }); } else self.setState({ t: nt }); }
+
+    return {
+      stops: stops, rows: rows, driving: driving, stopOpacity: driving ? 0.3 : 1,
+      dayVal: String(st.day), slotVal: String(st.slot),
+      setDay: function (e) { self.setState({ day: parseInt(e.target.value, 10) }); },
+      setSlot: function (e) { self.setState({ slot: parseInt(e.target.value, 10) }); },
+      depLabel: (DAYS[st.day] + ' ' + SLOT[st.slot]).toUpperCase(), arrLabel: (arr.text + (arr.day ? ' next day' : '')).toUpperCase(),
+      verdict: verdict, showBest: lvl !== 'g' && !!best, bestText: best ? 'Leave ' + cap(SHORT[best.day]) + ' ' + SLOT[best.slot] + ' instead' : '',
+      useBest: function () { self.stop(); self.setState({ day: best.day, slot: best.slot, t: 0, playing: false }); },
+      dAll: dAll, dClear: d.g || 'M0 0', dSome: d.c || 'M0 0', dBad: d.b || 'M0 0',
+      carLeft: (car.x / 10) + '%', carTop: (car.y / 6.3) + '%', bubLeft: bubX + '%',
+      bubShift: below ? 'translate(-50%, 30px)' : 'translate(-50%, calc(-100% - 30px))',
+      bubBorder: here === 'g' ? '#183b36' : COL[here][0], bubBg: COL[here][0], bubFg: COL[here][1],
+      bubTime: SHORT[st.day + ck.day] + ' ' + ck.text.toUpperCase() + (dark ? ' · AFTER DARK' : ''),
+      bubCond: cond, bubTemp: temp + '°F', bubPlace: place,
+      icSun: kind === 'sun', icMoon: kind === 'moon', icRain: kind === 'rain', icSnow: kind === 'snow', icWind: kind === 'wind', icFog: kind === 'fog',
+      playText: st.playing ? 'Pause' : st.t >= T ? 'Play again' : 'Play the drive',
+      togglePlay: function () {
+        if (st.playing) { self.stop(); self.setState({ playing: false }); return; }
+        self.stop(); self.setState({ playing: true, t: st.t >= T ? 0 : st.t }); self.timer = setInterval(tick, 40);
+      },
+      speeds: [1, 2, 4].map(function (s) { var on = st.speed === s; return { label: s + 'x', pressed: on ? 'true' : 'false', bg: on ? '#216451' : '#ffffff', fg: on ? '#ffffff' : '#216451',
+        pick: function () { self.setState({ speed: s }); } }; }),
+      tripLine: '15h 12m on the road, including two 15 min fuel stops',
+      strip: strip, pos: Math.round(st.t / T * 1000),
+      scrub: function (e) { self.stop(); self.setState({ t: parseInt(e.target.value, 10) / 1000 * T, playing: false }); },
+      startClock: clock(h0).text, endClock: arr.text + (arr.day ? ' next day' : '')
+    };
+  }
+}
+</script>
+</body>
+</html>

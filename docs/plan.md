@@ -10,7 +10,7 @@ Phases as worked through with Bobby. Status here is mirrored by `STATUS.json`.
 | 4 | Project setup: GitHub repo, CI, Testament reporting, Pi dashboard | active |
 | 5 | Android app (Capacitor): first build and on-phone test | todo (project built; first build is Bobby's) |
 | 6 | iPhone app | not started; needs an Apple Developer membership ($99/yr), Bobby's call |
-| 7 | Weather window (best time to leave, weather along the way) | paused: Bobby is reworking the design (dev plan, Phase B) |
+| 7 | Weather on the trip map (go-or-wait sentence, balloons at each stop, play the drive) | planned: new design chosen 2026-12-05 (dev plan, Phase B) |
 | 8 | Stops along the way (food by craving and time) | planned: `docs/dev-plan-weather-stops.md`, Phase C |
 
 ## Phase 4: project setup
