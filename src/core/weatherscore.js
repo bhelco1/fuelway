@@ -1,5 +1,6 @@
 'use strict';
-// Weather scoring (plan 5.2): level per point-hour, worst moment and verdict per departure, candidate departures, best window.
+// Weather scoring (plan 5.2): level per point-hour, worst moment per departure, candidate departures, the nearest better
+// departure, and the one weather sentence (plan 5.5).
 // Pure functions; `now` is always passed in.
 //
 // Input: the timeline's points (timeline.js buildTimeline), each with `forecast`: the normalised forecast for that point
@@ -15,7 +16,8 @@
 //       thunderPercent: 10,            // thunderstormProbability, 0-100
 //       gustMph: 25,                   // wind.gust in mph
 //       visibilityMiles: 4,            // visibility in miles
-//       condition: 'SNOW_SHOWERS',     // weatherCondition.type (for display; not scored)
+//       condition: 'Light snow',       // weatherCondition.description.text, the provider's word (display only, not scored)
+//       tempF: 31,                     // temperature.degrees in °F (display only, not scored)
 //     }],
 //   }
 // A missing (null or undefined) field triggers nothing.
@@ -67,23 +69,15 @@ const hourAt = (forecast, ms) => forecast.hours.find(h => Date.parse(h.start) <=
 // The label as a phrase after the condition: "near Albany, OR", "near Boise, ID", "40 mi past Boise, ID", "at mile 240".
 const where = place => (/^near |mi past /.test(place) ? place : place.startsWith('mile ') ? `at ${place}` : `near ${place}`);
 
-// Verdict line, in the mockup's wording. `clearerExists`: some candidate departure is clear.
-function verdict({ level, worst }, { clearerExists = false } = {}) {
-  if (level === 'clear') return 'Dry roads the whole way. This is a good time to go.';
-  const moment = `${worst.condition} ${worst.where}${worst.localTime ? ` around ${worst.localTime}` : ''}${worst.dark ? ', after dark' : ''}.`;
-  if (level === 'unknown') return `No forecast ${worst.where}${worst.localTime ? ` around ${worst.localTime}` : ''}. Check again closer to the day.`;
-  if (level === 'postpone') return `${moment} Postpone if you can.`;
-  return `${moment} ${clearerExists ? 'Drivable, but a clearer window exists.' : 'Drivable; no clearer window in the next five days.'}`;
-}
-
 // One departure (Date or ms): every point's arrival, dark flag, level and local time; the departure's level is its worst
 // point-hour (postpone > some > unknown > clear), and its worst moment is the first point along the route at that level.
-function scoreDeparture(points, departure, { clearerExists } = {}) {
+// Each point also carries, for display only, the hour's temperature (tempF) and the provider's condition word (conditionWord).
+function scoreDeparture(points, departure) {
   const timed = atDeparture(points, departure).map((p, i) => {
-    const fc = p.forecast;
-    const scored = fc ? scoreHour(hourAt(fc, p.arrival), p.dark) : scoreHour(null);
+    const fc = p.forecast, hour = fc ? hourAt(fc, p.arrival) : null;
     const timeZone = fc ? fc.timeZone : null;
-    return { ...p, ...scored, timeZone, localTime: timeZone ? formatTime(p.arrival, timeZone) : null, place: placeLabel(points, i) };
+    return { ...p, ...scoreHour(hour, p.dark), tempF: hour ? hour.tempF ?? null : null, conditionWord: hour ? hour.condition ?? null : null,
+      timeZone, localTime: timeZone ? formatTime(p.arrival, timeZone) : null, place: placeLabel(points, i) };
   });
   const top = timed.reduce((a, p) => (RANK[p.level] > RANK[a.level] ? p : a), timed[0]);
   const level = top.level;
@@ -91,9 +85,63 @@ function scoreDeparture(points, departure, { clearerExists } = {}) {
     level, condition: top.condition || 'No forecast', place: top.place, where: where(top.place), mile: top.mile,
     arrival: top.arrival, timeZone: top.timeZone, localTime: top.localTime, dark: top.dark,
   };
-  const out = { departure: timed[0].arrival, level, worst, points: timed };
-  out.verdict = verdict(out, { clearerExists });
-  return out;
+  return { departure: timed[0].arrival, level, worst, points: timed };
+}
+
+// The departure to offer instead of `chosen` (plan 5.2): when it isn't clear, the clear candidate nearest in time (the
+// earlier on a tie); with none clear and `chosen` at postpone, the nearest some-weather one; otherwise null. Never unknown.
+// Returns { candidate, offsetMs } where offsetMs is candidate − chosen (negative = earlier).
+function betterDeparture(candidates, chosen) {
+  if (!chosen || chosen.level === 'clear') return null;
+  const nearest = level => candidates.filter(c => c.level === level).reduce((best, c) => {
+    if (!best) return c;
+    const d = Math.abs(c.departure - chosen.departure), b = Math.abs(best.departure - chosen.departure);
+    return d < b || (d === b && c.departure < best.departure) ? c : best;
+  }, null);
+  const candidate = nearest('clear') || (chosen.level === 'postpone' ? nearest('some') : null);
+  return candidate ? { candidate, offsetMs: candidate.departure - chosen.departure } : null;
+}
+
+const LESS_CERTAIN_DAYS = 4;
+const localDate = (ms, timeZone) => {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: 'numeric', day: 'numeric' })
+    .formatToParts(ms).map(x => [x.type, Number(x.value)]));
+  return { year: p.year, month: p.month, day: p.day };
+};
+// Calendar days from `now` to `ms` in a zone (0 = today).
+const daysAhead = (ms, now, timeZone) => {
+  const a = localDate(ms, timeZone), b = localDate(now, timeZone);
+  return Math.round((Date.UTC(a.year, a.month - 1, a.day) - Date.UTC(b.year, b.month - 1, b.day)) / 86400000);
+};
+// "Sat 6:00 am", "Sat noon": a candidate departure in the start's zone, in the mockup's wording.
+const dayTime = (ms, timeZone) => {
+  const time = formatTime(ms, timeZone);
+  return `${formatTime(ms, timeZone, { weekday: 'short' })} ${time === '12:00 pm' ? 'noon' : time}`;
+};
+
+// The button that switches to the better departure: "Leave Sat 6:00 am instead".
+const switchLabel = (departure, timeZone) => `Leave ${dayTime(departure, timeZone)} instead`;
+
+// The one weather sentence for a departure (plan 5.5, mockup wording). `better` is betterDeparture's result or null;
+// `timeZone` is the start's zone; `now` decides whether the departure is far enough ahead to be less certain.
+function sentence(dep, better, { timeZone, now }) {
+  let text;
+  if (dep.level === 'clear') text = 'Good to go. Dry roads the whole way.';
+  else {
+    const w = dep.worst, at = w.localTime ? ` around ${w.localTime}` : '';
+    const moment = dep.level === 'unknown' ? `No forecast yet ${w.where}${at}.` : `${w.condition} ${w.where}${at}${w.dark ? ', after dark' : ''}.`;
+    let next = 'No clear time in the next five days.';
+    if (better) {
+      const hours = Math.round(Math.abs(better.offsetMs) / 3600000);
+      const when = hours < 24 ? `${hours} ${hours === 1 ? 'hour' : 'hours'} ${better.offsetMs < 0 ? 'earlier' : 'later'}`
+        : dayTime(better.candidate.departure, timeZone).replace(' ', ' at ');
+      next = dep.level === 'unknown' ? `Leaving ${when} is clear all the way.`
+        : better.candidate.level === 'clear' ? `Leaving ${when} misses it.` : `Leaving ${when} avoids the worst of it.`;
+    }
+    text = `${moment} ${next}`;
+  }
+  if (now != null && daysAhead(dep.departure, now, timeZone) >= LESS_CERTAIN_DAYS) text += ' A forecast this far ahead is less certain.';
+  return text;
 }
 
 // Offset (ms) of an IANA zone from UTC at an instant, via Intl.
@@ -142,19 +190,25 @@ function missingStretches(points) {
   return out;
 }
 
-// Everything the weather screen needs for one trip. `now` (ms or Date) is injected.
+// Everything the weather area needs for one trip. `now` (ms or Date) is injected. Every candidate carries its own
+// better departure, sentence and switch-button label, so the screen can show whichever the driver picks; the default
+// departure is the first candidate still ahead of `now`.
 function weatherWindow(points, { now }) {
   const nowMs = now instanceof Date ? now.getTime() : Number(now);
   const missing = missingStretches(points);
-  const empty = { candidates: [], best: null, allPoor: false, missing };
+  const empty = { candidates: [], defaultDeparture: null, missing };
   if (points.every(p => !p.forecast)) return { status: 'no-forecasts', message: 'Weather forecasts are not available for this trip right now.', ...empty };
   const { departures, reason } = candidateDepartures(points, nowMs);
   if (reason) return { status: 'no-start-forecast', message: reason, ...empty };
+  const timeZone = points[0].forecast.timeZone;
   const candidates = departures.map(d => scoreDeparture(points, d));
-  const clearerExists = candidates.some(c => c.level === 'clear');
-  for (const c of candidates) c.verdict = verdict(c, { clearerExists });
-  const best = candidates.find(c => c.level === 'clear') || candidates.find(c => c.level === 'some') || null;
-  return { status: 'ok', candidates, best, allPoor: !best, missing };
+  for (const c of candidates) {
+    const better = betterDeparture(candidates, c);
+    c.better = better && { departure: better.candidate.departure, level: better.candidate.level, offsetMs: better.offsetMs };
+    c.sentence = sentence(c, better, { timeZone, now: nowMs });
+    c.switchLabel = better ? switchLabel(better.candidate.departure, timeZone) : null;
+  }
+  return { status: 'ok', candidates, defaultDeparture: candidates.length ? candidates[0].departure : null, missing };
 }
 
-module.exports = { THRESHOLDS, SNOW_ICE, RAIN, scoreHour, scoreDeparture, verdict, zonedTimeToUtc, candidateDepartures, weatherWindow };
+module.exports = { THRESHOLDS, SNOW_ICE, RAIN, scoreHour, scoreDeparture, betterDeparture, sentence, switchLabel, zonedTimeToUtc, candidateDepartures, weatherWindow };
