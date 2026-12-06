@@ -4,18 +4,18 @@ Fuelway (`bhelco1/fuelway`, public) is a new project of Bobby's: a road-trip fue
 
 ## Evidence
 
-- Workflow: `.github/workflows/ci.yml` (local: `../Fuelway/.github/workflows/ci.yml`). Jobs `test` and `ui`; triggers `push` to `main`, `pull_request`, `workflow_dispatch`, weekly `schedule` (Mondays 06:41 UTC). Every test step has `if: ${{ !cancelled() }}`, every report step `if: always()`.
+- Workflow: `.github/workflows/ci.yml` (local: `../Fuelway/.github/workflows/ci.yml`). Jobs `test` and `ui`; triggers `push` to `main`, `pull_request`, `workflow_dispatch`, weekly `schedule` (Mondays 06:41 UTC). Job `test` runs a `Lint` step (`npm run lint`, ESLint 10.16) after `npm ci` and before the test steps; it does not report to testpulse. Every test step has `if: ${{ !cancelled() }}`, so the tests still run and report when lint fails, and every report step has `if: always()`.
 - Report map (agreed with Bobby 2026-11-27):
 
   | job | module | platform | format | results | coverage | tests | layer |
   |---|---|---|---|---|---|---|---|
-  | `test` | `core` | `node` | junit | `test-results/core.xml` | istanbul `coverage/core/coverage-summary.json` (c8 12 over `src/core/**`, `mobile/bridge-core.js`) | 34 | unit |
+  | `test` | `core` | `node` | junit | `test-results/core.xml` | istanbul `coverage/core/coverage-summary.json` (c8 12 over `src/core/**`, `mobile/bridge-core.js`) | 39 | unit |
   | `test` | `trip` | `node` | junit | `test-results/trip.xml` | none | 4 | integration |
   | `ui` | `ui` | `chrome` | junit | `test-results/ui.xml` | none | 12 | component |
 
-- JUnit producer: Node 24 `node --test --test-reporter=junit`. Checked locally: `testsuites` root with `testcase` children and no nested `testsuite`, `time` plain decimal seconds, and **every testcase has `classname="test"`**. Suite globs therefore can't separate layers; the rules below match on `module`. `(module, suite, name)` is unique within each report (34, 4 and 12 distinct names). A deliberately failing test still writes its file, with a `failure` element.
+- JUnit producer: Node 24 `node --test --test-reporter=junit`. Checked locally: `testsuites` root with `testcase` children and no nested `testsuite`, `time` plain decimal seconds, and **every testcase has `classname="test"`**. Suite globs therefore can't separate layers; the rules below match on `module`. `(module, suite, name)` is unique within each report (39, 4 and 12 distinct names). The `core` report's 39 are 34 logic tests and the 5 tests of `test/conformance.test.js` (engineering standard rule 9.2), which reads the workflow and test config. A deliberately failing test still writes its file, with a `failure` element.
 - The `ui` suite drives the real renderer (`src/renderer`) in Google Chrome through `playwright-core` 1.65 with a fake `window.fuelway` backend, at desktop and phone viewport sizes inside one test file; it is one platform (`chrome`), not several Playwright projects.
-- No coverage floor is enforced in CI.
+- Coverage floors are enforced in CI on `core`: `test:ci:core` runs c8 with `--check-coverage --lines 97 --branches 84`, so the step fails below 97% lines or 84% branches (measured 2026-12-05: 99.23% lines, 86.73% branches). testpulse's `coverage_floors` holds lines only; the branch floor is enforced in CI but has no place there.
 - Not in CI: `check-key.sh`, a live check of the Google key against Places API (New), Routes API and Map Tiles API (3 checks, real billed calls), run by hand before a build is shared.
 - `TESTPULSE_URL` and `TESTPULSE_TOKEN` are not set on the repo yet.
 
@@ -27,9 +27,9 @@ Fuelway (`bhelco1/fuelway`, public) is a new project of Bobby's: a road-trip fue
    - Dev stack: Desktop: Electron 39, electron-builder 26. Phone: Capacitor 8 (Android). Web: HTML, CSS, JavaScript, Leaflet 1.9. Services: Google Routes API, Places API (New), Map Tiles API. Delivery: GitHub Actions.
    - Test stack: Runners: node:test (Node 24). Browser: playwright-core 1.65 with Google Chrome. Coverage: c8 12 (V8).
    - `layer_rules`: `{ module: trip }` → `integration`; `{ module: ui }` → `component`; `default: unit`.
-   - No `coverage_floors` (none enforced in CI).
+   - `coverage_floors: { core: 97 }` (the line floor CI enforces).
    - `declared_suites`: `{ name: Live Google API check (check-key.sh), layer: api, count: 3, status: authored_not_executed, note: Real billed calls; run by hand before sharing a build. }`
-2. Required: node:test is an unproven tool. Capture real result files into `fixtures/fuelway/junit/` (`core.xml`, `trip.xml`, `ui.xml`) and `fixtures/fuelway/istanbul/core.json`, from the first CI run's workspace or from the local checkout: `cd ../Fuelway && npm ci && npm run test:ci:core && npm run test:ci:trip && npm run test:ci:ui` (the last needs Google Chrome). Scrub local paths from any failure text. Record provenance and the capture command in `fixtures/README.md`. Add parser tests for node:test JUnit and layer-rule tests in `lib/ingest/layer-rules.test.ts` asserting 34 unit, 4 integration and 12 component.
+2. Required: node:test is an unproven tool. Capture real result files into `fixtures/fuelway/junit/` (`core.xml`, `trip.xml`, `ui.xml`) and `fixtures/fuelway/istanbul/core.json`, from the first CI run's workspace or from the local checkout: `cd ../Fuelway && npm ci && npm run test:ci:core && npm run test:ci:trip && npm run test:ci:ui` (the last needs Google Chrome). Scrub local paths from any failure text. Record provenance and the capture command in `fixtures/README.md`. Add parser tests for node:test JUnit and layer-rule tests in `lib/ingest/layer-rules.test.ts` asserting 39 unit, 4 integration and 12 component.
 3. Required: merge and run `projects:sync` (testpulse's `prod-ops` skill) so the project exists before Bobby issues the key.
 4. Question: is `component` the right layer for screen tests that render the real UI with a faked backend? Bobby chose it over `e2e`; say so if testpulse's definitions disagree.
 
@@ -42,8 +42,8 @@ Fuelway (`bhelco1/fuelway`, public) is a new project of Bobby's: a road-trip fue
 ## How to verify
 
 - `projects/fuelway.yaml` is synced; the Fuelway page exists on Testament (empty until the first report).
-- Layer-rule tests pass against the captured fixtures: 34 unit, 4 integration, 12 component.
-- After Bobby sets the key, a `workflow_dispatch` run of Fuelway's CI shows under **All branches** with three reports (`test/core/node`, `test/trip/node`, `ui/ui/chrome`), 50 tests, that pyramid, coverage on `core`, the declared API suite listed separately, and no testpulse warnings in the job logs.
+- Layer-rule tests pass against the captured fixtures: 39 unit, 4 integration, 12 component.
+- After Bobby sets the key, a `workflow_dispatch` run of Fuelway's CI shows under **All branches** with three reports (`test/core/node`, `test/trip/node`, `ui/ui/chrome`), 55 tests, that pyramid, coverage on `core` drawn against its 97% floor, the declared API suite listed separately, and no testpulse warnings in the job logs.
 
 ## Report back
 

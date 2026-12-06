@@ -96,8 +96,7 @@ test('planner: always moves forward and ignores stations far off the route, even
   const far = stationAt(240, { lngPerMile, id: 'far', off: 12, price: 1.99 }); // cheapest and in range, but 12 mi off the road
   const near = stationAt(250, { lngPerMile, id: 'near', price: 3.5 });
   const second = stationAt(500, { lngPerMile, id: 'second', price: 3.5 });
-  let searches = 0;
-  const plan = await planTrip({ route, start, tankGal: 15, mpg: 25, reserve: 0.25, findStations: async () => { searches++; return [far, near, second]; } });
+  const plan = await planTrip({ route, start, tankGal: 15, mpg: 25, reserve: 0.25, findStations: async () => [far, near, second] });
   assert.deepEqual(plan.stops.map(s => s.id), ['near', 'second'], 'far-off station skipped despite its price');
   assert.ok(plan.stops[1].mile > plan.stops[0].mile, 'always moving forward');
   assert.equal(new Set(plan.stops.map(s => s.id)).size, plan.stops.length);

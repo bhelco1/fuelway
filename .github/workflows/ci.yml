@@ -26,6 +26,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: Lint
+        run: npm run lint
       - name: Logic tests (unit)
         if: ${{ !cancelled() }}
         run: npm run test:ci:core

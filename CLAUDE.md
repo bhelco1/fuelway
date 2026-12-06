@@ -14,8 +14,9 @@ Current phase: project setup (GitHub, CI, Testament, Pi dashboard). Details: `ST
 ## Commands
 
 ```
-npm test                 # all 50 tests (screen tests need Google Chrome)
-npm run test:unit        # 38 logic tests, no install needed
+npm test                 # all 55 tests (screen tests need Google Chrome)
+npm run test:unit        # 43 logic tests, no install needed
+npm run lint             # ESLint; CI fails on any error
 npm start                # run the desktop app
 ./check-key.sh           # live Google API check (real, billed calls)
 mobile/build-android.sh  # Android APK, on the Mac
@@ -26,7 +27,7 @@ Desktop builds run in a Linux scratch folder, not in this folder (see Gotchas); 
 ## Rules
 
 - No feature bloat. A feature must finish the job the app already does (plan a trip, then drive it). New features live in their own files so they can be backed out; Send to phone is the model (README, "removable").
-- Test suite is capped at 100 tests (50 exist; raised 2026-12-05 for the weather and stops features). A new test checks something real; check it bites by planting the bug it guards against.
+- Test suite is capped at 100 tests (55 exist; raised 2026-12-05 for the weather and stops features). A new test checks something real; check it bites by planting the bug it guards against.
 - Keep `src/core/` free of Electron, DOM and Capacitor so it runs in Node tests and both apps. Platform differences go through `window.fuelway` (`src/preload.js` + `src/main.js` on desktop, `mobile/bridge-core.js` on phones).
 - The Google API key is never committed. It lives in git-ignored `fuelway-key.txt` and is copied into builds only.
 - Ask Bobby before adding a dependency.
@@ -38,6 +39,14 @@ Desktop builds run in a Linux scratch folder, not in this folder (see Gotchas); 
 - Google: Places API **(New)**, not the legacy Places API; Map Tiles API must be enabled and allowed on the key, or the map stays blank.
 - The QR library's `margin` is in pixels, not modules; the white border must be 4 modules.
 - Node's JUnit reporter names every suite `test`, so testpulse layers come from the module (`core`, `trip`, `ui`), not the suite name.
+
+## Engineering standard
+
+This project conforms to the
+[engineering standard, v2](https://github.com/bhelco1/engineering-standard/blob/main/STANDARD.md)
+(in a local checkout: `../engineering-standard/STANDARD.md`).
+Its profile, floors and exceptions are in that repo's `projects.md`.
+A change to CI, test configuration or merge settings is checked against the standard.
 
 ## testpulse reporting
 
