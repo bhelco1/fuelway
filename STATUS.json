@@ -2,7 +2,7 @@
   "name": "Fuelway",
   "tagline": "Road-trip fuel planner: where to stop, each station's live price, drive times, route sent to your phone",
   "updated": "2026-12-05",
-  "state": "active",
+  "state": "waiting",
   "planDoc": "docs/plan.md",
   "phases": [
     {
@@ -46,16 +46,17 @@
       "status": "todo"
     }
   ],
-  "now": "On GitHub, meeting the engineering standard (55 tests, lint, coverage floors). Weather window: researching the Weather API (B0).",
+  "now": "Meets the engineering standard (59 tests on main). Weather window paused while Bobby reworks its design; its scoring logic is built and reviewed (PR #8, not merged).",
   "next": [
-    "B0: Weather API price and fields, then Bobby decides D4",
-    "B1-B5: weather window",
-    "testpulse and engineering-standard handoffs need sessions in those repos",
+    "Weather: new design from Bobby, then decide whether PR #8's scoring logic still fits",
+    "Stops along the way (Phase C), once Bobby says go",
+    "testpulse: registration handoff in progress",
     "Android: first build and on-phone test"
   ],
   "waitingOnBobby": [
-    "Run gh auth refresh -h github.com -s project (project board)",
-    "Issue the testpulse key and set TESTPULSE_TOKEN / TESTPULSE_URL on the repo",
+    "New weather window design",
+    "Go-ahead for Phase C (stops along the way)",
+    "Issue the testpulse key once testpulse registers Fuelway",
     "Run mobile/push-android.sh with the phone plugged in"
   ]
 }
