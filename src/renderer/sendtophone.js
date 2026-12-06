@@ -65,14 +65,21 @@
   };
 
   // Printed sheet for the car: which stations each code covers, so you know which one to scan next.
+  // Fuel stops carry their number in the fuel plan; an extra stop (kind 'stop', from Stops along the way) is unnumbered
+  // there, so it is marked "Your stop" here. A link's numbers count every stop in trip order.
+  const extra = number => !!(trip && trip.stops && trip.stops[number - 1] && trip.stops[number - 1].kind === 'stop');
+  const fuelNumber = number => trip.stops.slice(0, number).filter(s => s.kind !== 'stop').length;
   function printDetails(l) {
     const box = el('div', 'print-only legstops');
-    const end = p => (p.number ? `stop ${p.number}, ${p.name}` : p.name);
+    const end = p => (!p.number ? p.name : extra(p.number) ? `your stop, ${p.name}` : `stop ${fuelNumber(p.number)}, ${p.name}`);
     box.append(el('p', null, 'From ' + end(l.start)));
     if (l.stops.length) {
       const ol = el('ol');
-      ol.start = l.stops[0].number; // same stop numbers as the fuel plan
-      l.stops.forEach(s => ol.append(el('li', null, s.address ? `${s.name}, ${s.address}` : s.name)));
+      l.stops.forEach(s => {
+        const li = el('li', null, (extra(s.number) ? 'Your stop: ' : '') + (s.address ? `${s.name}, ${s.address}` : s.name));
+        if (extra(s.number)) li.className = 'extra'; else li.value = fuelNumber(s.number); // same stop numbers as the fuel plan
+        ol.append(li);
+      });
       box.append(ol);
     }
     box.append(el('p', null, 'To ' + end(l.end)));

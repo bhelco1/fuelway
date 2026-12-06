@@ -12,6 +12,8 @@
 // a departure change, this file announces 'fuelway:weather' (detail: { trip, chosen, view }); when the weather goes away
 // (a new plan, a clear, the switch off) it announces 'fuelway:weather-cleared'. A 'wx-faded' class on #map fades the
 // balloons (styled in the weather block of styles.css).
+// Hook for Stops along the way (stops.js): it reads the chosen departure from 'fuelway:weather', and its re-plans carry that
+// departure back in trip.departure, which start() keeps when it is still a candidate.
 (() => {
   const api = window.fuelway;
   const $ = id => document.getElementById(id);
@@ -19,8 +21,8 @@
   const switchedOn = Promise.resolve().then(() => api.getFeatures()).then(f => !!f && f.weather === true, () => false);
 
   const PLAIN = 'Weather forecasts are not available for this trip right now.';
-  const BALLOON_KINDS = ['start', 'fuel', 'destination']; // row C adds extra stops ('stop') here and in tagFor
-  const SUFFIX = { start: 'start', fuel: 'fuel', destination: 'arrive' };
+  const BALLOON_KINDS = ['start', 'fuel', 'stop', 'destination']; // 'stop': an extra stop (Stops along the way)
+  const SUFFIX = { start: 'start', fuel: 'fuel', stop: 'stop', destination: 'arrive' };
   // Route colours and widths from the approved mockup (docs/mockup-weather-map.dc.html).
   const ROUTE_COLOUR = { some: '#e9a23b', postpone: '#7a2e1f' };
   const GAP = 12; // between a balloon and its place
@@ -68,7 +70,7 @@
     span.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[kind]}</svg>`;
     return span;
   }
-  const shortName = p => String(p.town || p.name || p.place || '').split(',')[0];
+  const shortName = p => String((p.kind !== 'stop' && p.town) || p.name || p.place || '').split(',')[0]; // an extra stop goes by its own name
   const balloonName = p => (SUFFIX[p.kind] ? `${shortName(p)} · ${SUFFIX[p.kind]}` : p.place.charAt(0).toUpperCase() + p.place.slice(1));
   const localTime = p => `${weekday(p.arrival, p.timeZone || state.zone)} ${p.localTime || clock(p.arrival, state.zone)}`;
 
@@ -107,7 +109,10 @@
     const result = res && res.ok ? res.result : null;
     if (result && result.status === 'off') { reset(); return; }
     if (!result || result.status !== 'ok' || !result.candidates.length) { show('failed', (result && result.message) || PLAIN); return; }
-    const chosen = result.candidates.find(c => c.departure === result.defaultDeparture) || result.candidates[0];
+    // A trip re-planned with a departure (Stops along the way does this when a stop is added or removed) keeps it when it is
+    // still a candidate, so the driver's choice in the picker survives the re-plan.
+    const kept = trip.departure ? Date.parse(trip.departure) : NaN;
+    const chosen = result.candidates.find(c => c.departure === kept) || result.candidates.find(c => c.departure === result.defaultDeparture) || result.candidates[0];
     state = { trip, view, result, zone: result.candidates[0].points[0].timeZone, chosen, group: null, balloons: [], added: [] };
     draw();
   }
@@ -165,9 +170,10 @@
 
   // ---------- stop rows: the arrival time first, a weather tag last ----------
   function markRows() {
-    const points = state.chosen.points, fuel = points.filter(p => p.kind === 'fuel');
+    // Fuel and extra-stop rows carry their index within their kind; the forecast points keep the trip's order within each kind.
+    const points = state.chosen.points, ofKind = kind => points.filter(p => p.kind === kind);
     for (const row of state.view.rows || []) {
-      const p = row.kind === 'start' ? points[0] : row.kind === 'destination' ? points.at(-1) : row.kind === 'fuel' ? fuel[row.index] : null;
+      const p = row.kind === 'start' ? points[0] : row.kind === 'destination' ? points.at(-1) : row.kind === 'fuel' || row.kind === 'stop' ? ofKind(row.kind)[row.index] : null;
       if (!p || !row.el) continue;
       const time = el('div', 'wxclock', localTime(p));
       const t = el('span', `wxtag lvl-${p.level}`, [condition(p), temp(p)].filter(Boolean).join(' · '));
@@ -214,7 +220,7 @@
     if (stretches.length) state.view.map.eachLayer(l => { if (l instanceof L.CircleMarker) l.bringToFront(); });
   }
 
-  // One balloon over the start, each fuel stop and the destination, plus the worst moment when it is somewhere else.
+  // One balloon over the start, each fuel stop, each extra stop and the destination, plus the worst moment when it is somewhere else.
   function drawBalloons() {
     const points = state.chosen.points;
     const worst = state.chosen.level === 'clear' ? null : points.find(p => p.level === state.chosen.level);
