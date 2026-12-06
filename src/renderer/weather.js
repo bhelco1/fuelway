@@ -8,6 +8,10 @@
 // just redraws from it. Everything drawn here lives in this file's own Leaflet layer group, the #weather box and the
 // times and tags it adds to the rows, so taking the feature out takes all of it out.
 // With the weather switch off nothing is asked for or drawn, and #weather stays hidden.
+// Hook for Play the drive (weatherdrive.js, removable on its own; nothing here depends on it): after every draw, including
+// a departure change, this file announces 'fuelway:weather' (detail: { trip, chosen, view }); when the weather goes away
+// (a new plan, a clear, the switch off) it announces 'fuelway:weather-cleared'. A 'wx-faded' class on #map fades the
+// balloons (styled in the weather block of styles.css).
 (() => {
   const api = window.fuelway;
   const $ = id => document.getElementById(id);
@@ -84,6 +88,7 @@
     run++;
     if (state) undraw();
     state = null; box.hidden = true; delete box.dataset.state;
+    document.dispatchEvent(new CustomEvent('fuelway:weather-cleared'));
   }
 
   async function start(trip, view) {
@@ -128,6 +133,7 @@
 
     markRows();
     if (state.view.map && window.L) { drawRoute(); drawBalloons(); }
+    document.dispatchEvent(new CustomEvent('fuelway:weather', { detail: { trip: state.trip, chosen: state.chosen, view: state.view } }));
   }
 
   const stretch = s => (Math.round(s.fromMile) === Math.round(s.toMile) ? `at mile ${Math.round(s.fromMile)}` : `between mile ${Math.round(s.fromMile)} and ${Math.round(s.toMile)}`);

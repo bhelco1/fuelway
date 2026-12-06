@@ -82,6 +82,17 @@
         <div class="stat primary"><small>COST AT THE PUMP</small><strong id="total">—</strong><small id="gallons">Using each station's price</small></div>
       </div>
       <div class="mapwrap"><div id="map" aria-label="Trip route map"></div><div class="maplabel" id="maplabel">A new route is waiting. Where will you go?</div></div>
+      <!-- Play the drive (removable: this block, its script tag below, src/renderer/weatherdrive.js and the play-the-drive block in styles.css) -->
+      <div class="wxdrive" id="wxDrive" hidden>
+        <div class="wxdrive-row">
+          <button type="button" id="wxPlay">Play the drive</button>
+          <div class="wxspeeds" role="group" aria-label="Playback speed"><span>Speed</span><button type="button" data-speed="1" aria-pressed="true">1x</button><button type="button" data-speed="2" aria-pressed="false">2x</button><button type="button" data-speed="4" aria-pressed="false">4x</button></div>
+        </div>
+        <div class="wxstrip" id="wxStrip" aria-hidden="true"></div>
+        <label for="wxScrub" class="wxdrive-label">Position along the trip</label>
+        <input id="wxScrub" type="range" min="0" max="1000" step="1" value="0">
+        <div class="wxends"><span id="wxDriveFrom"></span><span id="wxDriveTo"></span></div>
+      </div>
       <div class="panel below">
         <div class="titleline"><h2>Your fuel plan</h2><div class="titleactions"><button type="button" class="textbutton" id="sendPhone" hidden>📱 Send to phone</button><button type="button" class="textbutton" id="print">Print plan ↗</button></div></div>
         <div id="stops"><div class="empty"><h3>Start full. Stop with room to spare.</h3><p>Enter your trip to find gas stations, with today's prices, along your driving route.</p></div></div>
@@ -118,5 +129,6 @@
 <script src="vendor/qrcode.js"></script>
 <script src="sendtophone.js"></script>
 <script src="weather.js"></script>
+<script src="weatherdrive.js"></script>
 </body>
 </html>
