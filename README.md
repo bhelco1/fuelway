@@ -7,15 +7,18 @@ Runs as a standalone desktop app on macOS and Windows. Needs an internet connect
 ## Get a Google API key (one time)
 
 1. In the Google Cloud console, create a project and turn on billing.
-2. Enable **Places API (New)** and **Routes API** and **Map Tiles API** for the project.
-3. Create an API key. It's a good idea to restrict it to those three APIs.
-4. Open Fuelway → **Settings** → paste the key → **Save & test key**.
+2. Enable **Places API (New)**, **Routes API**, **Map Tiles API** and **Weather API** for the project.
+3. Create an API key. It's a good idea to restrict it to those four APIs: on the key's page in **Google Maps Platform > Keys & Credentials**, pick them in **Select API restrictions**. Selecting an API there doesn't enable it; step 2 does that.
+4. Cap the Weather API at about **2,000 requests a day**: in the Cloud console go to **Google Maps Platform > Quotas**, select the Weather API, tick its per-day request quota, click **Edit**, enter 2000 and click **Submit request**.
+5. Open Fuelway → **Settings** → paste the key → **Save & test key**.
 
 The key is stored only on that computer (encrypted with the OS keychain where available).
 
 ### What it costs
 
-Google gives each API a monthly free allowance. A typical trip makes about 2 place lookups, 1 route request, and 1–2 station searches per fuel stop. The station search, with fuel prices, is billed as "Places API Text Search Enterprise + Atmosphere", which has the smallest free allowance (1,000/month at the time of writing). Personal use for a few people should stay inside it. Check current pricing on Google's site, and consider setting quotas or budget alerts in the Cloud console.
+Google gives each API a monthly free allowance. A typical trip makes about 2 place lookups, 1 route request, and 1–2 station searches per fuel stop. The station search, with fuel prices, is billed as "Places API Text Search Enterprise + Atmosphere", which has the smallest free allowance (1,000/month at the time of writing). Personal use for a few people should stay inside it.
+
+The weather on the map uses the Weather API: one call per forecast page, about 125–179 calls a trip (up to 30 places along the route, several pages each). The first 10,000 calls a month are free, about 55 trips; after that it's $0.15 per 1,000 at the time of writing. The 2,000-a-day cap in step 4 (about 11–16 trips) stops a runaway bug from spending more than that in a day. Check current pricing on Google's site, and consider setting quotas or budget alerts in the Cloud console.
 
 ## How stops are chosen
 
@@ -38,7 +41,13 @@ src/core/            All planning logic, no dependencies (tested)
   google.js          Routes API + Places API (New) calls
   planner.js         Fuel stop selection and cost math
   trip.js            Glue for one full trip
+  features.js        Feature switches (weather, weatherDrive, stops)
+  timeline.js        Sample points and clock times along a trip
+  weatherscore.js    Weather levels, worst moment, better departure, the sentence
+  weather.js         Weather API forecasts + NWS alerts for a trip
 src/renderer/        The Fuelway UI (Leaflet map, bundled)
+  weather.js         Weather on the map: sentence, balloons, tags
+  weatherdrive.js    Play the drive
 test/                87 tests (node:test, no network): 60 logic + 5 conformance + 22 screen tests
 ```
 
@@ -60,13 +69,13 @@ npm run dist:win     # build dist/Fuelway-1.0.0-win.zip
 - **Logic (60):** route math, price handling, Google request/response formats, retries, the fuel planner, whole trips against a fake Google (fuel, money and time all add up; API-call budget; with the feature switches off, the same plan and no other service asked), map tile sessions, weather forecasts against a fake Weather API (paging, units, call budget, cache, failures), US Weather Service warnings against a fake NWS (which alerts count, when, degrading when they can't be checked), and the phone bridge (keys, GPS permissions, weather).
 - **Screens (22):** the real UI in Chrome with fake data, at desktop and phone sizes: results, errors, first-run Settings, phone-only controls, map retry, re-planning on a feature's request, and weather on the trip map (departure picker, sentence and switch button, balloons, bad stretch, stop tags, failures) and Play the drive (play, pause, speeds, slider, the car's bubble, stops, fading, switch off).
 - **CI:** GitHub Actions (`.github/workflows/ci.yml`) runs all three groups on every push, pull request and weekly, and reports them to [Testament](https://testament.helcolabs.com) as `core` (unit), `trip` (integration) and `ui` (component).
-- **Live check:** `./check-key.sh` makes real Google calls (costs a few requests). Run it before handing out a new build.
+- **Live check:** `./check-key.sh` makes real Google calls, one to each of the four APIs (costs a few requests; the Weather API check asks for one hour at one place). Run it before handing out a new build.
 
 ## Built-in key (so friends don't need one)
 
 Put your key, alone on one line, in `fuelway-key.txt` in this folder before building. The build copies it into the app as `src/bundled-key.txt`. Both files are git-ignored. A key saved in Settings always takes priority over the built-in one; clearing it in Settings falls back to the built-in key.
 
-Anyone with a copy of the app can extract a built-in key, and everything it's used for is billed to your account. Restrict the key to Places API (New) + Routes API, and cap usage in the Cloud console.
+Anyone with a copy of the app can extract a built-in key, and everything it's used for is billed to your account. Restrict the key to Places API (New), Routes API, Map Tiles API and Weather API, and cap usage in the Cloud console.
 
 ## Sharing with friends (Windows)
 
@@ -96,3 +105,46 @@ To remove the feature entirely:
 3. In `src/renderer/index.html`, delete the `#sendPhone` button and the block marked `Send to phone`.
 4. In `test/ui.test.js`, delete the tests whose names start with `ui: send to phone`.
 5. Optional leftovers (harmless): `copyText`/`clipboard:write` in `preload.js`/`main.js`, the `.titleactions`/`#sendLegs`/`.print-only`/`body.print-qr` styles.
+
+## Weather on the map (removable)
+
+After a trip is planned, one sentence above the map says whether the weather on the way is fine for the chosen departure, and offers a better time when there is one. Balloons on the map show the forecast where you'll be when you get there, bad stretches of road are drawn thicker, and each stop row gets a weather tag and its local arrival time. **Play the drive** runs a car along the route with its weather. Forecasts come from Google's Weather API; US warnings and advisories come from the National Weather Service, which needs no key.
+
+The switches are in `src/core/features.js`: `weather` (everything above) and `weatherDrive` (Play the drive only; it needs `weather` on too). Set one to `false` and that feature is gone, with no other change: its code isn't called, nothing is fetched, and its markup stays hidden.
+
+Google requires the line "Source: Includes weather data from Google" beside the weather; it sits at the bottom of the weather box. Requests to the Weather Service carry the User-Agent `Fuelway (github.com/bhelco1/fuelway)`, and never the Google key.
+
+To remove the weather entirely (Play the drive included):
+1. Delete `src/core/weather.js`, `src/core/weatherscore.js`, `src/core/timeline.js`, `src/renderer/weather.js`, `src/renderer/weatherdrive.js`, `test/weather.test.js`, `test/weatherscore.test.js`, `test/timeline.test.js` and `test/fake-weather.js`. (When Stops along the way is built it will use `timeline.js`; keep it then.)
+2. In `src/core/features.js`, delete the `weatherDrive` comment line and `weather: true, weatherDrive: true,` from the switches.
+3. In `src/main.js`, delete the `weatherFor` require line and the `weather:for` handler with its comment. In `src/preload.js`, delete the `weatherFor:` line.
+4. In `mobile/bridge-core.js`, delete `weatherFor` from `createBridge`'s parameters and the `async weatherFor(trip)` method with its comment. In `mobile/bridge.js`, delete the `weatherFor` import and `weatherFor` from the `createBridge` call.
+5. In `src/core/http.js`, delete the `get` function with its comment, change `return { post, get };` to `return { post };`, and drop ", and GET for the Weather API" from the first comment.
+6. In `src/renderer/index.html`, delete the blocks marked `Weather on the trip map` (`#weather`) and `Play the drive` (`#wxDrive`), and the `weather.js` and `weatherdrive.js` script tags.
+7. In `src/renderer/styles.css`, delete everything from the `Weather on the trip map` block marker to the end of the file (the weather block and the Play the drive block).
+8. In `package.json`, delete `test/timeline.test.js test/weatherscore.test.js test/weather.test.js` from `test:unit` and `test:ci:core`.
+9. In `test/ui.test.js`:
+   - delete the requires of `../src/core/weather`, `../src/core/timeline` and `./fake-weather`;
+   - delete the weather fixtures, from `// Weather fixtures` through `const WEATHER_ON`;
+   - delete `wxStormy, wxPartial, wxTotal` from the `let` line and the three lines (and their comment) that set them in `test.before`;
+   - in `open`: delete `weather: []` from `window.__calls`, `weatherCount`, the fake `weatherFor` and the `if (cfg.clock)` line; make `getFeatures`' default `{ stops: false }`;
+   - in the first test: make the options `features: { stops: false }` with no `weather:`, and delete the `// Switches off (gate 8)` lines up to the `no script errors` check;
+   - delete everything from `// ---------- weather on the trip map (row B5)` to the end of the file.
+10. In `test/flags-off.test.js`: delete the `weatherDrive` comment line and the `weatherFor` require; make `OFF` `{ stops: false }`; in the refused-switch check use `stops: 'false'` and `/Feature switch "stops" must be true or false/`; delete the `weatherDrive: 0` check and ", Play the drive included" from the message; in the second test, change `const trip = await planFullTrip(…)` to `await planFullTrip(…)` and delete the `weatherFor` call, the two `weather` asserts and the `api.weather.gov` assert.
+11. In `check-key.sh`, delete the Weather API check (its `echo` and `curl` lines) and say "three" Google APIs in the first comment.
+12. Docs: take the Weather API out of "Get a Google API key", "What it costs", "Built-in key", "Project layout" and "Tests" above, delete this section, and update the test counts here and in `CLAUDE.md`. `docs/weather-api-notes.md`, the `docs/mockup-weather-*.dc.html` mockups and the dev plan are planning records and can stay. Removing tests changes what CI reports to testpulse (see `CLAUDE.md`).
+13. Leftovers that stay on purpose: the `fuelway:planned` view (map and rows) and `fuelway:replan` in `app.js`, `departure` in `trip.js`, and `getFeatures` / `features:get` in the bridges. Stops along the way uses them too.
+
+Removal leaves 59 tests (46 logic and conformance, 13 screen).
+
+To remove only Play the drive:
+1. Delete `src/renderer/weatherdrive.js`.
+2. In `src/renderer/index.html`, delete the block marked `Play the drive` (`#wxDrive`) and the `weatherdrive.js` script tag.
+3. In `src/renderer/styles.css`, delete everything from the `Play the drive` block marker to the end of the file, and the `#map.wx-faded .wxb` line in the weather block.
+4. In `src/core/features.js`, delete the `weatherDrive` comment line and `weatherDrive: true,`.
+5. In `src/renderer/weather.js`, delete the four comment lines starting `// Hook for Play the drive`.
+6. In `test/ui.test.js`, delete everything from `// ---------- play the drive (row B5b)` to the end of the file, and the `if (cfg.clock)` line in `open`.
+7. In `test/flags-off.test.js`, delete the `weatherDrive` comment line, `weatherDrive: false,` from `OFF`, the `weatherDrive: 0` check, and ", Play the drive included" from the message.
+8. Optional leftovers (harmless): the `fuelway:weather` and `fuelway:weather-cleared` events `weather.js` sends (nothing listens), and Play the drive in this README's Tests line and section.
+
+Removal leaves 83 tests (65 logic and conformance, 18 screen).
