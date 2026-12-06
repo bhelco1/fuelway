@@ -46,7 +46,7 @@
       "status": "todo"
     }
   ],
-  "now": "Weather on the trip map and play the drive are in (87 tests, reporting to Testament). Next: the real-key check with Bobby (B6).",
+  "now": "Weather is done and checked on a real key (B0-B6). Small fixes next, then Stops along the way (Phase C).",
   "next": [
     "B5-B6: the sentence, balloons and route colouring, play the drive, real-key check",
     "Then stops along the way (Phase C)",
