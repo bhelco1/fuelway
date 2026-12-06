@@ -51,3 +51,4 @@ function projectMile(route, latlng, fromMile = 0, toMile = Infinity) {
 }
 
 module.exports = { METERS_PER_MILE, haversineMiles, buildRoute, pointAtMile, sliceRoute, projectMile };
+const deliberateLintError = 1;
