@@ -3,7 +3,7 @@
 // Everything platform-specific (storage, GPS, Google calls) is passed in.
 const FEATURES = require('../src/core/features');
 
-function createBridge({ storage, geolocation, planFullTrip, testKey, createTileSession, weatherFor, bundledKey = '', now = () => Date.now(), features = FEATURES }) {
+function createBridge({ storage, geolocation, planFullTrip, testKey, createTileSession, weatherFor, findStops, bundledKey = '', now = () => Date.now(), features = FEATURES }) {
   const store = {
     get(k) { try { return storage.getItem(k); } catch { return null; } },
     set(k, v) { try { v == null ? storage.removeItem(k) : storage.setItem(k, v); } catch { /* storage unavailable */ } },
@@ -39,6 +39,11 @@ function createBridge({ storage, geolocation, planFullTrip, testKey, createTileS
     async weatherFor(trip) {
       try { return { ok: true, result: await weatherFor(trip, { apiKey: getKey(), features }) }; }
       catch (err) { return { ok: false, error: (err && err.message) || 'Something went wrong getting the weather.' }; }
+    },
+    // Places to stop at along the way (plan 5.4); the key stays here.
+    async findStops(trip, request) {
+      try { return { ok: true, result: await findStops(trip, request, { apiKey: getKey(), features }) }; }
+      catch (err) { return { ok: false, error: (err && err.message) || 'Something went wrong finding places to stop.' }; }
     },
     async mapSession() {
       const key = getKey();
