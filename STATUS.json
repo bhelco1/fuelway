@@ -46,7 +46,7 @@
       "status": "todo"
     }
   ],
-  "now": "Stops along the way: planner and search done (C1, C2; 96 tests). Building the Add a stop box (C3).",
+  "now": "Weather and Stops along the way are built (101 tests). Builds made overnight; next: C4 real-key stops check and trying the apps, with Bobby.",
   "next": [
     "B5-B6: the sentence, balloons and route colouring, play the drive, real-key check",
     "Then stops along the way (Phase C)",
