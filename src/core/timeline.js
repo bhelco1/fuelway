@@ -1,0 +1,115 @@
+'use strict';
+// Weather timeline (plan 5.1): sample points along a planned trip, clock times for a departure, and dark/light per point.
+// Pure functions: input is planFullTrip's result; times are UTC instants in ms.
+
+const { buildRoute, pointAtMile, METERS_PER_MILE } = require('./geo');
+
+const SAMPLE_MILES = 50, MAX_POINTS = 30, NEAR_MILES = 5;
+const SUN_ZENITH = 90.833; // NOAA: sunrise/sunset is when the sun's centre is 0.833° below the horizon (refraction + radius)
+
+// "Boise, ID" from a US formatted address like "123 Main St, Boise, ID 83702, USA"; null when it doesn't have that shape.
+function townOf(address) {
+  const parts = String(address || '').split(',').map(s => s.trim());
+  if (parts.at(-1) === 'USA') parts.pop();
+  const state = /^([A-Z]{2})(\s+\d{5}(-\d{4})?)?$/.exec(parts.at(-1) || '');
+  return state && parts.length >= 2 && parts.at(-2) ? `${parts.at(-2)}, ${state[1]}` : null;
+}
+
+// Points: start, one about every 50 miles (wider on long routes so the total stays ≤ 30), every fuel stop, destination.
+// Each has kind, lat, lng, mile, secondsFromStart (driving plus time at earlier stops); named places also have name,
+// and town ("Boise, ID", or null when the address doesn't give one).
+// Row C1 adds extra stops here as kind 'stop'; their times already flow through each stop's arriveAfterSeconds/legSeconds.
+function buildTimeline(trip, { spacingMiles = SAMPLE_MILES, maxPoints = MAX_POINTS } = {}) {
+  const miles = trip.routeMiles, route = buildRoute(trip.points, miles * METERS_PER_MILE);
+  const stops = trip.stops || [];
+  // Time anchors: arrive at each stop, leave it again (the next leg's start), arrive at the end.
+  const anchors = [{ mile: 0, seconds: 0 }];
+  stops.forEach((s, i) => {
+    anchors.push({ mile: s.mile, seconds: s.arriveAfterSeconds });
+    const next = stops[i + 1];
+    anchors.push({ mile: s.mile, seconds: next ? next.arriveAfterSeconds - next.legSeconds : trip.totalSeconds - trip.finalLegSeconds });
+  });
+  anchors.push({ mile: miles, seconds: trip.totalSeconds });
+  const secondsAt = mile => {
+    let i = 1;
+    while (i < anchors.length - 1 && anchors[i].mile < mile) i++;
+    const a = anchors[i - 1], b = anchors[i];
+    return b.mile > a.mile ? a.seconds + (b.seconds - a.seconds) * (mile - a.mile) / (b.mile - a.mile) : a.seconds;
+  };
+  const place = p => ({ ...(p.name && { name: p.name }), town: townOf(p.address) });
+  const fixed = [
+    { kind: 'start', lat: trip.from.lat, lng: trip.from.lng, mile: 0, secondsFromStart: 0, ...place(trip.from) },
+    ...stops.map(s => ({ kind: 'fuel', lat: s.lat, lng: s.lng, mile: s.mile, secondsFromStart: s.arriveAfterSeconds, ...place(s) })),
+    { kind: 'destination', lat: trip.to.lat, lng: trip.to.lng, mile: miles, secondsFromStart: trip.totalSeconds, ...place(trip.to) },
+  ];
+  const room = Math.max(0, maxPoints - fixed.length);
+  const spacing = Math.max(spacingMiles, miles / (room + 1));
+  const samples = [];
+  for (let k = 1; k * spacing < miles - 1e-9 && samples.length < room; k++) {
+    const mile = k * spacing, [lat, lng] = pointAtMile(route, mile);
+    samples.push({ kind: 'sample', lat, lng, mile, secondsFromStart: secondsAt(mile) });
+  }
+  const order = { start: 0, sample: 1, fuel: 1, destination: 2 };
+  return [...fixed, ...samples].sort((a, b) => order[a.kind] - order[b.kind] || a.mile - b.mile);
+}
+
+// What to call point i on screen. A fuel stop goes by its town ("near Boise, ID"), not the station's brand; other named
+// places (start, destination) by their name. An unnamed point is "40 mi past Boise, ID" after the nearest named place behind
+// it (by town, else its name), "near Boise, ID" within 5 miles of it; "mile 240" when nothing named lies behind.
+function placeLabel(points, i) {
+  const p = points[i];
+  if (p.kind === 'fuel' && p.town) return `near ${p.town}`;
+  if (p.name) return p.name;
+  for (let j = i - 1; j >= 0; j--) {
+    const q = points[j], ref = q.town || q.name;
+    if (ref && q.mile <= p.mile) {
+      const past = Math.round(p.mile - q.mile);
+      return past <= NEAR_MILES ? `near ${ref}` : `${past} mi past ${ref}`;
+    }
+  }
+  return `mile ${Math.round(p.mile)}`;
+}
+
+// The sun's zenith angle (degrees) at an instant and place: NOAA solar position equations (NOAA ESRL solar calculator spreadsheet).
+function solarZenith(ms, lat, lng) {
+  const rad = Math.PI / 180, deg = 180 / Math.PI;
+  const jc = (ms / 86400000 + 2440587.5 - 2451545) / 36525;
+  const L = (280.46646 + jc * (36000.76983 + jc * 0.0003032)) % 360;
+  const M = 357.52911 + jc * (35999.05029 - 0.0001537 * jc);
+  const e = 0.016708634 - jc * (0.000042037 + 0.0000001267 * jc);
+  const C = Math.sin(M * rad) * (1.914602 - jc * (0.004817 + 0.000014 * jc)) + Math.sin(2 * M * rad) * (0.019993 - 0.000101 * jc) + Math.sin(3 * M * rad) * 0.000289;
+  const omega = 125.04 - 1934.136 * jc;
+  const appLong = L + C - 0.00569 - 0.00478 * Math.sin(omega * rad);
+  const obliq = 23 + (26 + (21.448 - jc * (46.815 + jc * (0.00059 - jc * 0.001813))) / 60) / 60 + 0.00256 * Math.cos(omega * rad);
+  const decl = Math.asin(Math.sin(obliq * rad) * Math.sin(appLong * rad));
+  const y = Math.tan(obliq * rad / 2) ** 2;
+  const eqTime = 4 * deg * (y * Math.sin(2 * L * rad) - 2 * e * Math.sin(M * rad) + 4 * e * y * Math.sin(M * rad) * Math.cos(2 * L * rad)
+    - 0.5 * y * y * Math.sin(4 * L * rad) - 1.25 * e * e * Math.sin(2 * M * rad));
+  const utcMinutes = (((ms % 86400000) + 86400000) % 86400000) / 60000;
+  const trueSolar = (((utcMinutes + eqTime + 4 * lng) % 1440) + 1440) % 1440;
+  const hourAngle = trueSolar / 4 - 180;
+  const cosZ = Math.sin(lat * rad) * Math.sin(decl) + Math.cos(lat * rad) * Math.cos(decl) * Math.cos(hourAngle * rad);
+  return Math.acos(Math.max(-1, Math.min(1, cosZ))) * deg;
+}
+
+// Before sunrise or after sunset at that place.
+const isDark = (ms, lat, lng) => solarZenith(ms, lat, lng) > SUN_ZENITH;
+
+const toMs = t => (t instanceof Date ? t.getTime() : Number(t));
+
+// Each point with its arrival instant (ms, UTC) and whether it is dark then, for one departure (Date or ms).
+function atDeparture(points, departure) {
+  const start = toMs(departure);
+  return points.map(p => {
+    const arrival = start + p.secondsFromStart * 1000;
+    return { ...p, arrival, dark: isDark(arrival, p.lat, p.lng) };
+  });
+}
+
+// "3:20 pm" for an instant in an IANA zone (the zone comes from the point's forecast, never hard-coded).
+function formatTime(instant, timeZone, options = { hour: 'numeric', minute: '2-digit' }) {
+  return new Intl.DateTimeFormat('en-US', { ...options, hour12: true, timeZone }).format(toMs(instant))
+    .replace(/\s+/g, ' ').replace(/\b(AM|PM)\b/g, s => s.toLowerCase());
+}
+
+module.exports = { buildTimeline, placeLabel, townOf, atDeparture, isDark, solarZenith, formatTime };
