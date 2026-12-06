@@ -60,3 +60,16 @@ test('trip: result carries Send-to-phone links; an unknown destination fails cle
   await assert.rejects(planFullTrip({ ...INPUT, destination: 'Nowhere, ZZ' }, { apiKey: 'k', fetchImpl: fetchLost }), /Couldn't find "Nowhere, ZZ"/);
   assert.equal(lost.calls.route.length, 0, 'no route or station searches wasted on a bad address');
 });
+
+test('trip: a valid ISO 8601 departure comes back unchanged and nothing else changes; an invalid one is dropped', async () => {
+  const updateTime = new Date().toISOString();
+  const plan = input => planFullTrip(input, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime }).fetchImpl });
+  const base = await plan(INPUT);
+  assert.equal('departure' in base, false, 'no departure given, none returned');
+  const { departure, ...rest } = await plan({ ...INPUT, departure: '2026-12-06T09:00:00-07:00' });
+  assert.equal(departure, '2026-12-06T09:00:00-07:00');
+  assert.deepEqual(rest, base);
+  for (const bad of ['tomorrow', '2026-12-06', 'Dec 6 2026 09:00', '2026-13-06T09:00', '', 1765036800000, null]) {
+    assert.equal('departure' in await plan({ ...INPUT, departure: bad }), false, `kept invalid departure ${JSON.stringify(bad)}`);
+  }
+});

@@ -1,8 +1,9 @@
 'use strict';
 // The phone app's window.fuelway, as a factory so it can be tested without a phone.
 // Everything platform-specific (storage, GPS, Google calls) is passed in.
+const FEATURES = require('../src/core/features');
 
-function createBridge({ storage, geolocation, planFullTrip, testKey, createTileSession, bundledKey = '', now = () => Date.now() }) {
+function createBridge({ storage, geolocation, planFullTrip, testKey, createTileSession, bundledKey = '', now = () => Date.now(), features = FEATURES }) {
   const store = {
     get(k) { try { return storage.getItem(k); } catch { return null; } },
     set(k, v) { try { v == null ? storage.removeItem(k) : storage.setItem(k, v); } catch { /* storage unavailable */ } },
@@ -16,6 +17,7 @@ function createBridge({ storage, geolocation, planFullTrip, testKey, createTileS
   return {
     canPrint: false,
     platform: 'phone',
+    async getFeatures() { return { ...features }; },
     async getSettings() {
       const own = savedKey(), k = getKey();
       let lastInputs;

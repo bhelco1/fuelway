@@ -269,3 +269,27 @@ test('ui: double-clicking Plan only plans once; controls lock while it runs', as
   assert.equal(await page.isEnabled('#submit'), true, 'unlocked afterwards');
   await context.close();
 });
+
+test('ui: fuelway:replan re-plans the last trip with the extra detail, and does nothing before a trip is planned', async () => {
+  const departure = '2026-12-06T09:00:00-07:00';
+  for (const [viewport, phone] of [[DESKTOP, false], [PHONE, true]]) {
+    const { page, context, errors } = await open({ phone, results: [{ result: sample }, { result: noStops }] }, viewport);
+    await page.evaluate(() => { window.__planned = 0; document.addEventListener('fuelway:planned', () => window.__planned++); });
+    await page.evaluate(d => document.dispatchEvent(new CustomEvent('fuelway:replan', { detail: { departure: d } })), departure);
+    await fill(page); await page.click('#submit'); await page.waitForSelector('.stop .legtime');
+    const first = await page.evaluate(() => window.__calls.plan);
+    assert.equal(first.length, 1, 'a replan before any trip asks for nothing');
+    assert.equal('departure' in first[0], false);
+    await page.evaluate(d => document.dispatchEvent(new CustomEvent('fuelway:replan', { detail: { departure: d } })), departure);
+    await page.waitForFunction(() => document.getElementById('count').textContent === '0');
+    const calls = await page.evaluate(() => window.__calls.plan);
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[1], { ...calls[0], departure }, 'same inputs plus the departure');
+    assert.equal(await page.locator('.stop').count(), 2, 're-rendered with the new result');
+    assert.match(await text(page, '#status'), /Trip ready: 0 fuel stops/);
+    assert.equal(await page.evaluate(() => window.__planned), 2, 'fuelway:planned fires for the re-plan too');
+    assert.equal(await page.inputValue('#destination'), INPUT.destination, 'the form is left as it was');
+    assert.deepEqual(errors, [], 'no script errors');
+    await context.close();
+  }
+});

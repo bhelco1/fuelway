@@ -39,16 +39,16 @@ src/core/            All planning logic, no dependencies (tested)
   planner.js         Fuel stop selection and cost math
   trip.js            Glue for one full trip
 src/renderer/        The Fuelway UI (Leaflet map, bundled)
-test/                55 tests (node:test, no network): 38 logic + 5 conformance + 12 screen tests
+test/                59 tests (node:test, no network): 41 logic + 5 conformance + 13 screen tests
 ```
 
 ## Commands
 
 ```
 npm install          # once: needed for the screen tests and to run/build the app
-npm test             # all 55 tests (screen tests use your installed Google Chrome)
-npm run test:unit    # the 38 logic and 5 conformance tests (no install needed)
-npm run test:ui      # just the 12 screen tests
+npm test             # all 59 tests (screen tests use your installed Google Chrome)
+npm run test:unit    # the 41 logic and 5 conformance tests (no install needed)
+npm run test:ui      # just the 13 screen tests
 npm run lint         # ESLint
 npm start            # run in development
 npm run dist:mac     # build dist/mac-arm64/Fuelway.app
@@ -57,8 +57,8 @@ npm run dist:win     # build dist/Fuelway-1.0.0-win.zip
 
 ## Tests
 
-- **Logic (38):** route math, price handling, Google request/response formats, retries, the fuel planner, whole trips against a fake Google (fuel, money and time all add up; API-call budget), map tile sessions, and the phone bridge (keys, GPS permissions).
-- **Screens (12):** the real UI in Chrome with fake data, at desktop and phone sizes: results, errors, first-run Settings, phone-only controls, map retry.
+- **Logic (41):** route math, price handling, Google request/response formats, retries, the fuel planner, whole trips against a fake Google (fuel, money and time all add up; API-call budget; with the feature switches off, the same plan and no other service asked), map tile sessions, and the phone bridge (keys, GPS permissions).
+- **Screens (13):** the real UI in Chrome with fake data, at desktop and phone sizes: results, errors, first-run Settings, phone-only controls, map retry, re-planning on a feature's request.
 - **CI:** GitHub Actions (`.github/workflows/ci.yml`) runs all three groups on every push, pull request and weekly, and reports them to [Testament](https://testament.helcolabs.com) as `core` (unit), `trip` (integration) and `ui` (component).
 - **Live check:** `./check-key.sh` makes real Google calls (costs a few requests). Run it before handing out a new build.
 

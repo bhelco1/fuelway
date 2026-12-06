@@ -1,0 +1,28 @@
+'use strict';
+// Gate 8 of the weather and stops plan: with both feature switches off, Fuelway is the fuel planner it was
+// before those features, and asks nothing of any service but the Google hosts it already used.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { planFullTrip } = require('../src/core/trip');
+const { createBridge } = require('../mobile/bridge-core');
+const { INPUT, fakeGoogle } = require('./fake-google');
+
+const OFF = { weather: false, stops: false };
+const FUEL_PLANNER_HOSTS = ['places.googleapis.com', 'routes.googleapis.com'];
+
+test('flags-off: with both switches off a trip plans exactly as with the switches as shipped; a switch not true or false is refused', async () => {
+  const updateTime = new Date().toISOString();
+  const shipped = await planFullTrip(INPUT, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime }).fetchImpl });
+  const off = await planFullTrip(INPUT, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime }).fetchImpl, features: OFF });
+  assert.deepEqual(off, shipped);
+  await assert.rejects(planFullTrip(INPUT, { apiKey: 'k', fetchImpl: fakeGoogle().fetchImpl, features: { ...OFF, weather: 'false' } }), /Feature switch "weather" must be true or false/);
+  const phone = createBridge({ storage: null, features: OFF, planFullTrip: async () => ({}), testKey: async () => {}, createTileSession: async () => ({}) });
+  assert.deepEqual(await phone.getFeatures(), OFF, 'the phone bridge hands the renderer the switches it was given');
+});
+
+test('flags-off: with both switches off only the fuel planner\'s Google hosts are asked anything', async () => {
+  const { calls, fetchImpl } = fakeGoogle();
+  await planFullTrip(INPUT, { apiKey: 'k', fetchImpl, features: OFF });
+  assert.ok(calls.urls.length > 0);
+  for (const url of calls.urls) assert.ok(FUEL_PLANNER_HOSTS.includes(new URL(url).hostname), `unexpected request with the switches off: ${url}`);
+});

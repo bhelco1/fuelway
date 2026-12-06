@@ -13,9 +13,11 @@ const ROUTE_MILES = 880, MPH = 63;
 
 // Fake Google. Stations every ~8 miles along whatever stretch is searched, priced, with Google-style
 // routing summaries (drive distance/time from the search origin). Records every call.
-function fakeGoogle({ failLastLeg = false } = {}) {
-  const calls = { geocode: [], route: [], stations: 0 };
+// `updateTime` pins the price timestamps, so two plans can be compared exactly; `calls.urls` holds every request URL.
+function fakeGoogle({ failLastLeg = false, updateTime } = {}) {
+  const calls = { geocode: [], route: [], stations: 0, urls: [] };
   const fetchImpl = async (url, opts) => {
+    calls.urls.push(String(url));
     const body = JSON.parse(opts.body);
     if (url.includes('computeRoutes')) {
       const o = body.origin.location.latLng;
@@ -31,7 +33,7 @@ function fakeGoogle({ failLastLeg = false } = {}) {
       const o = body.routingParameters.origin;
       return jsonResponse(200, {
         places: seg.map((p, i) => ({ id: 'st' + p.join(), displayName: { text: 'Gas ' + i }, location: { latitude: p[0], longitude: p[1] },
-          fuelOptions: { fuelPrices: [{ type: 'REGULAR_UNLEADED', price: { units: '3', nanos: (i * 37 % 90) * 1e7 }, updateTime: new Date().toISOString() }] } })),
+          fuelOptions: { fuelPrices: [{ type: 'REGULAR_UNLEADED', price: { units: '3', nanos: (i * 37 % 90) * 1e7 }, updateTime: updateTime || new Date().toISOString() }] } })),
         routingSummaries: seg.map(p => { const mi = haversineMiles([o.latitude, o.longitude], p) * 1.05; return { legs: [{ distanceMeters: mi * METERS_PER_MILE, duration: Math.round(mi / MPH * 3600) + 's' }, { distanceMeters: 1000, duration: '60s' }] }; }),
       });
     }
