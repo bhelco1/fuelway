@@ -36,9 +36,11 @@ test('stops: ranked by Bayesian rating less added time (many-review 4.6 beats fe
   assert.deepEqual(r.results.map(p => [p.rating, p.reviews, p.addedMinutes]), [[4.6, 1840, 4], [4.5, 900, 3], [4.4, 600, 1]]);
   assert.match(r.position.near, /mi past |^near /);
 
-  // Without the 1,840-review place's lead the next search would show the 4.9 from 12 reviews: the count is what holds it back.
+  // Without the fuel-stop place, third is the one adding exactly 15 minutes (kept: only more than 15 is dropped), ahead of
+  // the 4.9 from 12 reviews.
   const lunch = await look(t, fakeGoogle(), { query: 'tacos', at: atSeconds(2 * 3600) });
-  assert.deepEqual(lunch.results.map(p => p.id), ['popular', 'mystery', 'tiny']);
+  assert.deepEqual(lunch.results.map(p => p.id), ['popular', 'mystery', 'edge']);
+  assert.deepEqual([lunch.results[2].detourSeconds, lunch.results[2].addedMinutes], [900, 15]);
   // Closed at arrival is judged in the place's own time: at 6 pm Mountain the supper club (5-10 pm) is open and ranks first.
   const evening = await look(t, fakeGoogle(), { query: 'tacos', at: Date.parse('2026-12-07T18:00:00-07:00') });
   assert.equal(evening.status, 'ok');
@@ -76,7 +78,7 @@ test('stops: one search ahead of the position and one route request; added drive
     assert.equal(p.arrival, at + s0 * 1000);
     assert.equal(p.minutes, 20);
   }
-  assert.deepEqual(r.results.map(p => p.detourSeconds), [240, 60, 120]);
+  assert.deepEqual(r.results.map(p => p.detourSeconds), [240, 60, 900]);
   assert.deepEqual(Object.keys(r.results[0]).slice(0, 12), ['id', 'name', 'address', 'lat', 'lng', 'minutes', 'driveMeters', 'driveSeconds', 'backMeters', 'backSeconds', 'detourMeters', 'detourSeconds']);
   assert.equal((await look(t, fakeGoogle(), { query: 'tacos', at })).results[0].minutes, 45, 'a stop is 45 minutes unless said');
 

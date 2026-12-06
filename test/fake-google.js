@@ -63,12 +63,14 @@ function fakeDrive(a, b, mph = MPH) {
 const daily = (open, close) => ({ periods: Array.from({ length: 7 }, (_, day) => ({ open: { day, hour: open, minute: 0 }, close: { day, hour: close, minute: 0 } })) });
 const MOUNTAIN = -420; // utcOffsetMinutes in winter
 // One fixture for each rule in plan 5.4. `at`: where along the searched stretch (0 start, 1 end), or 'behind' (16 mi behind the
-// driver). `extra`: seconds the visit adds to the drive. Each dropped place would rank in the top 3 if it were kept.
+// driver). `extra`: seconds the visit adds to the drive. Each dropped place would rank in the top 3 if it were kept; Edge BBQ
+// adds exactly 15 minutes, which is not over the limit, so it is kept.
 const STOP_PLACES = [
   { id: 'popular', name: 'Popular Tacos', at: 0.3, rating: 4.6, n: 1840, extra: 240, hours: daily(6, 23) },
   { id: 'tiny', name: 'Tiny Tacos', at: 0.4, rating: 4.9, n: 12, extra: 120, hours: daily(6, 23) },
   { id: 'mystery', name: 'Mystery Tacos', at: 0.5, rating: 4.4, n: 600, extra: 60, hours: null },
   { id: 'behind', name: 'Behind Diner', at: 'behind', rating: 4.9, n: 2000, extra: 60, hours: daily(0, 23) },
+  { id: 'edge', name: 'Edge BBQ', at: 0.65, rating: 4.7, n: 500, extra: 15 * 60, hours: daily(6, 23) },
   { id: 'far', name: 'Far Grill', at: 0.6, rating: 4.9, n: 5000, extra: 15 * 60 + 1, hours: daily(6, 23) },
   { id: 'closed', name: 'Supper Club', at: 0.7, rating: 4.8, n: 3000, extra: 60, hours: daily(17, 22) },
   { id: 'gone', name: 'Gone Grill', at: 0.8, rating: 4.9, n: 4000, extra: 60, hours: daily(6, 23), status: 'CLOSED_PERMANENTLY' },
