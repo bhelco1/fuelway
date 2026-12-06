@@ -1,0 +1,8 @@
+{
+  "appId": "com.bobby.fuelway",
+  "appName": "Fuelway",
+  "webDir": "www",
+  "plugins": {
+    "CapacitorHttp": { "enabled": true }
+  }
+}

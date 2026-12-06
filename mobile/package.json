@@ -1,0 +1,19 @@
+{
+  "name": "fuelway-mobile",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Fuelway for Android/iPhone (Capacitor). Shares ../src with the desktop app.",
+  "scripts": {
+    "www": "node build-www.js",
+    "sync": "node build-www.js && npx cap sync"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/core": "^8.6.3",
+    "@capacitor/geolocation": "^8.2.6"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.6.3",
+    "esbuild": "^0.28.2"
+  }
+}

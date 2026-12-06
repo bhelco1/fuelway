@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '41 6 * * 1'
+
+permissions:
+  contents: read
+
+env:
+  ELECTRON_SKIP_BINARY_DOWNLOAD: '1' # tests don't launch Electron; skips a ~100 MB download
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Logic tests (unit)
+        if: ${{ !cancelled() }}
+        run: npm run test:ci:core
+      - name: Whole-trip tests (integration)
+        if: ${{ !cancelled() }}
+        run: npm run test:ci:trip
+      - name: Report core to testpulse
+        if: always()
+        uses: bhelco1/testpulse/.github/actions/report@v1
+        with:
+          job: test
+          module: core
+          platform: node
+          format: junit
+          results: test-results/core.xml
+          coverage-format: istanbul
+          coverage-file: coverage/core/coverage-summary.json
+          url: ${{ vars.TESTPULSE_URL }}
+          token: ${{ secrets.TESTPULSE_TOKEN }}
+      - name: Report trip to testpulse
+        if: always()
+        uses: bhelco1/testpulse/.github/actions/report@v1
+        with:
+          job: test
+          module: trip
+          platform: node
+          format: junit
+          results: test-results/trip.xml
+          url: ${{ vars.TESTPULSE_URL }}
+          token: ${{ secrets.TESTPULSE_TOKEN }}
+
+  ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Screen tests (Google Chrome preinstalled on the runner)
+        if: ${{ !cancelled() }}
+        run: npm run test:ci:ui
+      - name: Report ui to testpulse
+        if: always()
+        uses: bhelco1/testpulse/.github/actions/report@v1
+        with:
+          job: ui
+          module: ui
+          platform: chrome
+          format: junit
+          results: test-results/ui.xml
+          url: ${{ vars.TESTPULSE_URL }}
+          token: ${{ secrets.TESTPULSE_TOKEN }}

@@ -1,0 +1,92 @@
+'use strict';
+const { app, BrowserWindow, ipcMain, shell, safeStorage, clipboard } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const { planFullTrip, testKey } = require('./core/trip');
+const { createTileSession } = require('./core/google');
+
+const configPath = () => path.join(app.getPath('userData'), 'config.json');
+
+function readConfig() {
+  try { return JSON.parse(fs.readFileSync(configPath(), 'utf8')); } catch { return {}; }
+}
+function writeConfig(cfg) {
+  fs.mkdirSync(path.dirname(configPath()), { recursive: true });
+  fs.writeFileSync(configPath(), JSON.stringify(cfg, null, 2), { mode: 0o600 });
+}
+// Key built into the app at build time (from fuelway-key.txt), so friends don't need their own.
+function bundledKey() {
+  try { return fs.readFileSync(path.join(__dirname, 'bundled-key.txt'), 'utf8').trim(); } catch { return ''; }
+}
+function savedKey() {
+  const cfg = readConfig();
+  if (cfg.keyEnc && safeStorage.isEncryptionAvailable()) {
+    try { return safeStorage.decryptString(Buffer.from(cfg.keyEnc, 'base64')); } catch { return ''; }
+  }
+  return cfg.key || '';
+}
+// A key saved in Settings wins; otherwise use the built-in one.
+const getKey = () => savedKey() || bundledKey();
+function setKey(key) {
+  const cfg = readConfig();
+  delete cfg.key; delete cfg.keyEnc;
+  if (key) {
+    if (safeStorage.isEncryptionAvailable()) cfg.keyEnc = safeStorage.encryptString(key).toString('base64');
+    else cfg.key = key;
+  }
+  writeConfig(cfg);
+}
+
+function createWindow() {
+  const win = new BrowserWindow({
+    width: 1320, height: 900, minWidth: 380, minHeight: 600,
+    title: 'Fuelway', backgroundColor: '#f5f5ed',
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  win.setMenuBarVisibility(false);
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  // Links (Google Maps directions etc.) open in the person's normal browser.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https:\/\//.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('file://')) { e.preventDefault(); if (/^https:\/\//.test(url)) shell.openExternal(url); } });
+}
+
+ipcMain.handle('settings:get', () => {
+  const own = savedKey(), k = getKey(), cfg = readConfig();
+  return { hasKey: !!k, builtIn: !own && !!k, keyHint: own ? '••••' + own.slice(-4) : '', lastInputs: cfg.lastInputs || null };
+});
+ipcMain.handle('settings:setKey', async (_e, key) => {
+  key = String(key || '').trim();
+  if (!key) { setKey(''); return { ok: true }; }
+  try { await testKey(key); setKey(key); return { ok: true }; }
+  catch (err) { return { ok: false, error: err.message }; }
+});
+ipcMain.handle('clipboard:write', (_e, text) => { clipboard.writeText(String(text || '')); return true; });
+let tileSession = null; // { key, session, expiry }
+ipcMain.handle('map:session', async () => {
+  const key = getKey();
+  if (!key) return { ok: false, error: 'No API key.' };
+  const now = Date.now() / 1000;
+  if (!tileSession || tileSession.key !== key || tileSession.expiry - now < 3600) {
+    try { tileSession = { key, ...(await createTileSession(key)) }; }
+    catch (err) { tileSession = null; return { ok: false, error: err.message }; }
+  }
+  return { ok: true, session: tileSession.session, key };
+});
+ipcMain.handle('trip:plan', async (e, input) => {
+  const cfg = readConfig(); cfg.lastInputs = input; writeConfig(cfg);
+  try {
+    const result = await planFullTrip(input, { apiKey: getKey(), progress: msg => e.sender.send('trip:progress', msg) });
+    return { ok: true, result };
+  } catch (err) {
+    return { ok: false, error: err.message || 'Something went wrong planning this trip.' };
+  }
+});
+
+app.whenReady().then(() => {
+  createWindow();
+  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+});
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

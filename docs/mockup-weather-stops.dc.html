@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fuelway weather window and stops</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#f5f5ed;color:#183b36;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+a{color:#216451}a:hover{color:#183b36}
+button{font:inherit;cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #8eb9a4;outline-offset:2px}
+</style>
+</helmet>
+<div style="max-width: 1280px; margin: 0 auto; padding: 0 0 40px">
+<header style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; padding: 18px 32px; background: #fffefa; border-bottom: 1px solid #dde4dc">
+<div style="font-size: 24px; font-weight: 800; letter-spacing: -1px">fuelway</div>
+<div style="font-size: 14px; color: #536660">Provo, UT → Albany, OR · 880 mi · 21.4 gal tank · 18 MPG</div>
+<div style="font-size: 12px; padding: 6px 12px; border-radius: 20px; background: #eaf0df; border: 1px solid #cbd9c8">Mockup · made-up data</div>
+</header>
+
+<main style="padding: 28px 32px; display: flex; flex-direction: column; gap: 24px">
+
+<section style="background: #fffefa; border: 1px solid #dde4dc; border-radius: 18px; padding: 24px">
+<div style="display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; align-items: baseline">
+<h1 style="margin: 0; font: 500 30px Georgia, serif; letter-spacing: -0.8px">When should you leave?</h1>
+<div style="font-size: 13px; color: #536660">Each box is one departure, scored by the worst weather you'd meet at the time you get there. Click one.</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 16px; margin: 14px 0 6px; font-size: 13px">
+<span style="display: inline-flex; align-items: center; gap: 6px"><span style="width: 16px; height: 16px; border-radius: 4px; background: #dcebd9; border: 1px solid #b9cfb5"></span>Clear run</span>
+<span style="display: inline-flex; align-items: center; gap: 6px"><span style="width: 16px; height: 16px; border-radius: 4px; background: #e9a23b"></span>Some weather</span>
+<span style="display: inline-flex; align-items: center; gap: 6px"><span style="width: 16px; height: 16px; border-radius: 4px; background: #7a2e1f"></span>Postpone</span>
+<span style="color: #536660">Faded days are further out, so less certain.</span>
+</div>
+<div style="overflow-x: auto">
+<div style="min-width: 640px; display: flex; flex-direction: column; gap: 6px; margin-top: 10px">
+<div style="display: grid; grid-template-columns: 110px repeat(5, minmax(0, 1fr)); gap: 6px; font-size: 12px; color: #536660; font-weight: 600">
+<span></span><span>6 am</span><span>9 am</span><span>Noon</span><span>3 pm</span><span>6 pm</span>
+</div>
+<sc-for list="{{days}}" as="d" hint-placeholder-count="5">
+<div style="display: grid; grid-template-columns: 110px repeat(5, minmax(0, 1fr)); gap: 6px; align-items: stretch; opacity: {{d.opacity}}">
+<div style="font-size: 14px; font-weight: 600; align-self: center">{{d.label}}</div>
+<sc-for list="{{d.cells}}" as="c" hint-placeholder-count="5">
+<button type="button" onClick="{{c.pick}}" aria-label="{{c.aria}}" aria-pressed="{{c.pressed}}" style="min-height: 52px; border: 0; border-radius: 9px; padding: 6px 8px; text-align: left; font-size: 13px; font-weight: 600; background: {{c.bg}}; color: {{c.fg}}; box-shadow: {{c.ring}}">{{c.word}}</button>
+</sc-for>
+</div>
+</sc-for>
+</div>
+</div>
+<div style="margin-top: 18px; display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between; background: #183b36; color: #fff; border-radius: 13px; padding: 18px 20px">
+<div style="flex: 999 1 420px; min-width: 0">
+<div style="font-size: 12px; letter-spacing: 1.5px; color: #c0d4c4">LEAVING {{depLabel}} · ARRIVING {{arrLabel}}</div>
+<div style="font-size: 20px; font-weight: 600; margin-top: 6px; line-height: 1.35">{{verdict}}</div>
+</div>
+<sc-if value="{{showBest}}" hint-placeholder-val="{{ true }}">
+<button type="button" onClick="{{useBest}}" style="min-height: 44px; padding: 10px 16px; border-radius: 8px; border: 1px solid #c0d4c4; background: none; color: #fff; font-weight: 600">Use the best window: {{bestLabel}}</button>
+</sc-if>
+</div>
+</section>
+
+<div style="display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start">
+
+<section style="flex: 999 1 520px; min-width: 0; background: #fffefa; border: 1px solid #dde4dc; border-radius: 18px; padding: 24px">
+<h2 style="margin: 0 0 4px; font-size: 18px">Your trip, hour by hour</h2>
+<p style="margin: 0 0 12px; font-size: 13px; color: #536660; line-height: 1.5">Weather at each place for the time you'd pass through. Total trip time: {{totalTime}}.</p>
+<sc-for list="{{rows}}" as="r" hint-placeholder-count="9">
+<div style="display: grid; grid-template-columns: 78px minmax(0, 1fr) auto; gap: 12px; align-items: center; border-top: 1px solid #dde4dc; padding: 12px 0">
+<div style="font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums">{{r.time}}<div style="font-size: 11px; font-weight: 400; color: #536660">{{r.dayNote}}</div></div>
+<div style="min-width: 0">
+<div style="font-size: 15px; font-weight: 600">{{r.place}}</div>
+<div style="font-size: 12px; color: #536660; margin-top: 2px">{{r.note}}</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end">
+<sc-if value="{{r.dark}}" hint-placeholder-val="{{ false }}">
+<span style="font-size: 12px; font-weight: 600; padding: 4px 9px; border-radius: 20px; background: #2b3a4a; color: #fff">After dark</span>
+</sc-if>
+<span style="font-size: 12px; font-weight: 600; padding: 4px 9px; border-radius: 20px; background: {{r.bg}}; color: {{r.fg}}">{{r.cond}}</span>
+<sc-if value="{{r.removable}}" hint-placeholder-val="{{ false }}">
+<button type="button" onClick="{{removeStop}}" style="min-height: 28px; font-size: 12px; padding: 4px 9px; border-radius: 20px; border: 1px solid #cfd9d2; background: #fff; color: #183b36">Remove</button>
+</sc-if>
+</div>
+</div>
+</sc-for>
+</section>
+
+<section style="flex: 1 1 380px; min-width: 0; background: #fffefa; border: 1px solid #dde4dc; border-radius: 18px; padding: 24px">
+<h2 style="margin: 0 0 4px; font-size: 18px">Add a stop</h2>
+<p style="margin: 0 0 14px; font-size: 13px; color: #536660; line-height: 1.5">Say what you're in the mood for and when. Fuelway works out where you'll be.</p>
+<div style="display: grid; grid-template-columns: minmax(0, 1fr) 130px; gap: 10px">
+<div><label for="crave" style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 6px">I'm in the mood for</label>
+<input id="crave" value="{{craving}}" onChange="{{setCraving}}" style="width: 100%; box-sizing: border-box; min-height: 44px; padding: 10px 12px; border: 1px solid #cfd9d2; border-radius: 8px; font-size: 16px; color: #183b36; background: #fff"></div>
+<div><label for="when" style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 6px">Around</label>
+<select id="when" value="{{lunch}}" onChange="{{setLunch}}" style="width: 100%; min-height: 44px; padding: 10px; border: 1px solid #cfd9d2; border-radius: 8px; font-size: 16px; color: #183b36; background: #fff">
+<option value="11.5">11:30 am</option><option value="12.5">12:30 pm</option><option value="13.5">1:30 pm</option><option value="18.5">6:30 pm</option>
+</select></div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px">
+<sc-for list="{{chips}}" as="ch" hint-placeholder-count="3">
+<button type="button" onClick="{{ch.pick}}" style="min-height: 36px; padding: 6px 14px; border-radius: 20px; border: 1px solid #cfd9d2; background: #fff; color: #183b36; font-size: 13px; font-weight: 600">{{ch.label}}</button>
+</sc-for>
+</div>
+<button type="button" onClick="{{search}}" style="width: 100%; min-height: 46px; margin-top: 14px; border: 0; border-radius: 8px; background: #216451; color: #fff; font-weight: 600; font-size: 15px">Find a place on my route</button>
+
+<sc-if value="{{offRoad}}" hint-placeholder-val="{{ false }}">
+<p style="margin: 16px 0 0; font-size: 14px; line-height: 1.5; color: #7a2e1f; font-weight: 600">You're not on the road at that time with this departure. Pick another time.</p>
+</sc-if>
+<sc-if value="{{showResults}}" hint-placeholder-val="{{ true }}">
+<div style="margin-top: 18px">
+<div style="font-size: 13px; color: #536660; line-height: 1.5">{{whereLine}}</div>
+<sc-for list="{{results}}" as="p" hint-placeholder-count="3">
+<div style="margin-top: 12px; border: 1px solid {{p.border}}; border-radius: 12px; padding: 14px; background: #fff">
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between">
+<div style="font-size: 16px; font-weight: 700">{{p.name}}</div>
+<sc-if value="{{p.best}}" hint-placeholder-val="{{ false }}">
+<span style="font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 20px; background: #216451; color: #fff">Best pick</span>
+</sc-if>
+</div>
+<div style="font-size: 13px; margin-top: 6px; line-height: 1.6">{{p.rating}} stars from {{p.reviews}} reviews · adds {{p.detour}} min · open when you arrive</div>
+<sc-if value="{{p.combo}}" hint-placeholder-val="{{ false }}">
+<div style="font-size: 13px; margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: #eaf0df; font-weight: 600">{{p.comboText}}</div>
+</sc-if>
+<button type="button" onClick="{{p.add}}" style="min-height: 44px; margin-top: 10px; padding: 8px 16px; border-radius: 8px; border: 1px solid #216451; background: {{p.btnBg}}; color: {{p.btnFg}}; font-weight: 600; font-size: 14px">{{p.btnText}}</button>
+</div>
+</sc-for>
+<p style="margin: 12px 0 0; font-size: 12px; color: #536660; line-height: 1.5">Ranked by rating, number of reviews and added drive time. Nothing behind you is shown. Places and ratings here are invented for the mockup.</p>
+</div>
+</sc-if>
+</section>
+
+</div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1560}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { day: 0, slot: 1, craving: 'tacos', lunch: '12.5', searched: false, added: null }; }
+  renderVals() {
+    var self = this, st = this.state;
+    var DAYS = ['Sat Dec 12', 'Sun Dec 13', 'Mon Dec 14', 'Tue Dec 15', 'Wed Dec 16'];
+    var HOURS = [6, 9, 12, 15, 18], SLOT = ['6:00 am', '9:00 am', 'noon', '3:00 pm', '6:00 pm'];
+    var SEGS = [['Provo, UT', 0, 'Start with a full tank'], ['Tremonton, UT', 1.75, 'I-15 north'], ['Burley, ID', 3.4, 'I-84 west'],
+      ['Mountain Home, ID', 5.6, 'Fuel stop 1 · 15 min'], ['Baker City, OR', 8.3, 'I-84 west'], ['Blue Mountains pass, OR', 9.6, 'Highest point of the drive'],
+      ['Boardman, OR', 11.2, 'Fuel stop 2 · 15 min'], ['Portland, OR', 13.9, 'I-5 south'], ['Albany, OR', 15.2, 'Arrive']];
+    // level, worst segment, what you'd meet
+    var G = ['g', -1, ''];
+    var GRID = [
+      [G, G, ['c', 7, 'Rain'], ['b', 5, 'Snow'], ['b', 5, 'Heavy snow']],
+      [['b', 5, 'Heavy snow'], ['b', 5, 'Snow'], ['b', 4, 'Snow'], ['c', 2, 'Wind gusts 45 mph'], ['c', 2, 'Wind gusts 40 mph']],
+      [['c', 4, 'Fog'], G, G, ['c', 7, 'Rain'], ['c', 5, 'Freezing fog']],
+      [G, G, G, ['c', 7, 'Rain'], ['c', 7, 'Rain']],
+      [['c', 2, 'Wind gusts 40 mph'], ['c', 5, 'Light snow'], ['b', 5, 'Snow'], ['b', 5, 'Heavy snow'], ['b', 5, 'Heavy snow']]];
+    var COL = { g: ['#dcebd9', '#183b36', 'Clear'], c: ['#e9a23b', '#2b1a00', ''], b: ['#7a2e1f', '#ffffff', ''] };
+    function clock(h) { var d = Math.floor(h / 24), x = h - d * 24, hr = Math.floor(x), m = Math.round((x - hr) * 60); if (m === 60) { hr++; m = 0; }
+      var ap = hr >= 12 ? 'pm' : 'am', h12 = hr % 12 === 0 ? 12 : hr % 12; return { text: h12 + ':' + (m < 10 ? '0' : '') + m + ' ' + ap, day: d, hour: x }; }
+    function isDark(h) { var x = h % 24; return x < 7.5 || x >= 17.25; }
+    function dur(h) { var m = Math.round(h * 60); return Math.floor(m / 60) + 'h ' + (m % 60) + 'm'; }
+
+    var days = DAYS.map(function (label, di) {
+      return { label: label, opacity: di >= 3 ? 0.62 : 1, cells: GRID[di].map(function (c, si) {
+        var sel = di === st.day && si === st.slot, col = COL[c[0]];
+        return { word: c[0] === 'g' ? 'Clear' : c[2], bg: col[0], fg: col[1], pressed: sel ? 'true' : 'false',
+          ring: sel ? '0 0 0 3px #fffefa, 0 0 0 6px #183b36' : 'none',
+          aria: 'Leave ' + label + ' at ' + SLOT[si] + ': ' + (c[0] === 'g' ? 'clear run' : c[2] + ' near ' + SEGS[c[1]][0]),
+          pick: function () { self.setState({ day: di, slot: si, added: null }); } };
+      }) };
+    });
+
+    var cell = GRID[st.day][st.slot], h0 = HOURS[st.slot];
+    var lunchT = parseFloat(st.lunch), nearIdx = -1;
+    for (var i = 0; i < SEGS.length - 1; i++) if (h0 + SEGS[i][1] <= lunchT) nearIdx = i;
+    var offRoad = st.searched && (nearIdx < 0 || lunchT > h0 + 15.2);
+    var near = nearIdx >= 0 ? SEGS[nearIdx][0] : '';
+    var isFuelTown = nearIdx === 3 || nearIdx === 6;
+
+    var key = st.craving.trim().toLowerCase();
+    var DATA = { tacos: [['Taqueria La Mesa', 4.7, 1840, 4], ['El Camino Street Tacos', 4.8, 312, 9], ['Casa Fuego Cantina', 4.4, 2210, 2]],
+      bbq: [['Smoke and Sage BBQ', 4.6, 1320, 5], ['Hank\'s Pit Stop', 4.8, 190, 11], ['Rail Yard Smokehouse', 4.3, 2650, 3]],
+      coffee: [['Sagebrush Coffee Roasters', 4.8, 940, 3], ['Mile Marker Espresso', 4.6, 410, 1], ['The Daily Grind House', 4.2, 1500, 6]] };
+    var list = (DATA[key] || [['Main Street Kitchen', 4.6, 1210, 4], ['The Corner Table', 4.8, 240, 10], ['Roadhouse 84', 4.3, 1980, 2]]).map(function (p, i) {
+      return { id: key + i, name: p[0], rating: p[1], n: p[2], detour: p[3], score: p[1] * 10 + Math.log(p[2]) / Math.LN10 * 4 - p[3] * 0.8 };
+    }).sort(function (a, b) { return b.score - a.score; });
+    var added = null;
+    var results = list.map(function (p, i) {
+      var on = st.added === p.id; if (on) added = p;
+      return { name: p.name, rating: p.rating.toFixed(1), reviews: p.n.toLocaleString('en-US'), detour: p.detour, best: i === 0,
+        border: i === 0 ? '#216451' : '#dde4dc', combo: isFuelTown && i === 0,
+        comboText: 'A few blocks from your ' + near.split(',')[0] + ' fill-up: one stop instead of two.',
+        btnText: on ? 'Added to your trip' : 'Add to trip', btnBg: on ? '#216451' : '#ffffff', btnFg: on ? '#ffffff' : '#216451',
+        add: function () { self.setState({ added: on ? null : p.id }); } };
+    });
+    var extra = added && !offRoad ? 0.75 + added.detour / 60 : 0;
+
+    var rows = [];
+    SEGS.forEach(function (s, i) {
+      var shift = added && !offRoad && i > nearIdx ? extra : 0, t = clock(h0 + s[1] + shift), worst = i === cell[1];
+      var col = worst ? COL[cell[0]] : COL.g;
+      rows.push({ time: t.text, dayNote: t.day ? 'next day' : '', place: s[0], note: s[2], dark: isDark(h0 + s[1] + shift) && i > 0,
+        cond: worst ? cell[2] : 'Clear', bg: col[0], fg: col[1], removable: false });
+      if (added && !offRoad && i === nearIdx) { var lt = clock(Math.max(lunchT, h0 + s[1]) + 0.1);
+        rows.push({ time: lt.text, dayNote: lt.day ? 'next day' : '', place: added.name, note: 'Your stop near ' + near + ' · 45 min · adds ' + added.detour + ' min of driving',
+          dark: false, cond: 'Stop', bg: '#eaf0df', fg: '#183b36', removable: true }); }
+    });
+
+    var arr = clock(h0 + 15.2 + extra), wt = cell[1] >= 0 ? clock(h0 + SEGS[cell[1]][1]) : null;
+    var verdict = cell[0] === 'g' ? 'Dry roads the whole way. This is a good time to go.'
+      : cell[2] + ' near ' + SEGS[cell[1]][0] + ' around ' + wt.text + (isDark(h0 + SEGS[cell[1]][1]) ? ', after dark' : '') + '. '
+        + (cell[0] === 'b' ? 'Postpone if you can.' : 'Drivable, but a clearer window exists.');
+    return {
+      days: days, rows: rows, results: results, verdict: verdict,
+      depLabel: (DAYS[st.day] + ' ' + SLOT[st.slot]).toUpperCase(), arrLabel: (arr.text + (arr.day ? ' next day' : '')).toUpperCase(),
+      totalTime: dur(15.2 + extra), showBest: !(st.day === 0 && st.slot === 0), bestLabel: 'Sat 6:00 am',
+      useBest: function () { self.setState({ day: 0, slot: 0, added: null }); },
+      craving: st.craving, lunch: st.lunch,
+      setCraving: function (e) { self.setState({ craving: e.target.value, searched: false, added: null }); },
+      setLunch: function (e) { self.setState({ lunch: e.target.value, added: null }); },
+      chips: ['tacos', 'bbq', 'coffee'].map(function (c) { return { label: c === 'bbq' ? 'BBQ' : c.charAt(0).toUpperCase() + c.slice(1), pick: function () { self.setState({ craving: c, searched: true, added: null }); } }; }),
+      search: function () { self.setState({ searched: true }); },
+      offRoad: offRoad, showResults: st.searched && !offRoad,
+      whereLine: 'Around ' + clock(lunchT).text + ' you\'ll be near ' + near + '. Best matches for "' + st.craving.trim() + '" on the road ahead of there:',
+      removeStop: function () { self.setState({ added: null }); }
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,51 @@
+{
+  "name": "fuelway",
+  "productName": "Fuelway",
+  "version": "1.0.0",
+  "description": "Road trip fuel planner with live gas station prices",
+  "main": "src/main.js",
+  "author": "Bobby",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "start": "electron .",
+    "dist:mac": "electron-builder --mac dir --arm64",
+    "dist:win": "electron-builder --win zip --x64",
+    "test:unit": "node --test test/core.test.js test/google.test.js test/planner.test.js test/mobile.test.js test/routelink.test.js test/robustness.test.js test/trip.test.js",
+    "test:ui": "node --test test/ui.test.js",
+    "test:ci:core": "mkdir -p test-results && c8 --reporter=json-summary --reporter=text-summary --report-dir=coverage/core --include='src/core/**' --include=mobile/bridge-core.js node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-results/core.xml test/core.test.js test/google.test.js test/planner.test.js test/mobile.test.js test/routelink.test.js test/robustness.test.js",
+    "test:ci:trip": "mkdir -p test-results && node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-results/trip.xml test/trip.test.js",
+    "test:ci:ui": "mkdir -p test-results && node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-results/ui.xml test/ui.test.js"
+  },
+  "devDependencies": {
+    "c8": "^12.0.0",
+    "electron": "^39.2.3",
+    "electron-builder": "^26.0.12",
+    "playwright-core": "^1.65.1"
+  },
+  "build": {
+    "appId": "com.bobby.fuelway",
+    "productName": "Fuelway",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "mac": {
+      "category": "public.app-category.travel",
+      "identity": null,
+      "target": [
+        "dir"
+      ]
+    },
+    "win": {
+      "target": [
+        "zip"
+      ],
+      "signAndEditExecutable": false
+    }
+  }
+}

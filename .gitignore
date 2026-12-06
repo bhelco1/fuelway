@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.DS_Store
+fuelway-key.txt
+src/bundled-key.txt
+mobile/node_modules/
+mobile/www/
+mobile/android/local.properties
+test-results/
+coverage/
+linktest
+_to_delete/

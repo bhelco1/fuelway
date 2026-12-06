@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https://tile.googleapis.com; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'none'">
+<title>Fuelway</title>
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <div class="brand"><span>↗</span>fuelway</div>
+  <div class="tag">Less guessing. More going.</div>
+  <button type="button" class="ghost" id="openSettings">⚙ Settings</button>
+</header>
+<main>
+  <div class="intro">
+    <div>
+      <div class="tag">THE OPEN ROAD STARTS HERE</div>
+      <h1>A little planning. A lot of open road.</h1>
+      <p>Know your range, plan your fuel breaks, and see what the drive will really cost.</p>
+    </div>
+    <span class="badge" id="keyBadge">● &nbsp; Checking setup…</span>
+  </div>
+  <div class="layout">
+    <form class="panel" id="planner">
+      <h2>Where are you headed?</h2>
+      <div class="field"><label for="origin">Starting location</label><input id="origin" required placeholder="City, address, or ZIP code"><button type="button" class="textbutton" id="locate" hidden style="margin-top:8px">⌖ Use my current location</button></div>
+      <div class="field"><label for="destination">Destination</label><input id="destination" required placeholder="e.g. Las Vegas, Nevada"></div>
+      <div class="section">YOUR VEHICLE</div>
+      <div class="pair">
+        <div><label for="tank">Tank size · US gal</label><input id="tank" type="number" min="1" max="500" step="0.1" value="18" required></div>
+        <div><label for="mpg">Mileage · MPG</label><input id="mpg" type="number" min="1" max="150" step="0.1" value="25" required></div>
+      </div>
+      <fieldset class="fuelpick" id="fuel">
+        <legend>Fuel type</legend>
+        <label><input type="radio" name="fuel" value="regular" checked><span>Regular</span></label>
+        <label><input type="radio" name="fuel" value="midgrade"><span>Mid-grade</span></label>
+        <label><input type="radio" name="fuel" value="premium"><span>Premium</span></label>
+        <label><input type="radio" name="fuel" value="diesel"><span>Diesel</span></label>
+      </fieldset>
+      <div class="pair" style="margin-top:15px">
+        <div><label for="reserve">Fuel reserve</label>
+          <select id="reserve"><option value="0.15">15% of tank</option><option value="0.2">20% of tank</option><option value="0.25" selected>25% of tank</option><option value="0.35">35% of tank</option></select></div>
+        <div><label for="startFraction">Tank at departure</label>
+          <select id="startFraction"><option value="1">Full</option><option value="0.75">¾</option><option value="0.5">½</option><option value="0.25">¼</option></select></div>
+      </div>
+      <div class="pair" style="margin-top:15px">
+        <div><label for="stopMinutes">Time per fuel stop</label>
+          <select id="stopMinutes"><option value="10">10 min</option><option value="15" selected>15 min</option><option value="20">20 min</option><option value="30">30 min</option><option value="45">45 min (meal)</option></select></div>
+        <div><label for="backupPrice">Backup $ / gal</label><input id="backupPrice" type="number" min="0" max="30" step="0.01" placeholder="optional"></div>
+      </div>
+      <p class="help" style="margin-top:12px">Prices come live from each station. The backup price is only used if no station nearby lists one.</p>
+      <button class="mainbutton" id="submit">Plan my trip &nbsp; →</button>
+      <div id="status" role="status" aria-live="polite"></div>
+    </form>
+    <section>
+      <div class="stats">
+        <div class="stat"><small>DRIVING DISTANCE</small><strong id="distance">—</strong><small id="duration">Your route, by road</small></div>
+        <div class="stat"><small>TOTAL TIME</small><strong id="totalTime">—</strong><small id="timeNote">Driving plus fuel stops</small></div>
+        <div class="stat"><small>FUEL STOPS</small><strong id="count">—</strong><small id="range">With a reserve built in</small></div>
+        <div class="stat primary"><small>COST AT THE PUMP</small><strong id="total">—</strong><small id="gallons">Using each station's price</small></div>
+      </div>
+      <div class="mapwrap"><div id="map" aria-label="Trip route map"></div><div class="maplabel" id="maplabel">A new route is waiting. Where will you go?</div></div>
+      <div class="panel below">
+        <div class="titleline"><h2>Your fuel plan</h2><div class="titleactions"><button type="button" class="textbutton" id="sendPhone" hidden>📱 Send to phone</button><button type="button" class="textbutton" id="print">Print plan ↗</button></div></div>
+        <div id="stops"><div class="empty"><h3>Start full. Stop with room to spare.</h3><p>Enter your trip to find gas stations, with today's prices, along your driving route.</p></div></div>
+        <div id="purchase" class="help"></div>
+      </div>
+      <div class="foot">Routes, stations and fuel prices come from Google Maps. Prices are each station's latest listed price and can change; confirm at the pump. Map data © Google.</div>
+    </section>
+  </div>
+</main>
+<footer><span>FUELWAY &nbsp; / &nbsp; A clearer road ahead.</span><span>Built for the journey.</span></footer>
+
+<div class="modal" id="settings" hidden>
+  <form class="panel sheet" id="settingsForm">
+    <h2>Settings</h2>
+    <label for="apiKey">Google Maps API key</label>
+    <input id="apiKey" type="password" autocomplete="off" placeholder="Paste your key (starts with AIza…)">
+    <p class="help" id="keyState" style="margin-top:8px"></p>
+    <p class="help">The key needs <b>Places API (New)</b>, <b>Routes API</b> and <b>Map Tiles API</b> enabled in Google Cloud. It's stored only on this computer, encrypted.</p>
+    <div class="row-end"><button type="button" class="ghost" id="closeSettings">Cancel</button><button id="saveKey">Save &amp; test key</button></div>
+  </form>
+</div>
+<script src="vendor/leaflet.js"></script>
+<script src="app.js"></script>
+<!-- Send to phone (self-contained: remove this block, the #sendPhone button, src/core/routelink.js and the routeLinks line in trip.js to take it out) -->
+<div class="modal" id="sendPanel" hidden>
+  <div class="panel sheet" role="dialog" aria-labelledby="sendTitle">
+    <div class="print-only" id="sendPrintHead"></div>
+    <h2 id="sendTitle">Send this trip to your phone</h2>
+    <p class="help" id="sendHow"></p>
+    <div id="sendLegs"></div>
+    <div class="row-end"><button type="button" class="ghost" id="printSend" hidden>🖨 Print codes</button><button type="button" class="ghost" id="closeSend">Done</button></div>
+  </div>
+</div>
+<script src="vendor/qrcode.js"></script>
+<script src="sendtophone.js"></script>
+</body>
+</html>

@@ -1,0 +1,129 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { planTrip, addTimes } = require('../src/core/planner');
+const { straightRoute, stationAt } = require('./helpers');
+
+// Fake "Google": returns every station on the route; the planner must filter to reachable ones.
+const allStations = list => async () => list;
+const start = { lat: 40, lng: -111 };
+
+test('planner: a short trip needs no stops and costs nothing at the pump', async () => {
+  const { route } = straightRoute(150);
+  const plan = await planTrip({ route, start, tankGal: 15, mpg: 25, reserve: 0.25, findStations: allStations([]) });
+  assert.equal(plan.stops.length, 0);
+  assert.equal(plan.pumpCost, 0);
+  assert.ok(Math.abs(plan.arrivalGallons - (15 - 150 / 25)) < 0.05);
+});
+
+test('planner: long trip never drives past the reserve and totals match the stops', async () => {
+  const { route, lngPerMile } = straightRoute(900);
+  const stations = Array.from({ length: 45 }, (_, i) => stationAt(10 + i * 20, { lngPerMile, price: 3 + (i % 5) * 0.1 }));
+  const plan = await planTrip({ route, start, tankGal: 15, mpg: 25, reserve: 0.25, findStations: allStations(stations) });
+  const safe = 15 * 25 * 0.75; // 281.25 miles between fills
+  assert.ok(plan.stops.length >= 3 && plan.stops.length <= 4, `stops ${plan.stops.length}`);
+  for (const s of plan.stops) {
+    assert.ok(s.legMiles <= safe + 0.01, `leg ${s.legMiles}`);
+    assert.ok(s.arrivalFraction >= 0.25 - 1e-6);
+    assert.equal(s.priceSource, 'station');
+    assert.ok(Math.abs(s.cost - s.gallons * s.price) < 1e-9);
+  }
+  assert.ok(plan.arrivalFraction >= 0.25 - 1e-6, 'arrive above reserve');
+  assert.ok(Math.abs(plan.pumpCost - plan.stops.reduce((a, s) => a + s.cost, 0)) < 1e-9);
+});
+
+test('planner: picks the cheaper of two stations near the end of the range', async () => {
+  const { route, lngPerMile } = straightRoute(400);
+  const stations = [stationAt(270, { lngPerMile, id: 'pricey', price: 4.29 }), stationAt(255, { lngPerMile, id: 'cheap', price: 3.19 })];
+  const plan = await planTrip({ route, start, tankGal: 15, mpg: 25, reserve: 0.25, findStations: allStations(stations) });
+  assert.equal(plan.stops[0].id, 'cheap');
+  assert.equal(plan.stops[0].price, 3.19);
+});
+
+test('planner: unpriced station uses nearby median, then the backup price', async () => {
+  const { route, lngPerMile } = straightRoute(400);
+  const withNeighbors = [stationAt(275, { lngPerMile, id: 'noprice', price: null }), stationAt(100, { lngPerMile, id: 'n1', price: 3.0 }), stationAt(120, { lngPerMile, id: 'n2', price: 4.0 })];
+  const p1 = await planTrip({ route, start, tankGal: 15, mpg: 25, reserve: 0.25, findStations: allStations(withNeighbors) });
+  // n1/n2 are priced but far from the end of the range, so the late unpriced station wins.
+  assert.equal(p1.stops[0].id, 'noprice');
+  assert.equal(p1.stops[0].priceSource, 'nearby');
+  assert.equal(p1.stops[0].price, 3.5);
+
+  const lonely = [stationAt(275, { lngPerMile, id: 'noprice', price: null })];
+  const p2 = await planTrip({ route, start, tankGal: 15, mpg: 25, reserve: 0.25, backupPrice: 3.89, findStations: allStations(lonely) });
+  assert.equal(p2.stops[0].priceSource, 'backup');
+  assert.equal(p2.stops[0].price, 3.89);
+  await assert.rejects(planTrip({ route, start, tankGal: 15, mpg: 25, reserve: 0.25, findStations: allStations(lonely) }), /backup price/);
+});
+
+test('planner: no reachable station gives a clear error instead of a bad plan', async () => {
+  const { route, lngPerMile } = straightRoute(600);
+  const tooFar = [stationAt(350, { lngPerMile })]; // beyond the 281-mile safe range
+  await assert.rejects(planTrip({ route, start, tankGal: 15, mpg: 25, reserve: 0.25, findStations: allStations(tooFar) }), /No gas station could be found between mile 0 and mile 281/);
+});
+
+test('planner: uses Google\'s real driving distance and time, and totals trip time', async () => {
+  const { route, lngPerMile } = straightRoute(400);
+  const s = stationAt(250, { lngPerMile, id: 'detour' });
+  s.driveMeters = 270 * 1609.344; // 20-mile detour to reach it
+  s.driveSeconds = 4 * 3600;      // Google says 4 hours to get there
+  const plan = await planTrip({ route, start, tankGal: 15, mpg: 25, reserve: 0.25, findStations: allStations([s]) });
+  assert.ok(Math.abs(plan.stops[0].legMiles - 270) < 1e-6);
+  assert.ok(Math.abs(plan.stops[0].gallons - 270 / 25) < 1e-6, 'refill equals fuel burned getting there');
+
+  const timed = addTimes(plan, { routeSeconds: 400 * 60, routeMiles: 400, finalSeconds: 9000, stopMinutes: 20 });
+  assert.equal(timed.stops[0].legSeconds, 4 * 3600, 'uses Google time for the leg');
+  assert.equal(timed.stops[0].legEstimated, false);
+  assert.equal(timed.finalLegSeconds, 9000);
+  assert.equal(timed.drivingSeconds, 4 * 3600 + 9000);
+  assert.equal(timed.totalSeconds, 4 * 3600 + 9000 + 20 * 60, 'total adds time at each fuel stop');
+  // Without Google times, legs fall back to the route's average speed (60 mph here).
+  const est = addTimes({ ...plan, stops: plan.stops.map(x => ({ ...x, driveSeconds: null })) }, { routeSeconds: 400 * 60, routeMiles: 400, stopMinutes: 0 });
+  assert.ok(Math.abs(est.stops[0].legSeconds - 270 * 60) < 1e-6);
+  assert.equal(est.stops[0].legEstimated, true);
+});
+
+test('planner: a half tank at departure means an earlier first stop', async () => {
+  const { route, lngPerMile } = straightRoute(300);
+  const stations = Array.from({ length: 14 }, (_, i) => stationAt(20 + i * 20, { lngPerMile }));
+  const plan = await planTrip({ route, start, tankGal: 15, mpg: 25, reserve: 0.25, startFraction: 0.5, findStations: allStations(stations) });
+  assert.equal(plan.stops.length, 1);
+  assert.ok(plan.stops[0].mile <= 15 * 25 * 0.25 + 0.01, `first stop at ${plan.stops[0].mile}`);
+});
+
+test('planner: always moves forward and ignores stations far off the route, even cheap ones', async () => {
+  const { route, lngPerMile } = straightRoute(700);
+  const far = stationAt(240, { lngPerMile, id: 'far', off: 12, price: 1.99 }); // cheapest and in range, but 12 mi off the road
+  const near = stationAt(250, { lngPerMile, id: 'near', price: 3.5 });
+  const second = stationAt(500, { lngPerMile, id: 'second', price: 3.5 });
+  let searches = 0;
+  const plan = await planTrip({ route, start, tankGal: 15, mpg: 25, reserve: 0.25, findStations: async () => { searches++; return [far, near, second]; } });
+  assert.deepEqual(plan.stops.map(s => s.id), ['near', 'second'], 'far-off station skipped despite its price');
+  assert.ok(plan.stops[1].mile > plan.stops[0].mile, 'always moving forward');
+  assert.equal(new Set(plan.stops.map(s => s.id)).size, plan.stops.length);
+});
+
+test('planner: with no prices anywhere it takes the latest safe station; bad inputs are rejected', async () => {
+  const { route, lngPerMile } = straightRoute(400);
+  const unpriced = [100, 200, 270].map(m => stationAt(m, { lngPerMile, id: 'u' + m, price: null }));
+  const plan = await planTrip({ route, start, tankGal: 15, mpg: 25, reserve: 0.25, backupPrice: 3, findStations: allStations(unpriced) });
+  assert.equal(plan.stops[0].id, 'u270', 'goes as far as safely possible');
+  assert.equal(plan.stops[0].priceSource, 'backup');
+  const base = { route, start, findStations: allStations(unpriced) };
+  await assert.rejects(planTrip({ ...base, tankGal: 0, mpg: 25 }), /greater than zero/);
+  await assert.rejects(planTrip({ ...base, tankGal: 15, mpg: -1 }), /greater than zero/);
+  await assert.rejects(planTrip({ ...base, tankGal: 15, mpg: 25, reserve: 0.95 }), /Reserve must be/);
+  await assert.rejects(planTrip({ ...base, tankGal: 15, mpg: 25, reserve: 0.35, startFraction: 0.35 }), /Not enough fuel to safely start/);
+});
+
+test('planner: mid-grade, premium and diesel use their own prices', async () => {
+  const { route, lngPerMile } = straightRoute(400);
+  const s = stationAt(260, { lngPerMile, id: 'multi', price: 3.0 });
+  const t = new Date().toISOString();
+  s.fuelPrices.push(
+    { type: 'MIDGRADE', price: { units: '3', nanos: 400000000 }, updateTime: t },
+    { type: 'PREMIUM', price: { units: '3', nanos: 800000000 }, updateTime: t },
+    { type: 'DIESEL', price: { units: '4', nanos: 100000000 }, updateTime: t });
+  const priceFor = async fuel => (await planTrip({ route, start, tankGal: 15, mpg: 25, reserve: 0.25, fuel, findStations: allStations([s]) })).stops[0].price;
+  assert.deepEqual([await priceFor('regular'), await priceFor('midgrade'), await priceFor('premium'), await priceFor('diesel')], [3.0, 3.4, 3.8, 4.1]);
+});
