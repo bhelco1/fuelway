@@ -120,7 +120,7 @@ To remove the weather entirely (Play the drive included):
 3. In `src/main.js`, delete the `weatherFor` require line and the `weather:for` handler with its comment. In `src/preload.js`, delete the `weatherFor:` line.
 4. In `mobile/bridge-core.js`, delete `weatherFor` from `createBridge`'s parameters and the `async weatherFor(trip)` method with its comment. In `mobile/bridge.js`, delete the `weatherFor` import and `weatherFor` from the `createBridge` call.
 5. In `src/core/http.js`, delete the `get` function with its comment, change `return { post, get };` to `return { post };`, and drop ", and GET for the Weather API" from the first comment.
-6. In `src/renderer/index.html`, delete the blocks marked `Weather on the trip map` (`#weather`) and `Play the drive` (`#wxDrive`), and the `weather.js` and `weatherdrive.js` script tags.
+6. In `src/renderer/index.html`, delete the blocks marked `Weather on the trip map` (`#weather`) and `Play the drive` (`#wxDrive`), and the `weather.js` and `weatherdrive.js` script tags; in the Settings help text, delete `, and <b>Weather API</b> for the weather on the map`.
 7. In `src/renderer/styles.css`, delete everything from the `Weather on the trip map` block marker to the end of the file (the weather block and the Play the drive block).
 8. In `package.json`, delete `test/timeline.test.js test/weatherscore.test.js test/weather.test.js` from `test:unit` and `test:ci:core`.
 9. In `test/ui.test.js`:
