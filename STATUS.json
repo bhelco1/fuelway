@@ -46,7 +46,7 @@
       "status": "todo"
     }
   ],
-  "now": "Weather on the trip map is in (B2-B5, 83 tests). Building play the drive (B5b).",
+  "now": "Weather on the trip map and play the drive are in (87 tests, reporting to Testament). Next: the real-key check with Bobby (B6).",
   "next": [
     "B5-B6: the sentence, balloons and route colouring, play the drive, real-key check",
     "Then stops along the way (Phase C)",
@@ -54,7 +54,6 @@
     "Android: first build and on-phone test"
   ],
   "waitingOnBobby": [
-    "Issue the testpulse key once testpulse registers Fuelway",
     "Run mobile/push-android.sh with the phone plugged in"
   ]
 }
