@@ -46,9 +46,9 @@
       "status": "todo"
     }
   ],
-  "now": "Meets the engineering standard (70 tests on main). Weather on the trip map: scoring done (B2); fetching forecasts (B3) in progress.",
+  "now": "Weather on the trip map: scoring, forecasts and NWS warnings done (B2-B4, 78 tests). Next: the map balloons and sentence (B5).",
   "next": [
-    "B3-B6: forecasts, NWS warnings, the map balloons and sentence, play the drive, real-key check",
+    "B5-B6: the sentence, balloons and route colouring, play the drive, real-key check",
     "Then stops along the way (Phase C)",
     "testpulse: registration handoff in progress",
     "Android: first build and on-phone test"
