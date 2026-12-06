@@ -97,6 +97,33 @@ body.print-qr .legstops{font-size:11px;color:#000}
 body.print-qr .legstops ol{margin:4px 0;padding-left:18px}
 body.print-qr .legstops p{margin:2px 0;color:#000}
 }
+/* ---------- Stops along the way (src/renderer/stops.js): remove this block with it. Sizes and colours from docs/mockup-weather-stops.dc.html ---------- */
+.addstop{margin-top:20px}
+.addstop h2{margin:0 0 4px}
+.addstop>.help{font-size:13px;color:#536660;line-height:1.5;margin:0 0 14px}
+.stopfields{display:grid;grid-template-columns:minmax(0,1fr) 130px;gap:10px}
+.stopfields label{margin-bottom:6px}
+.stopfields input,.stopfields select{min-height:44px;padding:10px 12px}
+.stopfields select{padding:10px}
+#stopFind{width:100%;min-height:46px;margin-top:14px;font-size:15px}
+.stopmessage{margin:16px 0 0;font-size:14px;line-height:1.5;color:#536660}
+.stopmessage.offroad{color:#7a2e1f;font-weight:600}
+#stopResults{margin-top:18px}
+#stopWhere{font-size:13px;color:#536660;line-height:1.5}
+.stopcard{margin-top:12px;border:1px solid var(--line);border-radius:12px;padding:14px;background:#fff}
+.stopcard.best{border-color:var(--green)}
+.stopcard-head{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+.stopcard-name{font-size:16px;font-weight:700;margin:0;min-width:0;overflow-wrap:anywhere}
+.stopbest{font-size:11px;font-weight:700;padding:3px 9px;border-radius:20px;background:var(--green);color:#fff}
+.stopcard-facts{font-size:13px;margin-top:6px;line-height:1.6;color:var(--ink)}
+.stopcard-combo{font-size:13px;margin-top:6px;padding:8px 10px;border-radius:8px;background:#eaf0df;font-weight:600;color:var(--ink)}
+.stopadd{min-height:44px;margin-top:10px;padding:8px 16px;border:1px solid var(--green);background:#fff;color:var(--green);font-size:14px}
+.stopadd[aria-pressed="true"]{background:var(--green);color:#fff}
+.addstop .stopfoot{font-size:12px;color:#536660;line-height:1.5;margin:12px 0 0}
+.stopremove{display:block;min-height:28px;margin-top:8px;font-size:12px;padding:4px 9px;border-radius:20px;border:1px solid #cfd9d2;background:#fff;color:var(--ink)}
+#stopFind:focus-visible,.stopadd:focus-visible,.stopremove:focus-visible{outline:3px solid #8eb9a4;outline-offset:2px}
+.legstops li.extra{list-style:none}
+@media print{.addstop,.stopremove{display:none!important}}
 /* ---------- Weather on the trip map (src/renderer/weather.js): remove this block with it. Colours from docs/mockup-weather-map.dc.html ---------- */
 .weather{margin-bottom:20px;display:flex;flex-direction:column;gap:14px}
 .wxpicker{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}

@@ -1,5 +1,5 @@
 'use strict';
-// Play the drive (plan 5.5): a car follows the route by trip time, waits at each fuel stop for the stop's minutes, and
+// Play the drive (plan 5.5): a car follows the route by trip time, waits at each stop (fuel or extra) for its minutes, and
 // carries a bubble with the local time, the nearest named place, the condition, the temperature and "after dark".
 // A play/pause button, 1x/2x/4x (the whole trip in about 16, 8 and 4 seconds) and a slider over the trip's time.
 // Self-contained: it makes no requests and only listens to weather.js's 'fuelway:weather' (detail: { trip, chosen, view })
@@ -78,7 +78,8 @@
     const p = a[i - 1], q = a[i];
     return q.seconds > p.seconds ? p.mile + (q.mile - p.mile) * Math.min(1, Math.max(0, (t - p.seconds) / (q.seconds - p.seconds))) : q.mile;
   }
-  // The fuel stop the car is standing at, if any (its index); the bubble then shows that stop and its forecast.
+  // The stop the car is standing at, if any (its index in trip.stops, fuel and extra stops alike); the bubble then shows that
+  // stop and its forecast.
   function stoppedAt(t) {
     const a = drive.anchors;
     for (let i = 1; i < a.length - 1; i += 2) if (t >= a[i].seconds && t <= a[i + 1].seconds) return a[i].stop;
@@ -161,10 +162,14 @@
     const onRoad = t > 0 && t < total;
     drive.map.getContainer().classList.toggle('wx-faded', onRoad);
     scrubber.value = String(Math.round(t / total * STEPS));
-    const stop = stoppedAt(t), p = stop != null ? chosen.points.filter(q => q.kind === 'fuel')[stop] || nearest(t) : nearest(t);
+    // Forecast points keep the trip's order within each kind, so a stop is the k-th point of its kind (fuel or extra).
+    const stop = stoppedAt(t), stops = drive.trip.stops || [], s = stop != null ? stops[stop] : null, stopKind = s && s.kind === 'stop' ? 'stop' : 'fuel';
+    const k = s ? stops.slice(0, stop).filter(q => (q.kind === 'stop' ? 'stop' : 'fuel') === stopKind).length : -1;
+    const p = s ? chosen.points.filter(q => q.kind === stopKind)[k] || nearest(t) : nearest(t);
     const zone = p.timeZone || chosen.points[0].timeZone, at = chosen.departure + t * 1000;
     const when = `${fmt(at, zone, { weekday: 'short' })} ${clock(at, zone)}`;
-    const where = stop != null ? `Fuel stop ${stop + 1} · ${drive.trip.stopMinutes} min · ${capital(p.place)}` : capital(p.place);
+    const where = !s ? capital(p.place) : stopKind === 'stop' ? `Your stop · ${s.minutes} min · ${capital(p.place)}`
+      : `Fuel stop ${k + 1} · ${drive.trip.stopMinutes} min · ${capital(p.place)}`;
     bubble.className = `wxbub lvl-${p.level}`;
     bubble.querySelector('.wxbub-time').textContent = when.toUpperCase() + (p.dark ? ' · AFTER DARK' : '');
     bubble.querySelector('.wxbub-cond').textContent = condition(p);

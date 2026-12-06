@@ -1,0 +1,195 @@
+'use strict';
+// Stops along the way (plan 5.4, 5.5): the "Add a stop" box under the fuel plan. The driver types what they'd like and picks
+// roughly when; one press of "Find a place on my route" makes one findStops call (typing never searches). Up to three
+// results; "Add to trip" re-plans the trip with that place as an extra stop, and the stop's row in the plan gets a
+// "Remove" button that re-plans without it.
+// Self-contained like sendtophone.js: it listens to app.js's 'fuelway:planned' (the trip, plus event.view with the stop rows)
+// and 'fuelway:cleared', asks for re-plans with 'fuelway:replan' (detail: { extraStops, departure }), and reads the
+// departure the driver chose from weather.js's 'fuelway:weather' (detail.chosen.departure, and the start's time zone in
+// detail.chosen.points[0].timeZone). With weather off it uses the trip's departure, or else the moment the trip was planned.
+// A stop re-plan carries that departure, so the weather picker keeps the driver's choice (weather.js honours trip.departure).
+// It draws only in #addStop and the Remove buttons it adds to extra-stop rows, so removing the feature removes all of it.
+// With the stops switch off nothing is asked for and #addStop stays hidden.
+(() => {
+  const api = window.fuelway;
+  const $ = id => document.getElementById(id);
+  const box = $('addStop');
+  const switchedOn = Promise.resolve().then(() => api.getFeatures()).then(f => !!f && f.stops === true, () => false);
+
+  const MEALS = [[11, 30], [12, 30], [13, 30], [18, 30]]; // the mockup's "Around" times, on each day the trip spans
+  const DEFAULT_TIME = '12:30 pm';                         // the mockup's default
+  const MINUTES = 45;                                      // stop length (C2: the mockup's row)
+  const MAX_STOPS = 20;                                    // the planner's limit (C1)
+  const RECORD = ['id', 'name', 'address', 'lat', 'lng', 'minutes', 'driveMeters', 'driveSeconds', 'backMeters', 'backSeconds', 'detourMeters', 'detourSeconds'];
+
+  let trip = null, view = null;
+  let plannedAt = null;          // fallback departure (ms) when neither weather nor the trip gives one
+  let chosen = null, zone;       // weather.js's chosen departure (ms) and the start's IANA zone (undefined: this device's)
+  let added = new Map();         // id -> extra-stop record (plan 5.3), in the order added
+  let answer = null;             // the results on screen: { results, departure }
+  let pending = null;            // a re-plan this file asked for: { list, focus }
+  let searches = 0;              // bumped by each press and each reset, so only the latest answer is drawn
+  let plans = 0;                 // bumped by each plan and each reset, so a late switch check can't revive an old trip
+
+  const el = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; };
+
+  // ---------- times ----------
+  const parts = (ms, timeZone) => Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', weekday: 'short' })
+    .formatToParts(ms).map(p => [p.type, p.value]));
+  const clock = (ms, timeZone) => new Intl.DateTimeFormat('en-US', { timeZone, hour: 'numeric', minute: '2-digit' }).format(ms).replace(/\s+/g, ' ').replace(/\b(AM|PM)\b/, s => s.toLowerCase());
+  const offsetAt = (ms, timeZone) => { const p = parts(ms, timeZone); return Date.UTC(+p.year, p.month - 1, +p.day, +p.hour, +p.minute) - Math.floor(ms / 60000) * 60000; };
+  // The instant of a wall-clock time in a zone (two passes settle a daylight-saving edge).
+  const instant = (y, m, d, h, min, timeZone) => {
+    const wall = Date.UTC(y, m, d, h, min);
+    return wall - offsetAt(wall - offsetAt(wall, timeZone), timeZone);
+  };
+  const departure = () => chosen ?? (trip && trip.departure ? Date.parse(trip.departure) : plannedAt);
+
+  // The mockup's times on each calendar day from leaving to arriving (in the start's zone), only those while on the road.
+  // If none falls in the trip, every half hour on the road instead, so a short trip still has times to pick.
+  function times() {
+    const dep = departure(), arr = dep + trip.totalSeconds * 1000;
+    const p = parts(dep, zone), last = parts(arr, zone);
+    const days = [];
+    for (let k = 0; k < 8; k++) {
+      const date = new Date(Date.UTC(+p.year, p.month - 1, +p.day + k));
+      days.push([date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()]);
+      if (date.getUTCFullYear() === +last.year && date.getUTCMonth() === last.month - 1 && date.getUTCDate() === +last.day) break;
+    }
+    const onRoad = t => t > dep && t < arr;
+    let list = days.flatMap(([y, m, d]) => MEALS.map(([h, min]) => instant(y, m, d, h, min, zone))).filter(onRoad);
+    if (!list.length) for (let t = Math.ceil((dep + 1) / 1800000) * 1800000; onRoad(t) && list.length < 48; t += 1800000) list.push(t);
+    const many = days.length > 1;
+    return list.map(t => ({ at: t, label: many ? `${parts(t, zone).weekday} ${clock(t, zone)}` : clock(t, zone) }));
+  }
+  function fillTimes() {
+    const select = $('stopTime'), was = select.selectedIndex >= 0 ? select.options[select.selectedIndex].textContent : null;
+    const list = times();
+    select.replaceChildren(...list.map(o => { const x = el('option', null, o.label); x.value = String(o.at); return x; }));
+    const keep = list.findIndex(o => o.label === was), lunch = list.findIndex(o => o.label.endsWith(DEFAULT_TIME));
+    select.selectedIndex = keep >= 0 ? keep : lunch >= 0 ? lunch : 0;
+  }
+
+  // ---------- the box ----------
+  function say(text, offRoad = false) {
+    $('stopMessage').textContent = text || '';
+    $('stopMessage').hidden = !text;
+    $('stopMessage').classList.toggle('offroad', offRoad);
+  }
+  function clearResults() { answer = null; $('stopCards').replaceChildren(); $('stopWhere').textContent = ''; $('stopResults').hidden = true; }
+
+  function reset() {
+    searches++; plans++;
+    trip = null; view = null; plannedAt = null; chosen = null; zone = undefined;
+    added = new Map(); pending = null;
+    clearResults(); say('');
+    box.hidden = true;
+  }
+
+  // "near Boise, ID" and "40 mi past Boise, ID" read as they are; "mile 240" becomes "at mile 240".
+  const where = near => (/^near |mi past /.test(near) ? near : /^mile /.test(near) ? `at ${near}` : `near ${near}`);
+
+  $('stopFind').onclick = async () => {
+    if (!trip || pending) return;
+    const mine = ++searches, select = $('stopTime');
+    const at = Number(select.value), label = select.selectedIndex >= 0 ? select.options[select.selectedIndex].textContent : '';
+    const dep = departure();
+    say('Looking along your route…');
+    let res;
+    try { res = await api.findStops(trip, { query: $('stopQuery').value, at, departure: dep, minutes: MINUTES }); } catch (err) { res = { ok: false, error: err && err.message }; }
+    if (mine !== searches) return;
+    const r = res && res.ok ? res.result : null;
+    if (r && r.status === 'off') { reset(); return; }
+    clearResults();
+    if (!r) { say(`Couldn't search for places right now. ${(res && res.error) || ''}`.trim()); return; }
+    if (r.status !== 'ok') { say(r.message, r.status === 'off-road'); return; }
+    say('');
+    answer = { results: r.results, departure: dep };
+    $('stopWhere').textContent = `Around ${label} you'll be ${where(r.position.near)}. Best matches for "${r.query}" on the road ahead of there:`;
+    drawCards();
+    $('stopResults').hidden = false;
+  };
+
+  function facts(p) {
+    const rating = p.rating == null ? 'No rating yet' : `${p.rating.toFixed(1)} stars from ${p.reviews.toLocaleString('en-US')} review${p.reviews === 1 ? '' : 's'}`;
+    return `${rating} · adds ${p.addedMinutes} min · ${p.openAtArrival ? 'open when you arrive' : 'hours not listed'}`;
+  }
+  function drawCards() {
+    $('stopCards').replaceChildren(...answer.results.map((p, i) => {
+      const card = el('div', 'stopcard' + (p.best ? ' best' : ''));
+      const head = el('div', 'stopcard-head'), name = el('h3', 'stopcard-name', p.name);
+      name.id = `stopName${i}`;
+      head.append(name);
+      if (p.best) head.append(el('span', 'stopbest', 'Best pick'));
+      card.append(head, el('p', 'stopcard-facts', facts(p)));
+      if (p.nearFuelStop) card.append(el('p', 'stopcard-combo', `Within a mile of your ${p.nearFuelStop.name} fill-up: one stop instead of two.`));
+      const on = added.has(p.id), button = el('button', 'stopadd', on ? 'Added to your trip' : 'Add to trip');
+      button.type = 'button'; button.dataset.id = p.id;
+      button.setAttribute('aria-pressed', String(on)); button.setAttribute('aria-describedby', name.id);
+      button.onclick = () => (added.has(p.id) ? remove(p.id) : add(p));
+      card.append(button);
+      return card;
+    }));
+  }
+
+  // ---------- add and remove: a re-plan with the new list of extra stops, at the departure on screen ----------
+  function replan(list, focus) {
+    if (!trip || pending) return;
+    pending = { list, focus };
+    const extraStops = list.map(s => Object.fromEntries(RECORD.map(k => [k, s[k]])));
+    document.dispatchEvent(new CustomEvent('fuelway:replan', { detail: { extraStops, departure: new Date(departure()).toISOString() } }));
+  }
+  function add(p) {
+    if (added.size >= MAX_STOPS) { say(`A trip can have at most ${MAX_STOPS} added stops.`); return; }
+    replan([...added.values(), p], p.id);
+  }
+  function remove(id) { replan([...added.values()].filter(s => s.id !== id), id); }
+
+  function addRemoveButtons() {
+    for (const row of view.rows || []) {
+      if (row.kind !== 'stop' || !row.el) continue;
+      const s = added.get(row.id);
+      const b = el('button', 'stopremove', 'Remove');
+      b.type = 'button'; b.setAttribute('aria-label', `Remove ${s ? s.name : 'this stop'}`);
+      b.onclick = () => remove(row.id);
+      row.el.append(b);
+    }
+  }
+
+  // ---------- events ----------
+  // A plan from the form is a fresh trip: its stops and results go, even if one of this file's re-plans had failed.
+  document.addEventListener('submit', e => { if (e.target && e.target.id === 'planner') pending = null; }, true);
+  // Every plan starts with a clear. During this file's own re-plan the box only hides; otherwise everything goes.
+  document.addEventListener('fuelway:cleared', () => { if (pending) box.hidden = true; else reset(); });
+  document.addEventListener('fuelway:planned', async e => {
+    const mine = pending;
+    pending = null;
+    if (!mine) reset();
+    const n = ++plans, t = e.detail;
+    if (!(await switchedOn) || n !== plans) return;
+    trip = t; view = e.view || {};
+    if (!mine) plannedAt = Date.now();
+    // The trip is the truth: keep the records of the extra stops it really has, in the order sent.
+    const ids = new Set((t.stops || []).filter(s => s.kind === 'stop').map(s => s.id));
+    if (mine) added = new Map(mine.list.filter(s => ids.has(s.id)).map(s => [s.id, s]));
+    addRemoveButtons();
+    box.hidden = false;
+    fillTimes();
+    if (answer) drawCards();
+    if (mine) {
+      const card = [...$('stopCards').querySelectorAll('.stopadd')].find(b => b.dataset.id === mine.focus);
+      (card || $('stopQuery')).focus();
+    }
+  });
+  // weather.js announces each draw, a departure change included. Results found for another departure no longer hold.
+  document.addEventListener('fuelway:weather', e => {
+    const d = e.detail;
+    if (!d || !d.chosen || d.trip !== trip) return;
+    chosen = d.chosen.departure;
+    zone = (d.chosen.points[0] && d.chosen.points[0].timeZone) || zone;
+    if (box.hidden) return;
+    fillTimes();
+    if (answer && answer.departure !== chosen) { clearResults(); say(''); }
+  });
+  document.addEventListener('fuelway:weather-cleared', () => { chosen = null; });
+})();

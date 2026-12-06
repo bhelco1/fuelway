@@ -98,6 +98,22 @@
         <div id="stops"><div class="empty"><h3>Start full. Stop with room to spare.</h3><p>Enter your trip to find gas stations, with today's prices, along your driving route.</p></div></div>
         <div id="purchase" class="help"></div>
       </div>
+      <!-- Stops along the way (removable: this block, its script tag below, src/renderer/stops.js and the stops block in styles.css) -->
+      <section class="panel addstop" id="addStop" aria-labelledby="addStopTitle" hidden>
+        <h2 id="addStopTitle">Add a stop</h2>
+        <p class="help">Say what you're in the mood for and when. Fuelway works out where you'll be.</p>
+        <div class="stopfields">
+          <div><label for="stopQuery">I'm in the mood for</label><input id="stopQuery" type="text" maxlength="100" autocomplete="off" placeholder="e.g. tacos"></div>
+          <div><label for="stopTime">Around</label><select id="stopTime"></select></div>
+        </div>
+        <button type="button" id="stopFind">Find a place on my route</button>
+        <p class="stopmessage" id="stopMessage" role="status" hidden></p>
+        <div id="stopResults" hidden>
+          <p class="help" id="stopWhere"></p>
+          <div id="stopCards"></div>
+          <p class="help stopfoot">Ranked by rating, number of reviews and added drive time. Nothing behind you is shown.</p>
+        </div>
+      </section>
       <div class="foot">Routes, stations and fuel prices come from Google Maps. Prices are each station's latest listed price and can change; confirm at the pump. Map data © Google.</div>
     </section>
   </div>
@@ -130,5 +146,6 @@
 <script src="sendtophone.js"></script>
 <script src="weather.js"></script>
 <script src="weatherdrive.js"></script>
+<script src="stops.js"></script>
 </body>
 </html>
