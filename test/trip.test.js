@@ -88,6 +88,10 @@ test('trip: no extra stops, an empty list, or the switch off all give today\'s t
   assert.equal(base.miles, 771.8210727628762);
   assert.equal(base.totalSeconds, 46506);
   assert.equal(base.pumpCost, 130.16998713763354);
+  assert.deepEqual(Object.keys(base), ['from', 'to', 'seconds', 'routeMiles', 'points', 'rangeMi', 'reserveMi', 'stops', 'miles', 'gallonsUsed', 'gallonsBought', 'pumpCost',
+    'arrivalGallons', 'arrivalFraction', 'allPricesListed', 'stopMinutes', 'finalLegSeconds', 'finalLegMiles', 'drivingSeconds', 'totalSeconds', 'routeLinks']);
+  assert.deepEqual(Object.keys(base.stops[0]), ['id', 'name', 'address', 'lat', 'lng', 'mapsUri', 'mile', 'legMiles', 'offMiles', 'driveSeconds', 'arrivalGallons',
+    'arrivalFraction', 'gallons', 'price', 'priceSource', 'updateTime', 'cost', 'legSeconds', 'legEstimated', 'arriveAfterSeconds']);
   const empty = await plan({ ...INPUT, extraStops: [] });
   assert.equal(empty.stops.length, 3); assert.equal(empty.totalSeconds, base.totalSeconds);
   assert.deepEqual(empty, base);
@@ -105,9 +109,9 @@ test('trip: no extra stops, an empty list, or the switch off all give today\'s t
 test('trip: extra stops ride along in trip order, in the totals and in the Send-to-phone links, split at 9 per link', async () => {
   const updateTime = '2026-12-01T00:00:00Z';
   const base = await planFullTrip(INPUT, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime }).fetchImpl });
-  const extras = [100, 300, 500, 700, 900, 1100, 1300, 1500].map(i => extraAt(i));
+  const extras = [100, 300, 500, 700, 900, 1100, 1300, 1500, 1560].map(i => extraAt(i));
   const t = await planFullTrip({ ...INPUT, extraStops: [...extras].reverse() }, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime }).fetchImpl });
-  assert.equal(t.stops.length, 11);
+  assert.equal(t.stops.length, 12);
   assert.deepEqual(t.stops.filter(s => s.kind === 'stop').map(s => s.id), extras.map(e => e.id), 'sorted along the road');
   assert.ok(t.stops.every((s, i) => i === 0 || s.mile > t.stops[i - 1].mile), 'one list, in trip order');
   assert.ok(t.stops.findIndex(s => s.kind !== 'stop') > 0 && t.stops.findLastIndex(s => s.kind === 'stop') > t.stops.findIndex(s => s.kind !== 'stop'), 'interleaved');
@@ -115,10 +119,14 @@ test('trip: extra stops ride along in trip order, in the totals and in the Send-
   assert.ok(Math.abs(t.miles - t.stops.reduce((a, s) => a + s.legMiles, t.finalLegMiles)) < 1e-6, 'miles = every leg, detours included');
   assert.ok(Math.abs(t.gallonsUsed - t.miles / 18) < 1e-9);
   assert.ok(Math.abs(t.drivingSeconds - t.stops.reduce((a, s) => a + s.legSeconds, t.finalLegSeconds)) < 1e-6);
-  assert.ok(Math.abs(t.totalSeconds - (t.drivingSeconds + 3 * 15 * 60 + 8 * 30 * 60)) < 1e-6, 'total = driving + fuel stops + extra stops\' minutes');
-  assert.ok(t.drivingSeconds > base.drivingSeconds + 8 * 120 - 1, `driving ${t.drivingSeconds}`);
+  assert.ok(Math.abs(t.totalSeconds - (t.drivingSeconds + 3 * 15 * 60 + 9 * 30 * 60)) < 1e-6, 'total = driving + fuel stops + extra stops\' minutes');
+  assert.ok(t.drivingSeconds > base.drivingSeconds + 9 * 120 - 1, `driving ${t.drivingSeconds}`);
   t.stops.forEach(s => assert.ok(s.arrivalFraction >= 0.25 - 1e-6));
-  assert.equal(t.routeLinks.length, 2, '11 stops -> 9 + 2');
+  const lastFuel = t.stops.filter(s => s.kind !== 'stop').at(-1), after = t.stops.at(-1);
+  assert.equal(after.kind, 'stop', 'an extra stop after the last fill-up');
+  const googleLastStretch = Math.round(haversineMiles([lastFuel.lat, lastFuel.lng], PTS[1600]) * 1.05 / MPH * 3600);
+  assert.ok(Math.abs(after.legSeconds - 120 + t.finalLegSeconds - googleLastStretch) < 1e-6, 'last stretch timed by Google from the last fuel stop, split at the extra stop');
+  assert.equal(t.routeLinks.length, 2, '12 stops -> 9 + 3');
   const legs = t.routeLinks.map(l => new URL(l.url).searchParams);
   legs.forEach(p => assert.ok(p.get('waypoints').split('|').length <= 9));
   const visited = legs.flatMap((p, i) => [...p.get('waypoints').split('|'), ...(i < legs.length - 1 ? [p.get('destination')] : [])]);
