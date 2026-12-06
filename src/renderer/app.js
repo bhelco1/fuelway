@@ -82,7 +82,6 @@ function ago(iso) {
 }
 function row(number, title, detail, right, sub, extra) {
   const r = el('div', 'stop'); const body = el('div');
-  if (extra && extra.clock) body.append(el('div', 'clock', extra.clock));
   const h = el('h3', null, title); if (extra && extra.pill) h.append(extra.pill);
   body.append(h);
   if (extra && extra.time) body.append(el('span', 'legtime', extra.time));
@@ -94,16 +93,6 @@ function row(number, title, detail, right, sub, extra) {
 }
 const tip = text => el('span', null, text); // Leaflet treats strings as HTML; elements are safe
 const dur = sec => { const m = Math.round(sec / 60), h = Math.floor(m / 60), r = m % 60; return h ? (r ? `${h}h ${r}m` : `${h}h`) : `${m}m`; };
-// Clock times for a trip with a departure ("Mon 9:00 am"), in the departure's own UTC offset (the start's local time);
-// null when the trip has no departure.
-function clockFrom(departure) {
-  const ms = Date.parse(departure || '');
-  if (!Number.isFinite(ms)) return null;
-  const m = /(Z|([+-])(\d{2}):(\d{2}))$/.exec(departure);
-  const offset = !m ? null : m[1] === 'Z' ? 0 : (m[2] === '-' ? -1 : 1) * (Number(m[3]) * 60 + Number(m[4]));
-  const fmt = new Intl.DateTimeFormat('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit', ...(offset != null && { timeZone: 'UTC' }) });
-  return seconds => fmt.format(ms + ((offset || 0) * 60 + seconds) * 1000).replace(/\s+/g, ' ').replace(/\b(AM|PM)\b/, s => s.toLowerCase());
-}
 const PRICE_NOTE = { station: 'Station price', nearby: 'No listed price — nearby average', backup: 'No prices nearby — your backup price' };
 
 function render(t, input) {
@@ -117,9 +106,8 @@ function render(t, input) {
   $('gallons').textContent = t.stops.length ? `${t.gallonsBought.toFixed(1)} gal bought${t.allPricesListed ? ' · all live prices' : ''}` : 'No fuel stops needed';
   $('maplabel').textContent = `${t.from.address} → ${t.to.address}`;
 
-  const clock = clockFrom(t.departure), at = seconds => clock && clock(seconds);
   // The stop rows feature files may add to (fuelway:planned's view.rows); row C adds kind 'stop'.
-  const rows = [{ kind: 'start', el: row('A', 'Leave from ' + t.from.name, t.from.address, (input.tank * input.startFraction).toFixed(1) + ' gal', 'Starting fuel', { clock: at(0) }) }];
+  const rows = [{ kind: 'start', el: row('A', 'Leave from ' + t.from.name, t.from.address, (input.tank * input.startFraction).toFixed(1) + ' gal', 'Starting fuel') }];
   t.stops.forEach((s, i) => {
     const live = s.priceSource === 'station';
     const pill = el('span', 'pill ' + (live ? 'live' : 'est'), live ? money(s.price) + '/gal' : 'est. ' + money(s.price) + '/gal');
@@ -127,10 +115,10 @@ function render(t, input) {
     const links = [['Directions ↗', `https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lng}&travelmode=driving`]];
     if (s.mapsUri) links.push(['Station on Google Maps ↗', s.mapsUri]);
     const time = `🕑 ${s.legEstimated ? '~' : ''}${dur(s.legSeconds)} ${i ? 'from last stop' : 'from start'} · ${dur(s.arriveAfterSeconds)} into the trip`;
-    rows.push({ kind: 'fuel', index: i, el: row(i + 1, s.name, detail, money(s.cost), live ? 'Station price, ' + ago(s.updateTime) : PRICE_NOTE[s.priceSource], { pill, links, time, clock: at(s.arriveAfterSeconds) }) });
+    rows.push({ kind: 'fuel', index: i, el: row(i + 1, s.name, detail, money(s.cost), live ? 'Station price, ' + ago(s.updateTime) : PRICE_NOTE[s.priceSource], { pill, links, time }) });
   });
   const lastTime = `🕑 ${dur(t.finalLegSeconds)} ${t.stops.length ? 'from last stop' : 'drive'} · ${dur(t.totalSeconds)} total trip time`;
-  rows.push({ kind: 'destination', el: row('B', 'Arrive at ' + t.to.name, t.to.address, t.arrivalGallons.toFixed(1) + ' gal', `Left in tank (${Math.round(t.arrivalFraction * 100)}%)`, { time: lastTime, clock: at(t.totalSeconds) }) });
+  rows.push({ kind: 'destination', el: row('B', 'Arrive at ' + t.to.name, t.to.address, t.arrivalGallons.toFixed(1) + ' gal', `Left in tank (${Math.round(t.arrivalFraction * 100)}%)`, { time: lastTime }) });
   $('purchase').textContent = t.stops.length
     ? `You'll spend about ${money(t.pumpCost)} on ${t.gallonsBought.toFixed(1)} gallons of ${FUEL_NAMES[input.fuel] || input.fuel} at the stops above. The trip burns ${t.gallonsUsed.toFixed(1)} gallons in all, including what you start with.`
     : `You can make it on what's in the tank. The trip burns about ${t.gallonsUsed.toFixed(1)} gallons.`;

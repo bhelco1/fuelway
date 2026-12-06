@@ -1,9 +1,12 @@
 'use strict';
 // Weather on the trip map (plan 5.5): a departure picker, one sentence with a button to switch to a better departure,
 // balloons on the map, the bad stretch of road drawn thick, a weather tag on each stop row, and Google's source line.
+// Each stop row also gains its arrival time, in that place's own time zone, for the chosen departure.
 // Self-contained like sendtophone.js: app.js announces 'fuelway:planned' (the trip, plus event.view with the map and the
-// stop rows) and 'fuelway:cleared', and re-plans on 'fuelway:replan'. Everything drawn here lives in this file's own
-// Leaflet layer group, the #weather box and the tags it adds, so taking the feature out takes all of it out.
+// stop rows) and 'fuelway:cleared'. Choosing a departure never re-plans the trip (the fuel plan doesn't depend on it, and
+// re-planning repeats billed searches): every candidate is already scored in the one weatherFor result, so the screen
+// just redraws from it. Everything drawn here lives in this file's own Leaflet layer group, the #weather box and the
+// times and tags it adds to the rows, so taking the feature out takes all of it out.
 // With the weather switch off nothing is asked for or drawn, and #weather stays hidden.
 (() => {
   const api = window.fuelway;
@@ -27,8 +30,7 @@
   };
 
   let run = 0;          // bumped by every plan and clear, so a late answer for an old trip is dropped
-  let state = null;     // the trip on screen: { trip, view, result, zone, chosen, group, balloons, tags }
-  let refocus = null;   // the control that asked for a re-plan, focused again when the weather is back
+  let state = null;     // the trip on screen: { trip, view, result, zone, chosen, group, balloons, added }
 
   const el = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; };
   const fmt = (ms, timeZone, opts) => new Intl.DateTimeFormat('en-US', { timeZone, ...opts }).format(ms).replace(/\s+/g, ' ');
@@ -37,14 +39,6 @@
   const clock = (ms, timeZone) => fmt(ms, timeZone, { hour: 'numeric', minute: '2-digit' }).replace(/\b(AM|PM)\b/, s => s.toLowerCase()); // 6:00 am
   const slotLabel = (ms, timeZone) => { const t = clock(ms, timeZone); return t === '12:00 pm' ? 'Noon' : t; };
   const weekday = (ms, timeZone) => fmt(ms, timeZone, { weekday: 'short' });
-
-  // The departure as the ISO time trip.js accepts, with the start's UTC offset: 2026-12-07T06:00:00-07:00.
-  function isoAt(ms, timeZone) {
-    const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit', timeZoneName: 'longOffset' }).formatToParts(ms).map(x => [x.type, x.value]));
-    const offset = p.timeZoneName.replace('GMT', '') || '+00:00';
-    return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:00${offset}`;
-  }
 
   // ---------- what a point shows ----------
   const condition = p => (p.level === 'unknown' ? 'No forecast yet' : p.level === 'clear' ? p.conditionWord || 'Clear' : p.condition || p.conditionWord);
@@ -78,20 +72,23 @@
     $('wxMessage').textContent = message; $('wxMessage').hidden = !message;
   }
 
+  // Removes what draw() added to the map and the rows.
+  function undraw() {
+    if (state.group) { state.group.remove(); state.group = null; }
+    if (state.view.map) state.view.map.off('zoomend moveend resize', layout);
+    state.added.forEach(x => x.remove());
+    state.added = []; state.balloons = [];
+  }
+
   function reset() {
     run++;
-    if (state) {
-      if (state.group) state.group.remove();
-      if (state.view.map) state.view.map.off('zoomend moveend resize', layout);
-      state.tags.forEach(t => t.remove());
-    }
+    if (state) undraw();
     state = null; box.hidden = true; delete box.dataset.state;
   }
 
   async function start(trip, view) {
     const mine = run;
     if (!(await switchedOn) || mine !== run) return;
-    if (!trip.departure) refocus = null; // a fresh plan from the form
     show('loading', 'Checking the weather along your route…');
     let res;
     try { res = await api.weatherFor(trip); } catch (err) { res = { ok: false, error: err && err.message }; }
@@ -99,9 +96,8 @@
     const result = res && res.ok ? res.result : null;
     if (result && result.status === 'off') { reset(); return; }
     if (!result || result.status !== 'ok' || !result.candidates.length) { show('failed', (result && result.message) || PLAIN); return; }
-    const wanted = Date.parse(trip.departure || '');
-    const chosen = result.candidates.find(c => c.departure === wanted) || result.candidates.find(c => c.departure === result.defaultDeparture) || result.candidates[0];
-    state = { trip, view, result, zone: result.candidates[0].points[0].timeZone, chosen, group: null, balloons: [], tags: [] };
+    const chosen = result.candidates.find(c => c.departure === result.defaultDeparture) || result.candidates[0];
+    state = { trip, view, result, zone: result.candidates[0].points[0].timeZone, chosen, group: null, balloons: [], added: [] };
     draw();
   }
 
@@ -130,37 +126,40 @@
     show('ready');
     $('wxNote').hidden = !notes.length;
 
-    tag();
+    markRows();
     if (state.view.map && window.L) { drawRoute(); drawBalloons(); }
-    if (refocus) { const target = $(refocus).hidden ? $('wxTime') : $(refocus); refocus = null; target.focus(); }
   }
 
   const stretch = s => (Math.round(s.fromMile) === Math.round(s.toMile) ? `at mile ${Math.round(s.fromMile)}` : `between mile ${Math.round(s.fromMile)} and ${Math.round(s.toMile)}`);
   const joinAnd = list => (list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0]);
 
-  // ---------- choosing a departure ----------
-  function choose(departure, from) {
-    if (!state) return;
-    refocus = from;
-    document.dispatchEvent(new CustomEvent('fuelway:replan', { detail: { departure: isoAt(departure, state.zone) } }));
+  // ---------- choosing a departure: on screen only, from the result already here ----------
+  function choose(departure) {
+    const pick = state && state.result.candidates.find(c => c.departure === departure);
+    if (!pick) return;
+    const wasOnSwitch = document.activeElement === $('wxSwitch');
+    state.chosen = pick;
+    undraw(); draw();
+    if (wasOnSwitch && $('wxSwitch').hidden) $('wxTime').focus(); // the button went away; keep the keyboard nearby
   }
   $('wxDay').onchange = e => {
     if (!state) return;
     const list = state.days.get(e.target.value) || [], slot = slotLabel(state.chosen.departure, state.zone);
     const pick = list.find(c => slotLabel(c.departure, state.zone) === slot) || list[0];
-    if (pick) choose(pick.departure, 'wxDay');
+    if (pick) choose(pick.departure);
   };
-  $('wxTime').onchange = e => choose(Number(e.target.value), 'wxTime');
-  $('wxSwitch').onclick = () => { if (state && state.chosen.better) choose(state.chosen.better.departure, 'wxSwitch'); };
+  $('wxTime').onchange = e => choose(Number(e.target.value));
+  $('wxSwitch').onclick = () => { if (state && state.chosen.better) choose(state.chosen.better.departure); };
 
-  // ---------- stop-list tags ----------
-  function tag() {
+  // ---------- stop rows: the arrival time first, a weather tag last ----------
+  function markRows() {
     const points = state.chosen.points, fuel = points.filter(p => p.kind === 'fuel');
     for (const row of state.view.rows || []) {
       const p = row.kind === 'start' ? points[0] : row.kind === 'destination' ? points.at(-1) : row.kind === 'fuel' ? fuel[row.index] : null;
       if (!p || !row.el) continue;
+      const time = el('div', 'wxclock', localTime(p));
       const t = el('span', `wxtag lvl-${p.level}`, [condition(p), temp(p)].filter(Boolean).join(' · '));
-      row.el.append(t); state.tags.push(t);
+      row.el.prepend(time); row.el.append(t); state.added.push(time, t);
     }
   }
 

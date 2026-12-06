@@ -52,7 +52,6 @@ button.ghost{background:none;color:var(--green);border:1px solid var(--line)}
 .num{width:27px;height:27px;border-radius:50%;display:grid;place-items:center;background:#e9efdf;font-weight:700;font-size:12px}
 .stop .help{white-space:pre-line}
 .legtime{display:inline-block;margin-top:6px;font-size:12px;font-weight:600;color:var(--ink);background:#eef2e8;border-radius:6px;padding:3px 8px}
-.clock{font-size:14px;font-weight:700;font-variant-numeric:tabular-nums;margin-bottom:4px}
 .stop a{color:var(--green);font-size:12px;display:inline-block;margin-top:8px}
 .cost{text-align:right;font-weight:700}
 .cost small{display:block;font-weight:400;font-size:11px;color:var(--muted);margin-top:5px}
@@ -116,6 +115,7 @@ body.print-qr .legstops p{margin:2px 0;color:#000}
 .wxswatch.lvl-clear{height:5px;border-radius:3px;background:var(--green)}
 .wxswatch.lvl-some{background:#e9a23b}
 .wxswatch.lvl-postpone{background:#7a2e1f}
+.stop .wxclock{font-size:14px;font-weight:700;font-variant-numeric:tabular-nums;margin-bottom:4px}
 .stop .wxtag{display:block;width:fit-content;margin-top:8px;font-size:12px;font-weight:700;padding:4px 10px;border-radius:20px}
 .wxtag.lvl-clear,.wxb.lvl-clear .wxb-icon{background:#dcebd9;color:#183b36}
 .wxtag.lvl-some,.wxb.lvl-some .wxb-icon{background:#e9a23b;color:#2b1a00}
