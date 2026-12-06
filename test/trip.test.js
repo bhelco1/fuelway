@@ -73,3 +73,56 @@ test('trip: a valid ISO 8601 departure comes back unchanged and nothing else cha
     assert.equal('departure' in await plan({ ...INPUT, departure: bad }), false, `kept invalid departure ${JSON.stringify(bad)}`);
   }
 });
+
+// Extra stops (plan 5.3), hand-built: placed on the fake route's own points, with known detours.
+const OFF_STOPS = { weather: true, weatherDrive: true, stops: false };
+const extraAt = (i, more = {}) => ({ id: 'X' + i, name: 'Place ' + i, address: '', lat: PTS[i][0], lng: PTS[i][1], minutes: 30,
+  driveMeters: 1000, driveSeconds: 60, backMeters: 1000, backSeconds: 60, detourMeters: 1609.344, detourSeconds: 120, ...more });
+
+test('trip: no extra stops, an empty list, or the switch off all give today\'s trip exactly; bad stops are refused', async () => {
+  const updateTime = '2026-12-01T00:00:00Z';
+  const plan = (input, features) => planFullTrip(input, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime }).fetchImpl, features });
+  const base = await plan(INPUT);
+  // Snapshot of the trip as it was before extra stops existed (main at ef223ce).
+  assert.deepEqual(base.stops.map(s => s.id), ['st41.703,-115.588', 'st43.197,-119.572', 'st44.80084,-123.84891']);
+  assert.equal(base.miles, 771.8210727628762);
+  assert.equal(base.totalSeconds, 46506);
+  assert.equal(base.pumpCost, 130.16998713763354);
+  const empty = await plan({ ...INPUT, extraStops: [] });
+  assert.equal(empty.stops.length, 3); assert.equal(empty.totalSeconds, base.totalSeconds);
+  assert.deepEqual(empty, base);
+  const off = await plan({ ...INPUT, extraStops: [extraAt(500)] }, OFF_STOPS);
+  assert.equal(off.stops.length, 3); assert.equal(off.miles, base.miles);
+  assert.deepEqual(off, base);
+  assert.deepEqual(await plan({ ...INPUT, extraStops: [{ bad: true }] }, OFF_STOPS), base, 'with the switch off the list is not even read');
+  for (const [field, value] of [['lat', NaN], ['lng', Infinity], ['minutes', -1], ['minutes', '30'], ['detourMeters', -5], ['detourSeconds', -1], ['detourSeconds', undefined], ['driveMeters', null], ['backSeconds', NaN]]) {
+    await assert.rejects(plan({ ...INPUT, extraStops: [extraAt(500, { [field]: value })] }), new RegExp(`Extra stop 1: "${field}" must`), `${field}=${value} accepted`);
+  }
+  await assert.rejects(plan({ ...INPUT, extraStops: 'tacos' }), /Extra stops must be a list/);
+  await assert.rejects(plan({ ...INPUT, extraStops: Array.from({ length: 21 }, (_, i) => extraAt(100 + i)) }), /at most 20/);
+});
+
+test('trip: extra stops ride along in trip order, in the totals and in the Send-to-phone links, split at 9 per link', async () => {
+  const updateTime = '2026-12-01T00:00:00Z';
+  const base = await planFullTrip(INPUT, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime }).fetchImpl });
+  const extras = [100, 300, 500, 700, 900, 1100, 1300, 1500].map(i => extraAt(i));
+  const t = await planFullTrip({ ...INPUT, extraStops: [...extras].reverse() }, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime }).fetchImpl });
+  assert.equal(t.stops.length, 11);
+  assert.deepEqual(t.stops.filter(s => s.kind === 'stop').map(s => s.id), extras.map(e => e.id), 'sorted along the road');
+  assert.ok(t.stops.every((s, i) => i === 0 || s.mile > t.stops[i - 1].mile), 'one list, in trip order');
+  assert.ok(t.stops.findIndex(s => s.kind !== 'stop') > 0 && t.stops.findLastIndex(s => s.kind === 'stop') > t.stops.findIndex(s => s.kind !== 'stop'), 'interleaved');
+  assert.ok(t.stops.filter(s => s.kind === 'stop').every(s => s.detourMiles === 1 && s.legMiles > 1), 'each leg carries its 1-mile detour');
+  assert.ok(Math.abs(t.miles - t.stops.reduce((a, s) => a + s.legMiles, t.finalLegMiles)) < 1e-6, 'miles = every leg, detours included');
+  assert.ok(Math.abs(t.gallonsUsed - t.miles / 18) < 1e-9);
+  assert.ok(Math.abs(t.drivingSeconds - t.stops.reduce((a, s) => a + s.legSeconds, t.finalLegSeconds)) < 1e-6);
+  assert.ok(Math.abs(t.totalSeconds - (t.drivingSeconds + 3 * 15 * 60 + 8 * 30 * 60)) < 1e-6, 'total = driving + fuel stops + extra stops\' minutes');
+  assert.ok(t.drivingSeconds > base.drivingSeconds + 8 * 120 - 1, `driving ${t.drivingSeconds}`);
+  t.stops.forEach(s => assert.ok(s.arrivalFraction >= 0.25 - 1e-6));
+  assert.equal(t.routeLinks.length, 2, '11 stops -> 9 + 2');
+  const legs = t.routeLinks.map(l => new URL(l.url).searchParams);
+  legs.forEach(p => assert.ok(p.get('waypoints').split('|').length <= 9));
+  const visited = legs.flatMap((p, i) => [...p.get('waypoints').split('|'), ...(i < legs.length - 1 ? [p.get('destination')] : [])]);
+  const coord = s => `${s.lat.toFixed(5)},${s.lng.toFixed(5)}`;
+  assert.deepEqual(visited, t.stops.map(coord), 'every stop, fuel and extra, once and in trip order');
+  assert.deepEqual(t.routeLinks.flatMap(l => l.stops.map(s => s.name)).concat(t.routeLinks[0].end.name).sort(), t.stops.map(s => s.name).sort());
+});

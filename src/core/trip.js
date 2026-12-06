@@ -13,10 +13,25 @@ const FEATURES = require('./features');
 const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?$/;
 const validDeparture = d => typeof d === 'string' && ISO_DATE_TIME.test(d) && Number.isFinite(Date.parse(d));
 
+// Extra stops (plan 5.3), each checked before any request. A bad one is a program error, not something the driver typed.
+const MAX_EXTRA_STOPS = 20;
+const EXTRA_NUMBERS = ['lat', 'lng', 'minutes', 'driveMeters', 'driveSeconds', 'backMeters', 'backSeconds', 'detourMeters', 'detourSeconds'];
+const NOT_NEGATIVE = ['minutes', 'detourMeters', 'detourSeconds'];
+function checkExtraStops(list) {
+  if (list == null) return [];
+  if (!Array.isArray(list) || list.length > MAX_EXTRA_STOPS) throw new TypeError(`Extra stops must be a list of at most ${MAX_EXTRA_STOPS}.`);
+  list.forEach((e, i) => {
+    for (const k of EXTRA_NUMBERS) if (!Number.isFinite(e && e[k])) throw new TypeError(`Extra stop ${i + 1}: "${k}" must be a finite number.`);
+    for (const k of NOT_NEGATIVE) if (e[k] < 0) throw new TypeError(`Extra stop ${i + 1}: "${k}" must not be negative.`);
+  });
+  return list;
+}
+
 // `features` (the switches in features.js) decides which optional features may run; with one off, its code is never called.
 async function planFullTrip(input, { apiKey, fetchImpl, progress = () => {}, sleep, features = FEATURES } = {}) {
   // A hand-edited switch like 'false' or 0 must not quietly count as on (or off).
   for (const [name, on] of Object.entries(features)) if (typeof on !== 'boolean') throw new TypeError(`Feature switch "${name}" must be true or false.`);
+  const extraStops = features.stops ? checkExtraStops(input.extraStops) : [];
   const client = createClient({ apiKey, fetchImpl, sleep });
   progress('Finding your starting point and destination…');
   // On phones the start can be the device's GPS position instead of typed text.
@@ -36,11 +51,11 @@ async function planFullTrip(input, { apiKey, fetchImpl, progress = () => {}, sle
     tankGal: Number(input.tank), mpg: Number(input.mpg), reserve: Number(input.reserve),
     startFraction: Number(input.startFraction ?? 1), fuel: input.fuel, backupPrice: Number(input.backupPrice) || 0,
     findStations: (pts, origin) => searchStations(client, pts, origin),
-    progress,
+    progress, extraStops,
   });
   // Real drive time for the last leg (last fuel stop -> destination); estimated if this call fails.
   let finalSeconds = null;
-  const last = plan.stops[plan.stops.length - 1];
+  const last = plan.stops.filter(s => s.kind !== 'stop').at(-1);
   if (last) {
     progress('Timing the last leg…');
     try { finalSeconds = (await computeRoute(client, { lat: last.lat, lng: last.lng }, to)).seconds; } catch { finalSeconds = null; }
