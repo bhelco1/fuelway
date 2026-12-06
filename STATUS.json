@@ -46,7 +46,7 @@
       "status": "todo"
     }
   ],
-  "now": "Weather on the trip map: scoring, forecasts and NWS warnings done (B2-B4, 78 tests). Next: the map balloons and sentence (B5).",
+  "now": "Weather on the trip map is in (B2-B5, 83 tests). Building play the drive (B5b).",
   "next": [
     "B5-B6: the sentence, balloons and route colouring, play the drive, real-key check",
     "Then stops along the way (Phase C)",
