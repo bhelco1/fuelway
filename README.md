@@ -39,16 +39,17 @@ src/core/            All planning logic, no dependencies (tested)
   planner.js         Fuel stop selection and cost math
   trip.js            Glue for one full trip
 src/renderer/        The Fuelway UI (Leaflet map, bundled)
-test/                50 tests (node:test, no network): 38 logic + 12 screen tests
+test/                55 tests (node:test, no network): 38 logic + 5 conformance + 12 screen tests
 ```
 
 ## Commands
 
 ```
 npm install          # once: needed for the screen tests and to run/build the app
-npm test             # all 50 tests (screen tests use your installed Google Chrome)
-npm run test:unit    # just the 38 logic tests (no install needed)
+npm test             # all 55 tests (screen tests use your installed Google Chrome)
+npm run test:unit    # the 38 logic and 5 conformance tests (no install needed)
 npm run test:ui      # just the 12 screen tests
+npm run lint         # ESLint
 npm start            # run in development
 npm run dist:mac     # build dist/mac-arm64/Fuelway.app
 npm run dist:win     # build dist/Fuelway-1.0.0-win.zip
