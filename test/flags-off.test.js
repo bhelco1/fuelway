@@ -4,6 +4,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { planFullTrip } = require('../src/core/trip');
+const { weatherFor } = require('../src/core/weather');
 const { createBridge } = require('../mobile/bridge-core');
 const { INPUT, fakeGoogle } = require('./fake-google');
 
@@ -22,7 +23,10 @@ test('flags-off: with both switches off a trip plans exactly as with the switche
 
 test('flags-off: with both switches off only the fuel planner\'s Google hosts are asked anything', async () => {
   const { calls, fetchImpl } = fakeGoogle();
-  await planFullTrip(INPUT, { apiKey: 'k', fetchImpl, features: OFF });
+  const trip = await planFullTrip(INPUT, { apiKey: 'k', fetchImpl, features: OFF });
+  const weather = await weatherFor(trip, { apiKey: 'k', fetchImpl: async url => { calls.urls.push(String(url)); throw new Error('no network in tests'); }, sleep: async () => {}, features: OFF });
+  assert.equal(weather.status, 'off');
+  assert.deepEqual(weather, { status: 'off' });
   assert.ok(calls.urls.length > 0);
   for (const url of calls.urls) assert.ok(FUEL_PLANNER_HOSTS.includes(new URL(url).hostname), `unexpected request with the switches off: ${url}`);
 });

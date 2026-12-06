@@ -4,11 +4,12 @@
 import { Geolocation } from '@capacitor/geolocation';
 import { planFullTrip, testKey } from '../src/core/trip';
 import { createTileSession } from '../src/core/google';
+import { weatherFor } from '../src/core/weather';
 import { createBridge } from './bridge-core';
 
 window.fuelway = createBridge({
   storage: window.localStorage,
   geolocation: Geolocation,
-  planFullTrip, testKey, createTileSession,
+  planFullTrip, testKey, createTileSession, weatherFor,
   bundledKey: typeof __FUELWAY_KEY__ === 'string' ? __FUELWAY_KEY__ : '',
 });
