@@ -1,5 +1,5 @@
 'use strict';
-// JSON POST client for Google Maps Platform with timeouts and retries.
+// JSON client (POST, and GET for the Weather API) for Google Maps Platform with timeouts and retries.
 
 class ApiError extends Error {
   constructor(message, { status, retryable = false } = {}) {
@@ -24,18 +24,14 @@ function friendlyMessage(status, body) {
 function createClient({ apiKey, fetchImpl = globalThis.fetch, sleep = ms => new Promise(r => setTimeout(r, ms)), timeoutMs = 20000, retries = 3, backoffMs = [800, 2000, 4000] } = {}) {
   if (!apiKey) throw new ApiError('No Google API key is set. Open Settings and paste your key.');
 
-  async function post(url, body, fieldMask) {
+  // One request with the retry, timeout and backoff rules. `init()` builds the fetch options afresh for each attempt.
+  async function send(url, init) {
     let lastError;
     for (let attempt = 0; attempt <= retries; attempt++) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
-        const res = await fetchImpl(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': apiKey, 'X-Goog-FieldMask': fieldMask },
-          body: JSON.stringify(body),
-          signal: controller.signal,
-        });
+        const res = await fetchImpl(url, { ...init(), signal: controller.signal });
         let data = null;
         try { data = await res.json(); } catch { data = null; }
         if (res.ok) return data || {};
@@ -54,7 +50,23 @@ function createClient({ apiKey, fetchImpl = globalThis.fetch, sleep = ms => new 
     throw lastError;
   }
 
-  return { post };
+  async function post(url, body, fieldMask) {
+    return send(url, () => ({
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': apiKey, 'X-Goog-FieldMask': fieldMask },
+      body: JSON.stringify(body),
+    }));
+  }
+
+  // GET with query parameters; the key goes in the query as `key=` (the Weather API's documented form).
+  async function get(url, params = {}) {
+    const u = new URL(url);
+    for (const [name, value] of Object.entries(params)) u.searchParams.set(name, String(value));
+    u.searchParams.set('key', apiKey);
+    return send(u.toString(), () => ({ method: 'GET' }));
+  }
+
+  return { post, get };
 }
 
 module.exports = { ApiError, createClient };
