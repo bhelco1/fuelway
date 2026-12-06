@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const { planFullTrip, testKey } = require('./core/trip');
 const { createTileSession } = require('./core/google');
+const features = require('./core/features');
 
 const configPath = () => path.join(app.getPath('userData'), 'config.json');
 
@@ -63,6 +64,7 @@ ipcMain.handle('settings:setKey', async (_e, key) => {
   try { await testKey(key); setKey(key); return { ok: true }; }
   catch (err) { return { ok: false, error: err.message }; }
 });
+ipcMain.handle('features:get', () => ({ ...features }));
 ipcMain.handle('clipboard:write', (_e, text) => { clipboard.writeText(String(text || '')); return true; });
 let tileSession = null; // { key, session, expiry }
 ipcMain.handle('map:session', async () => {

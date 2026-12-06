@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('fuelway', {
   setKey: key => ipcRenderer.invoke('settings:setKey', key),
   planTrip: input => ipcRenderer.invoke('trip:plan', input),
   mapSession: () => ipcRenderer.invoke('map:session'),
+  getFeatures: () => ipcRenderer.invoke('features:get'),
   platform: 'desktop',
   copyText: text => ipcRenderer.invoke('clipboard:write', text),
   onProgress: fn => {

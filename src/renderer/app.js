@@ -140,6 +140,11 @@ $('planner').onsubmit = async e => {
   ['tank', 'mpg', 'reserve', 'startFraction', 'stopMinutes'].forEach(k => input[k] = Number(input[k]));
   input.backupPrice = Number(input.backupPrice) || 0;
   if (here) input.originLatLng = here;
+  await plan(input);
+};
+let lastPlanned = null; // inputs of the trip on screen, for fuelway:replan
+async function plan(input) {
+  lastPlanned = null;
   const controls = $('planner').querySelectorAll('input,select,button');
   controls.forEach(c => c.disabled = true); clearResults(); $('maplabel').textContent = 'Planning your route…';
   try {
@@ -147,12 +152,15 @@ $('planner').onsubmit = async e => {
     const res = await api.planTrip(input);
     if (!res.ok) { $('maplabel').textContent = 'No fuel plan yet'; say(res.error, true); return; }
     render(res.result, input);
+    lastPlanned = input;
     document.dispatchEvent(new CustomEvent('fuelway:planned', { detail: res.result }));
     say(`Trip ready: ${res.result.stops.length} fuel stop${res.result.stops.length === 1 ? '' : 's'}.`);
   } catch (err) {
     say(err.message || 'Something went wrong. Please try again.', true);
   } finally { controls.forEach(c => c.disabled = false); }
-};
+}
+// Feature files ask for a re-plan of the trip on screen with extra inputs, e.g. { departure }.
+document.addEventListener('fuelway:replan', e => { if (lastPlanned) plan({ ...lastPlanned, ...e.detail }); });
 $('print').onclick = () => window.print();
 if (api.canPrint === false) $('print').hidden = true;
 

@@ -7,8 +7,16 @@ const { decode } = require('./polyline');
 const { buildRoute } = require('./geo');
 const { planTrip, addTimes } = require('./planner');
 const { buildRouteLinks } = require('./routelink'); // Send to phone
+const FEATURES = require('./features');
 
-async function planFullTrip(input, { apiKey, fetchImpl, progress = () => {}, sleep } = {}) {
+// An ISO 8601 date-time such as 2026-12-06T09:00 or 2026-12-06T09:00:00-07:00; anything else is dropped.
+const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?$/;
+const validDeparture = d => typeof d === 'string' && ISO_DATE_TIME.test(d) && Number.isFinite(Date.parse(d));
+
+// `features` (the switches in features.js) decides which optional features may run; with one off, its code is never called.
+async function planFullTrip(input, { apiKey, fetchImpl, progress = () => {}, sleep, features = FEATURES } = {}) {
+  // A hand-edited switch like 'false' or 0 must not quietly count as on (or off).
+  for (const [name, on] of Object.entries(features)) if (typeof on !== 'boolean') throw new TypeError(`Feature switch "${name}" must be true or false.`);
   const client = createClient({ apiKey, fetchImpl, sleep });
   progress('Finding your starting point and destination…');
   // On phones the start can be the device's GPS position instead of typed text.
@@ -39,7 +47,10 @@ async function planFullTrip(input, { apiKey, fetchImpl, progress = () => {}, sle
   }
   const stopMinutes = Number.isFinite(Number(input.stopMinutes)) && input.stopMinutes !== '' ? Number(input.stopMinutes) : 15;
   const timed = addTimes(plan, { routeSeconds: r.seconds, routeMiles: route.totalMiles, finalSeconds, stopMinutes });
-  return { from, to, seconds: r.seconds, routeMiles: route.totalMiles, points, ...timed, routeLinks: buildRouteLinks({ from, to, stops: timed.stops }) };
+  return {
+    from, to, seconds: r.seconds, routeMiles: route.totalMiles, points, ...timed, routeLinks: buildRouteLinks({ from, to, stops: timed.stops }),
+    ...(validDeparture(input.departure) && { departure: input.departure }),
+  };
 }
 
 // Cheap check that a key works: one place lookup.
