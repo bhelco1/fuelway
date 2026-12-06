@@ -16,7 +16,8 @@ function townOf(address) {
 }
 
 // Points: start, one about every 50 miles (wider on long routes so the total stays ≤ 30), every fuel stop, destination.
-// Each has kind, lat, lng, mile, secondsFromStart (driving plus time at earlier stops), and name/town when known.
+// Each has kind, lat, lng, mile, secondsFromStart (driving plus time at earlier stops); named places also have name,
+// and town ("Boise, ID", or null when the address doesn't give one).
 // Row C1 adds extra stops here as kind 'stop'; their times already flow through each stop's arriveAfterSeconds/legSeconds.
 function buildTimeline(trip, { spacingMiles = SAMPLE_MILES, maxPoints = MAX_POINTS } = {}) {
   const miles = trip.routeMiles, route = buildRoute(trip.points, miles * METERS_PER_MILE);
@@ -35,10 +36,7 @@ function buildTimeline(trip, { spacingMiles = SAMPLE_MILES, maxPoints = MAX_POIN
     const a = anchors[i - 1], b = anchors[i];
     return b.mile > a.mile ? a.seconds + (b.seconds - a.seconds) * (mile - a.mile) / (b.mile - a.mile) : a.seconds;
   };
-  const place = (p, fallbackName) => {
-    const name = p.name || fallbackName;
-    return { ...(name && { name }), town: townOf(p.address) || name || null };
-  };
+  const place = p => ({ ...(p.name && { name: p.name }), town: townOf(p.address) });
   const fixed = [
     { kind: 'start', lat: trip.from.lat, lng: trip.from.lng, mile: 0, secondsFromStart: 0, ...place(trip.from) },
     ...stops.map(s => ({ kind: 'fuel', lat: s.lat, lng: s.lng, mile: s.mile, secondsFromStart: s.arriveAfterSeconds, ...place(s) })),
@@ -55,16 +53,18 @@ function buildTimeline(trip, { spacingMiles = SAMPLE_MILES, maxPoints = MAX_POIN
   return [...fixed, ...samples].sort((a, b) => order[a.kind] - order[b.kind] || a.mile - b.mile);
 }
 
-// What to call point i on screen: its own name; else "40 mi past Boise, ID" after the nearest named place behind it
-// (the start or a fuel stop, by town), "near Boise, ID" within 5 miles of it; "mile 240" when nothing named lies behind.
+// What to call point i on screen. A fuel stop goes by its town ("near Boise, ID"), not the station's brand; other named
+// places (start, destination) by their name. An unnamed point is "40 mi past Boise, ID" after the nearest named place behind
+// it (by town, else its name), "near Boise, ID" within 5 miles of it; "mile 240" when nothing named lies behind.
 function placeLabel(points, i) {
   const p = points[i];
+  if (p.kind === 'fuel' && p.town) return `near ${p.town}`;
   if (p.name) return p.name;
   for (let j = i - 1; j >= 0; j--) {
-    const q = points[j];
-    if (q.town && q.mile <= p.mile) {
+    const q = points[j], ref = q.town || q.name;
+    if (ref && q.mile <= p.mile) {
       const past = Math.round(p.mile - q.mile);
-      return past <= NEAR_MILES ? `near ${q.town}` : `${past} mi past ${q.town}`;
+      return past <= NEAR_MILES ? `near ${ref}` : `${past} mi past ${ref}`;
     }
   }
   return `mile ${Math.round(p.mile)}`;

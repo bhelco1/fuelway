@@ -64,7 +64,8 @@ function scoreHour(hour, dark) {
 // The forecast hour whose [start, end) holds the instant; null when the forecast doesn't reach it.
 const hourAt = (forecast, ms) => forecast.hours.find(h => Date.parse(h.start) <= ms && ms < Date.parse(h.end)) || null;
 
-const where = (p, place) => (p.name ? `near ${place}` : place.startsWith('mile ') ? `at ${place}` : place);
+// The label as a phrase after the condition: "near Albany, OR", "near Boise, ID", "40 mi past Boise, ID", "at mile 240".
+const where = place => (/^near |mi past /.test(place) ? place : place.startsWith('mile ') ? `at ${place}` : `near ${place}`);
 
 // Verdict line, in the mockup's wording. `clearerExists`: some candidate departure is clear.
 function verdict({ level, worst }, { clearerExists = false } = {}) {
@@ -87,7 +88,7 @@ function scoreDeparture(points, departure, { clearerExists } = {}) {
   const top = timed.reduce((a, p) => (RANK[p.level] > RANK[a.level] ? p : a), timed[0]);
   const level = top.level;
   const worst = level === 'clear' ? null : {
-    level, condition: top.condition || 'No forecast', place: top.place, where: where(top, top.place), mile: top.mile,
+    level, condition: top.condition || 'No forecast', place: top.place, where: where(top.place), mile: top.mile,
     arrival: top.arrival, timeZone: top.timeZone, localTime: top.localTime, dark: top.dark,
   };
   const out = { departure: timed[0].arrival, level, worst, points: timed };
