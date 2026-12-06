@@ -14,7 +14,8 @@ const ROUTE_MILES = 880, MPH = 63;
 // Fake Google. Stations every ~8 miles along whatever stretch is searched, priced, with Google-style
 // routing summaries (drive distance/time from the search origin). Records every call.
 // `updateTime` pins the price timestamps, so two plans can be compared exactly; `calls.urls` holds every request URL.
-function fakeGoogle({ failLastLeg = false, updateTime } = {}) {
+// `mph` sets the driving speed, so a slower one makes a trip that lasts more than a day.
+function fakeGoogle({ failLastLeg = false, updateTime, mph = MPH } = {}) {
   const calls = { geocode: [], route: [], stations: 0, urls: [] };
   const fetchImpl = async (url, opts) => {
     calls.urls.push(String(url));
@@ -25,7 +26,7 @@ function fakeGoogle({ failLastLeg = false, updateTime } = {}) {
       const fromStart = o.latitude === START.latitude && o.longitude === START.longitude;
       if (!fromStart && failLastLeg) return jsonResponse(400, { error: { message: 'boom' } });
       const miles = fromStart ? ROUTE_MILES : haversineMiles([o.latitude, o.longitude], PTS[1600]) * 1.05;
-      return jsonResponse(200, { routes: [{ distanceMeters: miles * METERS_PER_MILE, duration: Math.round(miles / MPH * 3600) + 's', polyline: { encodedPolyline: encode(PTS) } }] });
+      return jsonResponse(200, { routes: [{ distanceMeters: miles * METERS_PER_MILE, duration: Math.round(miles / mph * 3600) + 's', polyline: { encodedPolyline: encode(PTS) } }] });
     }
     if (body.includedType === 'gas_station') {
       calls.stations++;
@@ -34,7 +35,7 @@ function fakeGoogle({ failLastLeg = false, updateTime } = {}) {
       return jsonResponse(200, {
         places: seg.map((p, i) => ({ id: 'st' + p.join(), displayName: { text: 'Gas ' + i }, location: { latitude: p[0], longitude: p[1] },
           fuelOptions: { fuelPrices: [{ type: 'REGULAR_UNLEADED', price: { units: '3', nanos: (i * 37 % 90) * 1e7 }, updateTime: updateTime || new Date().toISOString() }] } })),
-        routingSummaries: seg.map(p => { const mi = haversineMiles([o.latitude, o.longitude], p) * 1.05; return { legs: [{ distanceMeters: mi * METERS_PER_MILE, duration: Math.round(mi / MPH * 3600) + 's' }, { distanceMeters: 1000, duration: '60s' }] }; }),
+        routingSummaries: seg.map(p => { const mi = haversineMiles([o.latitude, o.longitude], p) * 1.05; return { legs: [{ distanceMeters: mi * METERS_PER_MILE, duration: Math.round(mi / mph * 3600) + 's' }, { distanceMeters: 1000, duration: '60s' }] }; }),
       });
     }
     calls.geocode.push(body.textQuery);

@@ -31,17 +31,19 @@ const weatherOver = (trip, opts, { twoZones = false } = {}) => {
 };
 const WEATHER_ON = { weather: true, stops: true };
 
-let browser, sample, longTrip, noStops, wxStormy, wxPartial, wxTotal;
+let browser, sample, longTrip, noStops, slow, wxStormy, wxPartial, wxTotal, wxSlow;
 test.before(async () => {
   if (!chromium) throw new Error('playwright-core is not installed. Run `npm install` in ~/Projects/Fuelway first.');
   browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' });
   sample = await planFullTrip(INPUT, { apiKey: 'k', fetchImpl: fakeGoogle().fetchImpl }); // a realistic trip result
   longTrip = await planFullTrip({ ...INPUT, tank: 3 }, { apiKey: 'k', fetchImpl: fakeGoogle().fetchImpl }); // many stops
   noStops = await planFullTrip({ ...INPUT, tank: 100 }, { apiKey: 'k', fetchImpl: fakeGoogle().fetchImpl }); // makes it on one tank
+  slow = await planFullTrip(INPUT, { apiKey: 'k', fetchImpl: fakeGoogle({ mph: 15 }).fetchImpl }); // about two days on the road
   wxStormy = await weatherOver(sample, { weather: STORMY }, { twoZones: true });
   // The second fuel stop's forecast fails (and the sample point at the same spot); warnings can't be checked past mile 700.
   wxPartial = await weatherOver(sample, { fail: ({ lng }) => (between(lng, -119.6, -119.5) ? 500 : null), alertsFail: ({ lng }) => (lng < -123 ? 'network' : null) });
   wxTotal = await weatherOver(sample, { fail: () => 500 });
+  wxSlow = await weatherOver(slow, {}, { twoZones: true });
 });
 test.after(async () => { if (browser) await browser.close(); });
 
@@ -371,8 +373,8 @@ test('ui: weather: rows show each place\'s arrival time from the first load; the
   }
 });
 
-test('ui: weather: picking a day and time changes the departure on screen, with no re-plan and no new weather request', async () => {
-  const { page, context, errors } = await open({ features: WEATHER_ON, results: [{ result: sample }], weather: [{ result: wxStormy }] });
+test('ui: weather: picking a day and time changes the departure on screen, with no re-plan and no new weather request; an arrival the next day says so, judged by the calendar where it arrives', async () => {
+  const { page, context, errors } = await open({ features: { ...WEATHER_ON, weatherDrive: true }, results: [{ result: sample }], weather: [{ result: wxStormy }] });
   try {
     await planWithWeather(page);
     assert.equal(await page.locator('label[for="wxDay"]').textContent(), 'Leave on');
@@ -391,6 +393,17 @@ test('ui: weather: picking a day and time changes the departure on screen, with 
     await page.waitForFunction(s => document.getElementById('wxSentence').textContent === s, at(wed3).sentence);
     assert.deepEqual(await page.locator('.stop .wxclock').allTextContents(), rowClocks(wed3));
     assert.equal(await page.locator('.stop .wxclock').first().textContent(), 'Wed 3:00 pm');
+    const thu = formatTime(wed3 + sample.totalSeconds * 1000, PACIFIC);
+    assert.equal(thu, '2:55 am', 'the fixture arrives early on Thursday');
+    assert.equal(await text(page, '#wxWhen'), `LEAVING WED DEC 9 3:00 PM · ARRIVING ${thu.toUpperCase()} NEXT DAY`);
+    assert.equal(await text(page, '#wxDriveTo'), `${thu} next day · Albany`, 'play the drive\'s end label too');
+    // Leaving Wed noon: 11:55 pm in Albany, already past midnight in Provo. Still the same day in Albany's own zone.
+    const wed12 = Date.parse('2026-12-09T19:00:00Z'), late = wed12 + sample.totalSeconds * 1000;
+    assert.deepEqual([formatTime(late, PACIFIC), formatTime(late, ZONE, { weekday: 'short' })], ['11:55 pm', 'Thu'], 'the fixture crosses midnight only in Provo');
+    await page.selectOption('#wxTime', { label: 'Noon' });
+    await page.waitForFunction(s => document.getElementById('wxSentence').textContent === s, at(wed12).sentence);
+    assert.equal(await text(page, '#wxWhen'), 'LEAVING WED DEC 9 NOON · ARRIVING 11:55 PM', 'the same day where it arrives');
+    assert.equal(await text(page, '#wxDriveTo'), '11:55 pm · Albany');
     assert.equal(await page.locator('#wxDay option:checked').textContent(), 'Wed Dec 9', 'the picker keeps the chosen day');
     assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.id), 'wxTime', 'focus stays on the control that was used');
     await idle(page);
@@ -687,7 +700,7 @@ test('ui: play the drive: a departure change keeps the car\'s trip time and upda
   } finally { await context.close(); }
 });
 
-test('ui: play the drive: off by its switch (or with weather off) there are no controls and no car, and the weather still works; on a phone it fits and works by keyboard', async () => {
+test('ui: play the drive: off by its switch (or with weather off) there are no controls and no car, and the weather still works; on a phone it fits and works by keyboard, and a two-day trip gives the arrival\'s weekday', async () => {
   for (const features of [{ weather: true, weatherDrive: false, stops: true }, { weather: false, weatherDrive: true, stops: true }]) {
     const { page, context, errors } = await open({ features, results: [{ result: sample }], weather: [{ result: wxStormy }] });
     try {
@@ -700,8 +713,13 @@ test('ui: play the drive: off by its switch (or with weather off) there are no c
     } finally { await context.close(); }
   }
 
-  const { page, context, errors } = await openDrive(PHONE, { phone: true });
+  const { page, context, errors } = await openDrive(PHONE, { phone: true, results: [{ result: slow }], weather: [{ result: wxSlow }] });
   try {
+    // Leaving Mon 6:00 am in Provo, about 52 hours on the road: two calendar days later in Albany's own zone.
+    const arrive = formatTime(wxSlow.defaultDeparture + slow.totalSeconds * 1000, PACIFIC, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+    assert.match(arrive, /^Wed /, 'the fixture arrives two days later');
+    assert.equal(await text(page, '#wxWhen'), `LEAVING MON DEC 7 6:00 AM · ARRIVING ${arrive.toUpperCase()}`);
+    assert.equal(await text(page, '#wxDriveTo'), `${arrive} · Albany`);
     const box = await rects(page.locator('#wxDrive'));
     assert.ok(box[0].r <= PHONE.width && box[0].l >= 0, 'the controls fit the phone width');
     assert.deepEqual(await page.locator('#wxDrive button, #wxDrive input, #wxDrive .wxends').evaluateAll(es => es.filter(e => e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > window.innerWidth).map(e => e.id || e.textContent)), [], 'nothing inside them overflows');

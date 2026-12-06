@@ -9,7 +9,7 @@ Runs as a standalone desktop app on macOS and Windows. Needs an internet connect
 1. In the Google Cloud console, create a project and turn on billing.
 2. Enable **Places API (New)**, **Routes API**, **Map Tiles API** and **Weather API** for the project.
 3. Create an API key. It's a good idea to restrict it to those four APIs: on the key's page in **Google Maps Platform > Keys & Credentials**, pick them in **Select API restrictions**. Selecting an API there doesn't enable it; step 2 does that.
-4. Cap the Weather API at about **2,000 requests a day**: in the Cloud console go to **Google Maps Platform > Quotas**, select the Weather API, tick its per-day request quota, click **Edit**, enter 2000 and click **Submit request**.
+4. Cap the Weather API at about **2,000 requests a day**: in **Google Maps Platform**, open **Quotas** in the left menu and set the API dropdown at the top to **Weather API**. Tick the row **"Weather API - Forecast Hours" · Usage per day** (Fuelway uses only Forecast Hours) and click **Edit quota**. Untick **Unlimited**, enter 2000, click **Done**, tick **"I understand that this request will remove any overrides."** and click **Submit request**. The row's Value then shows 2,000.
 5. Open Fuelway → **Settings** → paste the key → **Save & test key**.
 
 The key is stored only on that computer (encrypted with the OS keychain where available).
@@ -120,13 +120,13 @@ To remove the weather entirely (Play the drive included):
 3. In `src/main.js`, delete the `weatherFor` require line and the `weather:for` handler with its comment. In `src/preload.js`, delete the `weatherFor:` line.
 4. In `mobile/bridge-core.js`, delete `weatherFor` from `createBridge`'s parameters and the `async weatherFor(trip)` method with its comment. In `mobile/bridge.js`, delete the `weatherFor` import and `weatherFor` from the `createBridge` call.
 5. In `src/core/http.js`, delete the `get` function with its comment, change `return { post, get };` to `return { post };`, and drop ", and GET for the Weather API" from the first comment.
-6. In `src/renderer/index.html`, delete the blocks marked `Weather on the trip map` (`#weather`) and `Play the drive` (`#wxDrive`), and the `weather.js` and `weatherdrive.js` script tags.
+6. In `src/renderer/index.html`, delete the blocks marked `Weather on the trip map` (`#weather`) and `Play the drive` (`#wxDrive`), and the `weather.js` and `weatherdrive.js` script tags; in the Settings help text, delete `, and <b>Weather API</b> for the weather on the map`.
 7. In `src/renderer/styles.css`, delete everything from the `Weather on the trip map` block marker to the end of the file (the weather block and the Play the drive block).
 8. In `package.json`, delete `test/timeline.test.js test/weatherscore.test.js test/weather.test.js` from `test:unit` and `test:ci:core`.
 9. In `test/ui.test.js`:
    - delete the requires of `../src/core/weather`, `../src/core/timeline` and `./fake-weather`;
    - delete the weather fixtures, from `// Weather fixtures` through `const WEATHER_ON`;
-   - delete `wxStormy, wxPartial, wxTotal` from the `let` line and the three lines (and their comment) that set them in `test.before`;
+   - delete `slow`, `wxStormy, wxPartial, wxTotal` and `wxSlow` from the `let` line and the lines (and their comments) that set them in `test.before`;
    - in `open`: delete `weather: []` from `window.__calls`, `weatherCount`, the fake `weatherFor` and the `if (cfg.clock)` line; make `getFeatures`' default `{ stops: false }`;
    - in the first test: make the options `features: { stops: false }` with no `weather:`, and delete the `// Switches off (gate 8)` lines up to the `no script errors` check;
    - delete everything from `// ---------- weather on the trip map (row B5)` to the end of the file.
