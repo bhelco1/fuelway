@@ -12,9 +12,9 @@
     "start": "electron .",
     "dist:mac": "electron-builder --mac dir --arm64",
     "dist:win": "electron-builder --win zip --x64",
-    "test:unit": "node --test test/core.test.js test/google.test.js test/planner.test.js test/mobile.test.js test/routelink.test.js test/robustness.test.js test/trip.test.js",
+    "test:unit": "node --test test/core.test.js test/google.test.js test/planner.test.js test/mobile.test.js test/routelink.test.js test/robustness.test.js test/trip.test.js test/conformance.test.js",
     "test:ui": "node --test test/ui.test.js",
-    "test:ci:core": "mkdir -p test-results && c8 --reporter=json-summary --reporter=text-summary --report-dir=coverage/core --include='src/core/**' --include=mobile/bridge-core.js node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-results/core.xml test/core.test.js test/google.test.js test/planner.test.js test/mobile.test.js test/routelink.test.js test/robustness.test.js",
+    "test:ci:core": "mkdir -p test-results && c8 --reporter=json-summary --reporter=text-summary --report-dir=coverage/core --include='src/core/**' --include=mobile/bridge-core.js node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-results/core.xml test/core.test.js test/google.test.js test/planner.test.js test/mobile.test.js test/routelink.test.js test/robustness.test.js test/conformance.test.js",
     "test:ci:trip": "mkdir -p test-results && node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-results/trip.xml test/trip.test.js",
     "test:ci:ui": "mkdir -p test-results && node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-results/ui.xml test/ui.test.js"
   },
