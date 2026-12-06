@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const { planFullTrip, testKey } = require('./core/trip');
 const { createTileSession } = require('./core/google');
+const { weatherFor } = require('./core/weather');
 const features = require('./core/features');
 
 const configPath = () => path.join(app.getPath('userData'), 'config.json');
@@ -85,6 +86,11 @@ ipcMain.handle('trip:plan', async (e, input) => {
   } catch (err) {
     return { ok: false, error: err.message || 'Something went wrong planning this trip.' };
   }
+});
+// Weather for a planned trip (the trip object planTrip returned); the key stays in this process.
+ipcMain.handle('weather:for', async (_e, trip) => {
+  try { return { ok: true, result: await weatherFor(trip, { apiKey: getKey(), features }) }; }
+  catch (err) { return { ok: false, error: (err && err.message) || 'Something went wrong getting the weather.' }; }
 });
 
 app.whenReady().then(() => {
