@@ -31,6 +31,13 @@ Phases as worked through with Bobby. Status here is mirrored by `STATUS.json`.
 
 Run from `docs/dev-plan-weather-stops.md` by an orchestrator session in Claude Code. Its Phase A finishes phase 4 here (repo on GitHub, engineering standard) before any feature work.
 
+## Future ideas
+
+Not planned and not researched. Each needs Bobby's go-ahead and a check against the no-feature-bloat rule before it becomes a phase.
+
+- **Prepaid fuel.** A fuel brand (BP, Chevron or another) sells you the trip's fuel ahead of time. At each stop you pull up, scan the app, and the fuel is already paid for. Open questions: whether any brand offers a way for an outside app to do this, and how it fits with picking the cheapest station.
+- **Shipping cost estimates.** Transporters use the same plan (route, fuel stops, live prices, drive time) to estimate what a haul will cost in fuel before quoting it. Diesel is already a fuel choice. Open questions: what a transporter needs beyond fuel cost and time (truck-legal routes, large tanks, required rest stops, a cost per mile), and whether that stays inside the no-feature-bloat rule or is a separate product.
+
 ## Log
 
 - 2026-11-27: Rebuilt ChatGPT's Fuelway page as Electron app on Google APIs; 50 tests; Send to phone at 9 stops per link (Android Maps app showed all 9); project setup started.
