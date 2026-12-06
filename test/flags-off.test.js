@@ -28,5 +28,6 @@ test('flags-off: with both switches off only the fuel planner\'s Google hosts ar
   assert.equal(weather.status, 'off');
   assert.deepEqual(weather, { status: 'off' });
   assert.ok(calls.urls.length > 0);
+  assert.ok(!calls.urls.some(url => new URL(url).hostname === 'api.weather.gov'), 'the Weather Service is never asked with weather off');
   for (const url of calls.urls) assert.ok(FUEL_PLANNER_HOSTS.includes(new URL(url).hostname), `unexpected request with the switches off: ${url}`);
 });

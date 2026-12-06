@@ -174,3 +174,37 @@ test('weatherscore: partial failure scores the rest and names the missing stretc
   assert.deepEqual([noStart.status, noStart.candidates], ['no-start-forecast', []]);
   assert.match(noStart.message, /starting point/);
 });
+
+test('weatherscore: NWS alerts: the four warnings postpone, other warnings and advisories are some, the rest ignored; raise, never lower', () => {
+  const dep = Date.parse('2026-12-07T14:00:00Z'); // 7 am MST; the fuel stop at Boise (mile 340) is reached at 12:30 pm MST
+  const atBoise = dep + 5.5 * H;
+  const alert = (event, start = atBoise - H, end = atBoise + H) => ({ event, start: new Date(start).toISOString(), end: new Date(end).toISOString() });
+  const run = (alerts, at = () => ({})) => scoreDeparture(points(p => ({ ...forecast(DEN, '2026-12-07T00:00:00Z', 120, () => at(p)), alerts: p.mile === 340 ? alerts : [] })), dep);
+  const cases = [
+    ['Winter Storm Warning', 'postpone'], ['Blizzard Warning', 'postpone'], ['Ice Storm Warning', 'postpone'], ['High Wind Warning', 'postpone'],
+    ['Snow Squall Warning', 'some'], ['Extreme Cold Warning', 'some'], ['Winter Weather Advisory', 'some'], ['Dense Fog Advisory', 'some'],
+    ['Winter Storm Watch', 'clear'], ['High Wind Watch', 'clear'], ['Special Weather Statement', 'clear'], ['Hazardous Weather Outlook', 'clear'],
+    ['Winter Storm Warnings', 'clear'],
+  ];
+  for (const [event, level] of cases) {
+    const d = run([alert(event)]);
+    assert.equal(d.level, level, event);
+    assert.equal(d.points[2].level, level, event);
+    if (level !== 'clear') assert.equal(d.worst.condition, event, event);
+  }
+  // Named in the worst moment and the sentence, at the alert's place and the arrival's local time.
+  const storm = run([alert('Wind Advisory'), alert('Winter Storm Warning')]);
+  assert.deepEqual([storm.level, storm.worst.condition, storm.worst.mile], ['postpone', 'Winter Storm Warning', 340]);
+  assert.equal(sentence(storm, null, { timeZone: DEN, now: dep }), 'Winter Storm Warning near Boise, ID around 12:30 pm. No clear time in the next five days.');
+  // Active on [start, end): from the start instant, not at the end instant.
+  assert.equal(run([alert('Blizzard Warning', atBoise, atBoise + H)]).level, 'postpone', 'active from its start');
+  assert.equal(run([alert('Blizzard Warning', atBoise + 1, atBoise + H)]).level, 'clear', 'not yet active');
+  assert.equal(run([alert('Blizzard Warning', atBoise - H, atBoise)]).level, 'clear', 'over at its end');
+  // Raise, never lower: an advisory leaves a postpone hour at postpone, named by its forecast; it lifts an unknown hour.
+  const gusts = run([alert('Wind Advisory')], p => (p.mile === 340 ? { gustMph: 60 } : {}));
+  assert.deepEqual([gusts.level, gusts.worst.condition], ['postpone', 'Wind gusts 60 mph']);
+  const snowy = run([alert('High Wind Warning')], p => (p.mile === 340 ? { precipType: 'SNOW', precipPercent: 30 } : {}));
+  assert.deepEqual([snowy.points[2].level, snowy.points[2].condition], ['postpone', 'High Wind Warning']);
+  assert.equal(scoreHour(null, false, [alert('Wind Advisory')]).level, 'some', 'an alert lifts an hour past the forecast from unknown');
+  assert.deepEqual(scoreHour({ gustMph: 60 }, false, [alert('Winter Weather Advisory')]), { level: 'postpone', condition: 'Wind gusts 60 mph' });
+});
