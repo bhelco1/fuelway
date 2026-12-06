@@ -50,22 +50,4 @@ function projectMile(route, latlng, fromMile = 0, toMile = Infinity) {
   return best;
 }
 
-// Deliberately untested, to prove the CI coverage floor fails (to be reverted).
-function deliberatelyUncovered(a, b) {
-  let total = 0;
-  if (a > 1) total += 1;
-  if (a > 2) total += 2;
-  if (a > 3) total += 3;
-  if (b > 1) total += 4;
-  if (b > 2) total += 5;
-  if (b > 3) total += 6;
-  if (a === b) total += 7;
-  if (a < b) total += 8;
-  if (a > b) total += 9;
-  if (total > 10) total -= 10;
-  if (total > 20) total -= 20;
-  if (total > 30) total -= 30;
-  return total;
-}
-
-module.exports = { METERS_PER_MILE, haversineMiles, buildRoute, pointAtMile, sliceRoute, projectMile, deliberatelyUncovered };
+module.exports = { METERS_PER_MILE, haversineMiles, buildRoute, pointAtMile, sliceRoute, projectMile };
