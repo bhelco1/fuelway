@@ -19,7 +19,7 @@ function points(fc = () => forecast(DEN, '2026-12-07T00:00:00Z')) {
   const base = [
     { kind: 'start', name: 'Provo, UT', town: 'Provo, UT', lat: 40.23, lng: -111.66, mile: 0, secondsFromStart: 0 },
     { kind: 'sample', lat: 41.5, lng: -113, mile: 100, secondsFromStart: 1.5 * 3600 },
-    { kind: 'fuel', name: 'Chevron', town: 'Boise, ID', lat: 43.6, lng: -116.2, mile: 340, secondsFromStart: 5.5 * 3600 },
+    { kind: 'fuel', name: 'Chevron', address: '1200 W Main St, Boise, ID 83702, USA', town: 'Boise, ID', lat: 43.6, lng: -116.2, mile: 340, secondsFromStart: 5.5 * 3600 },
     { kind: 'sample', lat: 44, lng: -117.5, mile: 400, secondsFromStart: 6.5 * 3600 },
     { kind: 'sample', lat: 45.5, lng: -122.7, mile: 700, secondsFromStart: 11.5 * 3600 },
     { kind: 'destination', name: 'Albany, OR', town: 'Albany, OR', lat: 44.63, lng: -123.1, mile: 770, secondsFromStart: 12.5 * 3600 },
@@ -76,6 +76,9 @@ test('weatherscore: worst moment is the worst hour, first along the route, named
 
   const late = scoreDeparture(points(p => forecast(p.mile >= 700 ? LA : DEN, '2026-12-07T00:00:00Z', 120, () => p.mile === 700 ? cond[700] : {})), dep);
   assert.equal(late.verdict, 'Snow 360 mi past Boise, ID around 5:30 pm, after dark. Postpone if you can.');
+  const atStop = scoreDeparture(points(p => forecast(DEN, '2026-12-07T00:00:00Z', 120, () => p.mile === 340 ? { gustMph: 60 } : {})), dep);
+  assert.deepEqual([atStop.worst.place, atStop.verdict], ['near Boise, ID', 'Wind gusts 60 mph near Boise, ID around 12:30 pm. Postpone if you can.'],
+    'a fuel stop is named by its town, not the station brand');
   const clear = scoreDeparture(points(), dep);
   assert.deepEqual([clear.level, clear.worst, clear.verdict], ['clear', null, 'Dry roads the whole way. This is a good time to go.']);
 });
@@ -90,6 +93,9 @@ test('weatherscore: missing forecasts and hours past the forecast are unknown, n
   const short = scoreDeparture(points(() => forecast(DEN, '2026-12-07T00:00:00Z', 24)), dep);
   assert.deepEqual(short.points.map(p => p.level), ['clear', 'clear', 'clear', 'clear', 'unknown', 'unknown']);
   assert.equal(short.level, 'unknown');
+  // An arrival exactly on an hour boundary uses the hour starting then; exactly at the last hour's end is unknown.
+  const edge = points(() => forecast(DEN, '2026-12-07T00:00:00Z', 24, (i, t) => t === dep ? { gustMph: 60 } : {}));
+  assert.deepEqual([scoreDeparture(edge, dep).points[0].level, scoreDeparture(edge, Date.parse('2026-12-08T00:00:00Z')).points[0].level], ['postpone', 'unknown']);
   // Before the first hour is unknown too; any real weather outranks unknown.
   assert.equal(scoreDeparture(points(() => forecast(DEN, '2026-12-07T15:00:00Z')), dep).points[0].level, 'unknown');
   const some = scoreDeparture(points((p, i) => i === 3 ? null : forecast(DEN, '2026-12-07T00:00:00Z', 120, () => p.mile === 100 ? { gustMph: 40 } : {})), dep);

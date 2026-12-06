@@ -28,11 +28,11 @@ test('timeline: ~50-mile spacing, stops and ends included, capped at 30 on long 
   assert.deepEqual(tl.map(p => p.kind), ['start', 'sample', 'sample', 'sample', 'fuel', 'sample', 'sample', 'sample', 'sample', 'destination']);
   assert.deepEqual(tl.filter(p => p.kind === 'sample').map(p => p.mile), [50, 100, 150, 200, 250, 300, 350]);
   assert.ok(tl.every(p => (p.kind === 'sample') === (p.name === undefined)), 'only sample points lack a name');
-  assert.deepEqual(tl.map((_, i) => placeLabel(tl, i)), ['Provo', '50 mi past Provo, UT', '100 mi past Provo, UT', '150 mi past Provo, UT', 'Chevron',
+  assert.deepEqual(tl.map((_, i) => placeLabel(tl, i)), ['Provo', '50 mi past Provo, UT', '100 mi past Provo, UT', '150 mi past Provo, UT', 'near Boise, ID',
     'near Boise, ID', '53 mi past Boise, ID', '103 mi past Boise, ID', '153 mi past Boise, ID', 'Albany, OR']);
-  // A stop whose address has no town keeps its name as given; nothing named behind falls back to the mile.
+  // A stop whose address gives no town goes by its name as given; nothing named behind falls back to the mile.
   const bare = buildTimeline(fakeTrip(120, [60]));
-  assert.equal(placeLabel(bare, bare.findIndex(p => p.mile === 100)), '40 mi past Chevron');
+  assert.deepEqual([60, 100].map(m => placeLabel(bare, bare.findIndex(p => p.mile === m && p.kind !== 'start'))), ['Chevron', '40 mi past Chevron']);
   assert.equal(placeLabel([{ kind: 'sample', mile: 240.4 }], 0), 'mile 240');
 
   const long = buildTimeline(fakeTrip(3000, [250, 500, 750, 1000]));
@@ -61,8 +61,9 @@ test('timeline: arrival = departure + driving + time at earlier fuel stops', asy
 test('timeline: dark before sunrise and after sunset, and local clock time per zone', () => {
   // Expected times come from a different method than the code under test: the US Naval Observatory "Almanac for Computers"
   // (1990) sunrise/sunset algorithm, zenith 90.833°, run separately: Denver 2026-12-21 14:17.4 / 23:38.7 UTC (7:17 am / 4:39 pm MST);
-  // Portland 2026-06-21 12:21.8 / 04:03.1 UTC next day (5:22 am / 9:03 pm PDT). Not yet compared with NOAA's online
-  // solar calculator (this row makes no network calls). Tolerance ±3 minutes.
+  // Portland 2026-06-21 12:21.8 / 04:03.1 UTC next day (5:22 am / 9:03 pm PDT). Checked against the USNO API
+  // (aa.usno.navy.mil/api/rstt/oneday) on 2026-12-05: Denver 14:18 / 23:39 UTC, Portland 12:22 / 04:03 UTC, within a minute.
+  // Tolerance ±3 minutes.
   const cases = [
     { lat: 39.7392, lng: -104.9903, rise: '2026-12-21T14:17:24Z', set: '2026-12-21T23:38:42Z' },
     { lat: 45.5152, lng: -122.6784, rise: '2026-06-21T12:21:48Z', set: '2026-06-22T04:03:06Z' },
