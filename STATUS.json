@@ -46,15 +46,14 @@
       "status": "todo"
     }
   ],
-  "now": "Meets the engineering standard (59 tests on main). Weather redesigned as weather on the trip map (no separate screen); its scoring logic is built (PR #8, to be reworked to the new plan, not merged).",
+  "now": "Meets the engineering standard (70 tests on main). Weather on the trip map: scoring done (B2); fetching forecasts (B3) in progress.",
   "next": [
-    "Weather on the trip map: rework PR #8 to the new plan (row B2), then rows B3 to B6",
-    "Stops along the way (Phase C), once Bobby says go",
+    "B3-B6: forecasts, NWS warnings, the map balloons and sentence, play the drive, real-key check",
+    "Then stops along the way (Phase C)",
     "testpulse: registration handoff in progress",
     "Android: first build and on-phone test"
   ],
   "waitingOnBobby": [
-    "Go-ahead for Phase C (stops along the way)",
     "Issue the testpulse key once testpulse registers Fuelway",
     "Run mobile/push-android.sh with the phone plugged in"
   ]
