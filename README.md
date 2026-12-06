@@ -9,7 +9,7 @@ Runs as a standalone desktop app on macOS and Windows. Needs an internet connect
 1. In the Google Cloud console, create a project and turn on billing.
 2. Enable **Places API (New)**, **Routes API**, **Map Tiles API** and **Weather API** for the project.
 3. Create an API key. It's a good idea to restrict it to those four APIs: on the key's page in **Google Maps Platform > Keys & Credentials**, pick them in **Select API restrictions**. Selecting an API there doesn't enable it; step 2 does that.
-4. Cap the Weather API at about **2,000 requests a day**: in the Cloud console go to **Google Maps Platform > Quotas**, select the Weather API, tick its per-day request quota, click **Edit**, enter 2000 and click **Submit request**.
+4. Cap the Weather API at about **2,000 requests a day**: in **Google Maps Platform**, open **Quotas** in the left menu and set the API dropdown at the top to **Weather API**. Tick the row **"Weather API - Forecast Hours" · Usage per day** (Fuelway uses only Forecast Hours) and click **Edit quota**. Untick **Unlimited**, enter 2000, click **Done**, tick **"I understand that this request will remove any overrides."** and click **Submit request**. The row's Value then shows 2,000.
 5. Open Fuelway → **Settings** → paste the key → **Save & test key**.
 
 The key is stored only on that computer (encrypted with the OS keychain where available).
