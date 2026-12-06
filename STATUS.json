@@ -46,15 +46,15 @@
       "status": "todo"
     }
   ],
-  "now": "On GitHub with green CI (50 tests). Running the weather/stops dev plan: Phase A (engineering standard) in progress.",
+  "now": "On GitHub, meeting the engineering standard (55 tests, lint, coverage floors). Weather window: researching the Weather API (B0).",
   "next": [
-    "A2: ESLint, coverage floors, conformance test, branch protection, labels",
-    "B0: weather API research for D4",
-    "testpulse: projects/fuelway.yaml, fixtures and layer tests (handoff-testpulse-1.md)",
+    "B0: Weather API price and fields, then Bobby decides D4",
+    "B1-B5: weather window",
+    "testpulse and engineering-standard handoffs need sessions in those repos",
     "Android: first build and on-phone test"
   ],
   "waitingOnBobby": [
-    "Decision D7 (weather thresholds, stop ranking): start with the plan's tables?",
+    "Run gh auth refresh -h github.com -s project (project board)",
     "Issue the testpulse key and set TESTPULSE_TOKEN / TESTPULSE_URL on the repo",
     "Run mobile/push-android.sh with the phone plugged in"
   ]
