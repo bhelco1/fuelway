@@ -45,18 +45,19 @@ src/core/            All planning logic, no dependencies (tested)
   timeline.js        Sample points and clock times along a trip
   weatherscore.js    Weather levels, worst moment, better departure, the sentence
   weather.js         Weather API forecasts + NWS alerts for a trip
+  stops.js           Stops along the way: where you'll be, one search ahead, ranking
 src/renderer/        The Fuelway UI (Leaflet map, bundled)
   weather.js         Weather on the map: sentence, balloons, tags
   weatherdrive.js    Play the drive
-test/                91 tests (node:test, no network): 64 logic + 5 conformance + 22 screen tests
+test/                96 tests (node:test, no network): 69 logic + 5 conformance + 22 screen tests
 ```
 
 ## Commands
 
 ```
 npm install          # once: needed for the screen tests and to run/build the app
-npm test             # all 91 tests (screen tests use your installed Google Chrome)
-npm run test:unit    # the 64 logic and 5 conformance tests (no install needed)
+npm test             # all 96 tests (screen tests use your installed Google Chrome)
+npm run test:unit    # the 69 logic and 5 conformance tests (no install needed)
 npm run test:ui      # just the 22 screen tests
 npm run lint         # ESLint
 npm start            # run in development
@@ -66,7 +67,7 @@ npm run dist:win     # build dist/Fuelway-1.0.0-win.zip
 
 ## Tests
 
-- **Logic (60):** route math, price handling, Google request/response formats, retries, the fuel planner, whole trips against a fake Google (fuel, money and time all add up; API-call budget; with the feature switches off, the same plan and no other service asked), map tile sessions, weather forecasts against a fake Weather API (paging, units, call budget, cache, failures), US Weather Service warnings against a fake NWS (which alerts count, when, degrading when they can't be checked), and the phone bridge (keys, GPS permissions, weather).
+- **Logic (69):** route math, price handling, Google request/response formats, retries, the fuel planner, whole trips against a fake Google (fuel, money and time all add up; API-call budget; with the feature switches off, the same plan and no other service asked), map tile sessions, weather forecasts against a fake Weather API (paging, units, call budget, cache, failures), US Weather Service warnings against a fake NWS (which alerts count, when, degrading when they can't be checked), stops along the way against a fake Places search (position at a time, drop rules, added drive time, ranking, call budget), and the phone bridge (keys, GPS permissions, weather, stops).
 - **Screens (22):** the real UI in Chrome with fake data, at desktop and phone sizes: results, errors, first-run Settings, phone-only controls, map retry, re-planning on a feature's request, and weather on the trip map (departure picker, sentence and switch button, balloons, bad stretch, stop tags, failures) and Play the drive (play, pause, speeds, slider, the car's bubble, stops, fading, switch off).
 - **CI:** GitHub Actions (`.github/workflows/ci.yml`) runs all three groups on every push, pull request and weekly, and reports them to [Testament](https://testament.helcolabs.com) as `core` (unit), `trip` (integration) and `ui` (component).
 - **Live check:** `./check-key.sh` makes real Google calls, one to each of the four APIs (costs a few requests; the Weather API check asks for one hour at one place). Run it before handing out a new build.
@@ -115,14 +116,14 @@ The switches are in `src/core/features.js`: `weather` (everything above) and `we
 Google requires the line "Source: Includes weather data from Google" beside the weather; it sits at the bottom of the weather box. Requests to the Weather Service carry the User-Agent `Fuelway (github.com/bhelco1/fuelway)`, and never the Google key.
 
 To remove the weather entirely (Play the drive included):
-1. Delete `src/core/weather.js`, `src/core/weatherscore.js`, `src/core/timeline.js`, `src/renderer/weather.js`, `src/renderer/weatherdrive.js`, `test/weather.test.js`, `test/weatherscore.test.js`, `test/timeline.test.js` and `test/fake-weather.js`. (When Stops along the way is built it will use `timeline.js`; keep it then.)
+1. Delete `src/core/weather.js`, `src/core/weatherscore.js`, `src/renderer/weather.js`, `src/renderer/weatherdrive.js`, `test/weather.test.js`, `test/weatherscore.test.js` and `test/fake-weather.js`. Keep `src/core/timeline.js` and `test/timeline.test.js`: Stops along the way uses them.
 2. In `src/core/features.js`, delete the `weatherDrive` comment line and `weather: true, weatherDrive: true,` from the switches.
 3. In `src/main.js`, delete the `weatherFor` require line and the `weather:for` handler with its comment. In `src/preload.js`, delete the `weatherFor:` line.
 4. In `mobile/bridge-core.js`, delete `weatherFor` from `createBridge`'s parameters and the `async weatherFor(trip)` method with its comment. In `mobile/bridge.js`, delete the `weatherFor` import and `weatherFor` from the `createBridge` call.
 5. In `src/core/http.js`, delete the `get` function with its comment, change `return { post, get };` to `return { post };`, and drop ", and GET for the Weather API" from the first comment.
 6. In `src/renderer/index.html`, delete the blocks marked `Weather on the trip map` (`#weather`) and `Play the drive` (`#wxDrive`), and the `weather.js` and `weatherdrive.js` script tags; in the Settings help text, delete `, and <b>Weather API</b> for the weather on the map`.
 7. In `src/renderer/styles.css`, delete everything from the `Weather on the trip map` block marker to the end of the file (the weather block and the Play the drive block).
-8. In `package.json`, delete `test/timeline.test.js test/weatherscore.test.js test/weather.test.js` from `test:unit` and `test:ci:core`.
+8. In `package.json`, delete `test/weatherscore.test.js test/weather.test.js` from `test:unit` and `test:ci:core`.
 9. In `test/ui.test.js`:
    - delete the requires of `../src/core/weather`, `../src/core/timeline` and `./fake-weather`;
    - delete the weather fixtures, from `// Weather fixtures` through `const WEATHER_ON`;
@@ -130,12 +131,12 @@ To remove the weather entirely (Play the drive included):
    - in `open`: delete `weather: []` from `window.__calls`, `weatherCount`, the fake `weatherFor` and the `if (cfg.clock)` line; make `getFeatures`' default `{ stops: false }`;
    - in the first test: make the options `features: { stops: false }` with no `weather:`, and delete the `// Switches off (gate 8)` lines up to the `no script errors` check;
    - delete everything from `// ---------- weather on the trip map (row B5)` to the end of the file.
-10. In `test/flags-off.test.js`: delete the `weatherDrive` comment line and the `weatherFor` require; make `OFF` `{ stops: false }`; in the refused-switch check use `stops: 'false'` and `/Feature switch "stops" must be true or false/`; delete the `weatherDrive: 0` check and ", Play the drive included" from the message; in the second test, change `const trip = await planFullTrip(…)` to `await planFullTrip(…)` and delete the `weatherFor` call, the two `weather` asserts and the `api.weather.gov` assert.
+10. In `test/flags-off.test.js`: delete the `weatherDrive` comment line and the `weatherFor` require; make `OFF` `{ stops: false }`; in the refused-switch check use `stops: 'false'` and `/Feature switch "stops" must be true or false/`; delete the `weatherDrive: 0` check and ", Play the drive included" from the message; in the second test, delete the `weatherFor` call, the two `weather` asserts and the `api.weather.gov` assert.
 11. In `check-key.sh`, delete the Weather API check (its `echo` and `curl` lines) and say "three" Google APIs in the first comment.
 12. Docs: take the Weather API out of "Get a Google API key", "What it costs", "Built-in key", "Project layout" and "Tests" above, delete this section, and update the test counts here and in `CLAUDE.md`. `docs/weather-api-notes.md`, the `docs/mockup-weather-*.dc.html` mockups and the dev plan are planning records and can stay. Removing tests changes what CI reports to testpulse (see `CLAUDE.md`).
 13. Leftovers that stay on purpose: the `fuelway:planned` view (map and rows) and `fuelway:replan` in `app.js`, `departure` in `trip.js`, and `getFeatures` / `features:get` in the bridges. Stops along the way uses them too.
 
-Removal leaves 59 tests (46 logic and conformance, 13 screen).
+Removal leaves 71 tests (58 logic and conformance, 13 screen).
 
 To remove only Play the drive:
 1. Delete `src/renderer/weatherdrive.js`.
@@ -147,4 +148,4 @@ To remove only Play the drive:
 7. In `test/flags-off.test.js`, delete the `weatherDrive` comment line, `weatherDrive: false,` from `OFF`, the `weatherDrive: 0` check, and ", Play the drive included" from the message.
 8. Optional leftovers (harmless): the `fuelway:weather` and `fuelway:weather-cleared` events `weather.js` sends (nothing listens), and Play the drive in this README's Tests line and section.
 
-Removal leaves 83 tests (65 logic and conformance, 18 screen).
+Removal leaves 92 tests (74 logic and conformance, 18 screen).

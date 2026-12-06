@@ -3,7 +3,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { planFullTrip } = require('../src/core/trip');
-const { haversineMiles } = require('../src/core/geo');
+const { haversineMiles, METERS_PER_MILE } = require('../src/core/geo');
+const { findStops } = require('../src/core/stops');
+const { buildTimeline, placeLabel } = require('../src/core/timeline');
 const { START, PTS, MPH, INPUT, fakeGoogle } = require('./fake-google');
 
 
@@ -133,4 +135,30 @@ test('trip: extra stops ride along in trip order, in the totals and in the Send-
   const coord = s => `${s.lat.toFixed(5)},${s.lng.toFixed(5)}`;
   assert.deepEqual(visited, t.stops.map(coord), 'every stop, fuel and extra, once and in trip order');
   assert.deepEqual(t.routeLinks.flatMap(l => l.stops.map(s => s.name)).concat(t.routeLinks[0].end.name).sort(), t.stops.map(s => s.name).sort());
+});
+
+test('trip: search for a stop, add the best pick, re-plan: its detour and minutes are in the totals, and the timeline shows it as a stop', async () => {
+  const updateTime = '2026-12-01T00:00:00Z';
+  const departure = '2026-12-07T09:00:00-07:00';
+  const base = await planFullTrip({ ...INPUT, departure }, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime }).fetchImpl });
+  const found = await findStops(base, { query: 'tacos', at: Date.parse(departure) + 2 * 3600 * 1000 }, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime }).fetchImpl });
+  assert.equal(found.status, 'ok');
+  const pick = found.results.find(p => p.best);
+  assert.equal(pick.id, 'popular');
+  const t = await planFullTrip({ ...INPUT, departure, extraStops: [pick] }, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime }).fetchImpl });
+  const stop = t.stops.find(s => s.kind === 'stop');
+  assert.equal(stop.id, 'popular');
+  assert.deepEqual([stop.detourMiles, stop.detourSeconds], [pick.detourMeters / METERS_PER_MILE, 240]);
+  assert.ok(stop.legMiles > stop.detourMiles);
+  assert.ok(Math.abs(t.miles - t.stops.reduce((m, s) => m + s.legMiles, t.finalLegMiles)) < 1e-6, 'miles = every leg, the detour included');
+  assert.ok(Math.abs(t.gallonsUsed - t.miles / INPUT.mpg) < 1e-9);
+  // The same stop with no added time: same miles, so the same fuel stops; the drive differs by the 240 s alone.
+  const flat = await planFullTrip({ ...INPUT, departure, extraStops: [{ ...pick, detourSeconds: 0 }] }, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime }).fetchImpl });
+  assert.deepEqual(flat.stops.map(s => s.id), t.stops.map(s => s.id));
+  assert.ok(Math.abs(t.drivingSeconds - flat.drivingSeconds - 240) < 1e-6, `driving ${t.drivingSeconds - flat.drivingSeconds}`);
+  assert.ok(Math.abs(t.totalSeconds - t.drivingSeconds - 3 * 15 * 60 - 45 * 60) < 1e-6, 'total = driving + fuel stops + the stop\'s 45 minutes');
+  const tl = buildTimeline(t), i = tl.findIndex(p => p.kind === 'stop');
+  assert.deepEqual(tl.map(p => p.kind).filter(k => k !== 'sample'), ['start', 'stop', 'fuel', 'fuel', 'fuel', 'destination']);
+  assert.equal(tl[i].secondsFromStart, stop.arriveAfterSeconds);
+  assert.equal(placeLabel(tl, i), 'Popular Tacos');
 });

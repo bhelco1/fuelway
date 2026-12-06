@@ -15,21 +15,27 @@ function townOf(address) {
   return state && parts.length >= 2 && parts.at(-2) ? `${parts.at(-2)}, ${state[1]}` : null;
 }
 
-// Points: start, one about every 50 miles (wider on long routes so the total stays ≤ 30), every fuel stop, destination.
-// Each has kind, lat, lng, mile, secondsFromStart (driving plus time at earlier stops); named places also have name,
-// and town ("Boise, ID", or null when the address doesn't give one).
-// Row C1 adds extra stops here as kind 'stop'; their times already flow through each stop's arriveAfterSeconds/legSeconds.
-function buildTimeline(trip, { spacingMiles = SAMPLE_MILES, maxPoints = MAX_POINTS } = {}) {
-  const miles = trip.routeMiles, route = buildRoute(trip.points, miles * METERS_PER_MILE);
+// Time anchors: arrive at each stop, leave it again (the next leg's start), arrive at the end.
+function anchorsOf(trip) {
   const stops = trip.stops || [];
-  // Time anchors: arrive at each stop, leave it again (the next leg's start), arrive at the end.
   const anchors = [{ mile: 0, seconds: 0 }];
   stops.forEach((s, i) => {
     anchors.push({ mile: s.mile, seconds: s.arriveAfterSeconds });
     const next = stops[i + 1];
     anchors.push({ mile: s.mile, seconds: next ? next.arriveAfterSeconds - next.legSeconds : trip.totalSeconds - trip.finalLegSeconds });
   });
-  anchors.push({ mile: miles, seconds: trip.totalSeconds });
+  anchors.push({ mile: trip.routeMiles, seconds: trip.totalSeconds });
+  return anchors;
+}
+
+// Points: start, one about every 50 miles (wider on long routes so the total stays ≤ 30), every fuel stop, destination.
+// Each has kind, lat, lng, mile, secondsFromStart (driving plus time at earlier stops); named places also have name,
+// and town ("Boise, ID", or null when the address doesn't give one).
+// Extra stops (planner kind 'stop') are kind 'stop' here; their times flow through each stop's arriveAfterSeconds/legSeconds.
+function buildTimeline(trip, { spacingMiles = SAMPLE_MILES, maxPoints = MAX_POINTS } = {}) {
+  const miles = trip.routeMiles, route = buildRoute(trip.points, miles * METERS_PER_MILE);
+  const stops = trip.stops || [];
+  const anchors = anchorsOf(trip);
   const secondsAt = mile => {
     let i = 1;
     while (i < anchors.length - 1 && anchors[i].mile < mile) i++;
@@ -39,7 +45,7 @@ function buildTimeline(trip, { spacingMiles = SAMPLE_MILES, maxPoints = MAX_POIN
   const place = p => ({ ...(p.name && { name: p.name }), town: townOf(p.address) });
   const fixed = [
     { kind: 'start', lat: trip.from.lat, lng: trip.from.lng, mile: 0, secondsFromStart: 0, ...place(trip.from) },
-    ...stops.map(s => ({ kind: 'fuel', lat: s.lat, lng: s.lng, mile: s.mile, secondsFromStart: s.arriveAfterSeconds, ...place(s) })),
+    ...stops.map(s => ({ kind: s.kind === 'stop' ? 'stop' : 'fuel', lat: s.lat, lng: s.lng, mile: s.mile, secondsFromStart: s.arriveAfterSeconds, ...place(s) })),
     { kind: 'destination', lat: trip.to.lat, lng: trip.to.lng, mile: miles, secondsFromStart: trip.totalSeconds, ...place(trip.to) },
   ];
   const room = Math.max(0, maxPoints - fixed.length);
@@ -49,8 +55,24 @@ function buildTimeline(trip, { spacingMiles = SAMPLE_MILES, maxPoints = MAX_POIN
     const mile = k * spacing, [lat, lng] = pointAtMile(route, mile);
     samples.push({ kind: 'sample', lat, lng, mile, secondsFromStart: secondsAt(mile) });
   }
-  const order = { start: 0, sample: 1, fuel: 1, destination: 2 };
+  const order = { start: 0, sample: 1, fuel: 1, stop: 1, destination: 2 };
   return [...fixed, ...samples].sort((a, b) => order[a.kind] - order[b.kind] || a.mile - b.mile);
+}
+
+// Where the driver is `seconds` after leaving: { mile, lat, lng } while driving; null at or before the start, after the
+// arrival, or while stopped (fuel or extra: after arriving, until leaving). Same anchors as buildTimeline.
+function positionAt(trip, seconds) {
+  if (!(seconds > 0) || !(seconds <= trip.totalSeconds)) return null;
+  const anchors = anchorsOf(trip);
+  for (let i = 1; i < anchors.length; i++) {
+    const a = anchors[i - 1], b = anchors[i];
+    if (seconds > b.seconds) continue;
+    if (b.mile === a.mile) return null;
+    const mile = a.mile + (b.mile - a.mile) * (seconds - a.seconds) / ((b.seconds - a.seconds) || 1);
+    const [lat, lng] = pointAtMile(buildRoute(trip.points, trip.routeMiles * METERS_PER_MILE), mile);
+    return { mile, lat, lng };
+  }
+  return null;
 }
 
 // What to call point i on screen. A fuel stop goes by its town ("near Boise, ID"), not the station's brand; other named
@@ -112,4 +134,4 @@ function formatTime(instant, timeZone, options = { hour: 'numeric', minute: '2-d
     .replace(/\s+/g, ' ').replace(/\b(AM|PM)\b/g, s => s.toLowerCase());
 }
 
-module.exports = { buildTimeline, placeLabel, townOf, atDeparture, isDark, solarZenith, formatTime };
+module.exports = { buildTimeline, positionAt, placeLabel, townOf, atDeparture, isDark, solarZenith, formatTime };

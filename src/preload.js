@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('fuelway', {
   setKey: key => ipcRenderer.invoke('settings:setKey', key),
   planTrip: input => ipcRenderer.invoke('trip:plan', input),
   weatherFor: trip => ipcRenderer.invoke('weather:for', trip),
+  findStops: (trip, request) => ipcRenderer.invoke('stops:find', trip, request),
   mapSession: () => ipcRenderer.invoke('map:session'),
   getFeatures: () => ipcRenderer.invoke('features:get'),
   platform: 'desktop',
