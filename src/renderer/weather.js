@@ -43,6 +43,12 @@
   const clock = (ms, timeZone) => fmt(ms, timeZone, { hour: 'numeric', minute: '2-digit' }).replace(/\b(AM|PM)\b/, s => s.toLowerCase()); // 6:00 am
   const slotLabel = (ms, timeZone) => { const t = clock(ms, timeZone); return t === '12:00 pm' ? 'Noon' : t; };
   const weekday = (ms, timeZone) => fmt(ms, timeZone, { weekday: 'short' });
+  // The arrival time with its day: the time alone on the departure's day, "next day" on the next, from then its weekday
+  // ("Tue 4:48 am"). Each day is the calendar day in its own place's zone.
+  const arrivingAt = (time, arrival, toZone, departure, fromZone) => {
+    const days = Math.round((Date.parse(dayKey(arrival, toZone)) - Date.parse(dayKey(departure, fromZone))) / 864e5);
+    return days === 0 ? time : days === 1 ? `${time} next day` : `${weekday(arrival, toZone)} ${time}`;
+  };
 
   // ---------- what a point shows ----------
   const condition = p => (p.level === 'unknown' ? 'No forecast yet' : p.level === 'clear' ? p.conditionWord || 'Clear' : p.condition || p.conditionWord);
@@ -118,8 +124,8 @@
     state.days = days;
 
     const end = chosen.points.at(-1), endZone = end.timeZone || zone;
-    const nextDay = dayKey(end.arrival, endZone) !== day ? ' next day' : '';
-    $('wxWhen').textContent = `Leaving ${dayLabel(chosen.departure, zone)} ${slotLabel(chosen.departure, zone)} · arriving ${end.localTime || clock(end.arrival, endZone)}${nextDay}`.toUpperCase();
+    const arriving = arrivingAt(end.localTime || clock(end.arrival, endZone), end.arrival, endZone, chosen.departure, zone);
+    $('wxWhen').textContent = `Leaving ${dayLabel(chosen.departure, zone)} ${slotLabel(chosen.departure, zone)} · arriving ${arriving}`.toUpperCase();
     $('wxSentence').textContent = chosen.sentence;
     $('wxSwitch').textContent = chosen.switchLabel || '';
     $('wxSwitch').hidden = !chosen.switchLabel;

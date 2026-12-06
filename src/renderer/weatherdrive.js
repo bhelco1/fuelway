@@ -36,6 +36,12 @@
   const fmt = (ms, timeZone, opts) => new Intl.DateTimeFormat('en-US', { timeZone, ...opts }).format(ms).replace(/\s+/g, ' ');
   const clock = (ms, timeZone) => fmt(ms, timeZone, { hour: 'numeric', minute: '2-digit' }).replace(/\b(AM|PM)\b/, s => s.toLowerCase());
   const dayKey = (ms, timeZone) => new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(ms);
+  // The arrival time with its day, as in weather.js's arrivingAt (a copy, so this file stays removable on its own):
+  // "4:48 am" on the departure's day, "4:48 am next day" on the next, "Tue 4:48 am" from then on.
+  const arrivingAt = (time, arrival, toZone, departure, fromZone) => {
+    const days = Math.round((Date.parse(dayKey(arrival, toZone)) - Date.parse(dayKey(departure, fromZone))) / 864e5);
+    return days === 0 ? time : days === 1 ? `${time} next day` : `${fmt(arrival, toZone, { weekday: 'short' })} ${time}`;
+  };
   const shortName = p => String(p.town || p.name || p.place || '').split(',')[0];
   const capital = s => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -137,9 +143,8 @@
   function labels() {
     const { chosen } = drive, first = chosen.points[0], last = chosen.points.at(-1);
     const fromZone = first.timeZone, toZone = last.timeZone || fromZone, arrive = chosen.departure + drive.total * 1000;
-    const nextDay = dayKey(arrive, toZone) !== dayKey(chosen.departure, fromZone) ? ' next day' : '';
     $('wxDriveFrom').textContent = `${clock(chosen.departure, fromZone)} · ${shortName(first)}`;
-    $('wxDriveTo').textContent = `${clock(arrive, toZone)}${nextDay} · ${shortName(last)}`;
+    $('wxDriveTo').textContent = `${arrivingAt(clock(arrive, toZone), arrive, toZone, chosen.departure, fromZone)} · ${shortName(last)}`;
     const pts = chosen.points, strip = $('wxStrip');
     strip.replaceChildren(...pts.map((p, i) => {
       const from = i ? (pts[i - 1].secondsFromStart + p.secondsFromStart) / 2 : 0;

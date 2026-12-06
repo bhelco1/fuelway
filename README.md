@@ -126,7 +126,7 @@ To remove the weather entirely (Play the drive included):
 9. In `test/ui.test.js`:
    - delete the requires of `../src/core/weather`, `../src/core/timeline` and `./fake-weather`;
    - delete the weather fixtures, from `// Weather fixtures` through `const WEATHER_ON`;
-   - delete `wxStormy, wxPartial, wxTotal` from the `let` line and the three lines (and their comment) that set them in `test.before`;
+   - delete `slow`, `wxStormy, wxPartial, wxTotal` and `wxSlow` from the `let` line and the lines (and their comments) that set them in `test.before`;
    - in `open`: delete `weather: []` from `window.__calls`, `weatherCount`, the fake `weatherFor` and the `if (cfg.clock)` line; make `getFeatures`' default `{ stops: false }`;
    - in the first test: make the options `features: { stops: false }` with no `weather:`, and delete the `// Switches off (gate 8)` lines up to the `no script errors` check;
    - delete everything from `// ---------- weather on the trip map (row B5)` to the end of the file.
