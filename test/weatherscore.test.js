@@ -1,9 +1,9 @@
 'use strict';
 // Weather scoring (plan 5.2) on fixture forecasts: the threshold table, dark escalation, worst moment, unknown hours,
-// candidate departures (past, DST, time zones), best window, and partial or total forecast failure.
+// candidate departures (past, DST, time zones), the better departure, the sentence, and partial or total forecast failure.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { scoreHour, scoreDeparture, candidateDepartures, weatherWindow } = require('../src/core/weatherscore');
+const { scoreHour, scoreDeparture, betterDeparture, sentence, switchLabel, candidateDepartures, weatherWindow } = require('../src/core/weatherscore');
 
 const H = 3600000;
 // A normalised forecast: `count` one-hour slots from `startIso`, clear unless `at(i)` returns fields for hour i.
@@ -11,7 +11,7 @@ function forecast(timeZone, startIso, count = 120, at = () => ({})) {
   const t0 = Date.parse(startIso);
   return { timeZone, hours: Array.from({ length: count }, (_, i) => ({
     start: new Date(t0 + i * H).toISOString(), end: new Date(t0 + (i + 1) * H).toISOString(),
-    precipType: 'NONE', precipPercent: 0, thunderPercent: 0, gustMph: 10, visibilityMiles: 10, condition: 'CLEAR', ...at(i, t0 + i * H) })) };
+    precipType: 'NONE', precipPercent: 0, thunderPercent: 0, gustMph: 10, visibilityMiles: 10, condition: 'Clear', tempF: 40, ...at(i, t0 + i * H) })) };
 }
 // Timeline-shaped points (Provo, UT area, Mountain time, then Oregon, Pacific time), each with a forecast.
 const DEN = 'America/Denver', LA = 'America/Los_Angeles';
@@ -65,22 +65,30 @@ test('weatherscore: a snow or ice "some weather" hour after dark becomes postpon
 
 test('weatherscore: worst moment is the worst hour, first along the route, named by place and local time', () => {
   const dep = Date.parse('2026-12-07T14:00:00Z'); // 7 am MST
-  const cond = { 100: { precipType: 'RAIN', precipPercent: 70 }, 400: { gustMph: 55 }, 700: { precipType: 'SNOW', precipPercent: 80 } };
+  const cond = { 100: { precipType: 'RAIN', precipPercent: 70 }, 400: { gustMph: 55, tempF: 28, condition: 'Windy' }, 700: { precipType: 'SNOW', precipPercent: 80 } };
   const pts = points(p => forecast(p.mile >= 700 ? LA : DEN, '2026-12-07T00:00:00Z', 120, () => cond[p.mile] || {}));
   const d = scoreDeparture(pts, dep);
   assert.equal(d.level, 'postpone');
   assert.deepEqual(d.points.map(p => p.level), ['clear', 'some', 'clear', 'postpone', 'postpone', 'clear']);
   assert.deepEqual({ ...d.worst }, { level: 'postpone', condition: 'Wind gusts 55 mph', place: '60 mi past Boise, ID', where: '60 mi past Boise, ID', mile: 400,
     arrival: dep + 6.5 * H, timeZone: DEN, localTime: '1:30 pm', dark: false });
-  assert.equal(d.verdict, 'Wind gusts 55 mph 60 mi past Boise, ID around 1:30 pm. Postpone if you can.');
+  assert.deepEqual([d.points[3].tempF, d.points[3].conditionWord, d.points[0].tempF, d.points[0].conditionWord], [28, 'Windy', 40, 'Clear'], 'display only');
 
+  // The sentence (plan 5.5, mockup wording). Mon 7 Dec 2026; `now` is the departure unless testing distance ahead.
+  const say = (dep2, better, now = dep) => sentence(dep2, better, { timeZone: DEN, now });
+  const offer = (hours, level) => ({ candidate: { departure: dep + hours * H, level }, offsetMs: hours * H });
+  assert.equal(say(d, offer(3, 'clear')), 'Wind gusts 55 mph 60 mi past Boise, ID around 1:30 pm. Leaving 3 hours later misses it.');
   const late = scoreDeparture(points(p => forecast(p.mile >= 700 ? LA : DEN, '2026-12-07T00:00:00Z', 120, () => p.mile === 700 ? cond[700] : {})), dep);
-  assert.equal(late.verdict, 'Snow 360 mi past Boise, ID around 5:30 pm, after dark. Postpone if you can.');
+  assert.equal(say(late, offer(-3, 'clear')), 'Snow 360 mi past Boise, ID around 5:30 pm, after dark. Leaving 3 hours earlier misses it.');
   const atStop = scoreDeparture(points(p => forecast(DEN, '2026-12-07T00:00:00Z', 120, () => p.mile === 340 ? { gustMph: 60 } : {})), dep);
-  assert.deepEqual([atStop.worst.place, atStop.verdict], ['near Boise, ID', 'Wind gusts 60 mph near Boise, ID around 12:30 pm. Postpone if you can.'],
-    'a fuel stop is named by its town, not the station brand');
+  assert.equal(atStop.worst.place, 'near Boise, ID', 'a fuel stop is named by its town, not the station brand');
+  assert.equal(say(atStop, offer(119, 'some')), 'Wind gusts 60 mph near Boise, ID around 12:30 pm. Leaving Sat at 6:00 am avoids the worst of it.');
+  assert.equal(say(atStop, null), 'Wind gusts 60 mph near Boise, ID around 12:30 pm. No clear time in the next five days.');
   const clear = scoreDeparture(points(), dep);
-  assert.deepEqual([clear.level, clear.worst, clear.verdict], ['clear', null, 'Dry roads the whole way. This is a good time to go.']);
+  assert.deepEqual([clear.level, clear.worst, say(clear, null)], ['clear', null, 'Good to go. Dry roads the whole way.']);
+  assert.equal(say(clear, null, dep - 4 * 24 * H), 'Good to go. Dry roads the whole way. A forecast this far ahead is less certain.');
+  assert.equal(say(clear, null, dep - 3 * 24 * H), 'Good to go. Dry roads the whole way.', '3 days ahead is not flagged');
+  assert.deepEqual([switchLabel(dep + 119 * H, DEN), switchLabel(Date.parse('2026-12-12T19:00:00Z'), DEN)], ['Leave Sat 6:00 am instead', 'Leave Sat noon instead']);
 });
 
 test('weatherscore: missing forecasts and hours past the forecast are unknown, never clear', () => {
@@ -88,7 +96,10 @@ test('weatherscore: missing forecasts and hours past the forecast are unknown, n
   const noFc = scoreDeparture(points((p, i) => i === 3 ? null : forecast(DEN, '2026-12-07T00:00:00Z')), dep);
   assert.equal(noFc.level, 'unknown');
   assert.deepEqual([noFc.worst.condition, noFc.worst.place, noFc.worst.localTime], ['No forecast', '60 mi past Boise, ID', null]);
-  assert.equal(noFc.verdict, 'No forecast 60 mi past Boise, ID. Check again closer to the day.');
+  assert.equal(noFc.points[3].tempF, null);
+  assert.equal(sentence(noFc, null, { timeZone: DEN, now: dep }), 'No forecast yet 60 mi past Boise, ID. No clear time in the next five days.');
+  assert.equal(sentence(noFc, { candidate: { departure: dep - 3 * H, level: 'clear' }, offsetMs: -3 * H }, { timeZone: DEN, now: dep }),
+    'No forecast yet 60 mi past Boise, ID. Leaving 3 hours earlier is clear all the way.');
   // 24 hours of forecast from midnight UTC: the destination (12.5 h after a 14:00Z start) is past the last hour.
   const short = scoreDeparture(points(() => forecast(DEN, '2026-12-07T00:00:00Z', 24)), dep);
   assert.deepEqual(short.points.map(p => p.level), ['clear', 'clear', 'clear', 'clear', 'unknown', 'unknown']);
@@ -127,24 +138,24 @@ test('weatherscore: crossing from Mountain to Pacific time, each place keeps its
   assert.deepEqual(local, ['6:00 am', '7:30 am', '11:30 am', '11:30 am', '4:30 pm', '5:30 pm']);
 });
 
-test('weatherscore: best window is the earliest clear, else earliest some weather, else all poor; unknown is never chosen', () => {
+test('weatherscore: better departure is the nearest clear (earlier on a tie), else the nearest some only when postponing; never unknown', () => {
+  const c = (h, level) => ({ departure: h * H, level });
+  const pick = (cands, i) => { const r = betterDeparture(cands, cands[i]); return r && [r.candidate.departure / H, r.offsetMs / H]; };
+  const a = [c(0, 'clear'), c(3, 'some'), c(6, 'postpone'), c(9, 'unknown'), c(12, 'clear')];
+  assert.deepEqual([pick(a, 2), pick(a, 3), pick(a, 1), pick(a, 0)], [[0, -6], [12, 3], [0, -3], null], 'tie → earlier; nearest, not earliest; clear → none');
+  const b = [c(0, 'some'), c(3, 'unknown'), c(6, 'postpone'), c(9, 'unknown'), c(15, 'some')];
+  assert.deepEqual([pick(b, 2), pick(b, 0)], [[0, -6], null], 'some only for a postpone; unknown never offered');
+  assert.equal(pick([c(0, 'postpone'), c(3, 'unknown'), c(6, 'postpone')], 0), null);
+
+  // Through weatherWindow: gusts 60 mph until noon MST Mon 7 Dec, clear after. Default = first candidate still ahead.
   const now = Date.parse('2026-12-07T13:00:00Z');
-  // Bad weather everywhere until `clearFrom`, some weather (gusts) from `someFrom`; hours the forecast doesn't reach are unknown.
-  const run = (badUntil, someUntil, count = 120) => weatherWindow(points(() => forecast(DEN, '2026-12-07T00:00:00Z', count, (i, t) =>
-    t < badUntil ? { gustMph: 60 } : t < someUntil ? { gustMph: 40 } : {})), { now });
-  const day2 = Date.parse('2026-12-09T00:00:00Z');
-  const clear = run(Date.parse('2026-12-08T00:00:00Z'), day2);
-  assert.equal(clear.best.level, 'clear');
-  assert.ok(clear.best.departure >= day2 && clear.candidates.filter(c => c.departure < clear.best.departure).every(c => c.level !== 'clear'));
-  assert.equal(clear.candidates.find(c => c.level === 'some').verdict.endsWith('Drivable, but a clearer window exists.'), true);
-  const some = run(Date.parse('2026-12-08T00:00:00Z'), Infinity);
-  assert.equal(some.best.level, 'some');
-  assert.equal(some.best.departure, Math.min(...some.candidates.filter(c => c.level === 'some').map(c => c.departure)));
-  assert.equal(some.best.verdict.endsWith('Drivable; no clearer window in the next five days.'), true);
-  // Poor while forecast lasts, then unknown: the unknown candidates are not chosen.
-  const poor = run(Infinity, Infinity, 60);
-  assert.ok(poor.candidates.some(c => c.level === 'unknown') && poor.candidates.some(c => c.level === 'postpone'));
-  assert.deepEqual([poor.best, poor.allPoor, clear.allPoor], [null, true, false]);
+  const pts = points(() => forecast(DEN, '2026-12-07T00:00:00Z', 120, (i, t) => t < Date.parse('2026-12-07T18:00:00Z') ? { gustMph: 60 } : {}));
+  const w = weatherWindow(pts, { now }), first = w.candidates[0];
+  assert.deepEqual([w.defaultDeparture, weatherWindow(pts, { now: now + 1 }).defaultDeparture], [now, now + 3 * H]);
+  assert.deepEqual(first.better, { departure: now + 6 * H, level: 'clear', offsetMs: 6 * H });
+  assert.equal(first.sentence, 'Wind gusts 60 mph near Provo, UT around 6:00 am, after dark. Leaving 6 hours later misses it.');
+  assert.equal(first.switchLabel, 'Leave Mon noon instead');
+  assert.deepEqual([w.candidates[2].better, w.candidates[2].switchLabel], [null, null]);
 });
 
 test('weatherscore: partial failure scores the rest and names the missing stretches; total failure says so plainly', () => {
@@ -157,7 +168,7 @@ test('weatherscore: partial failure scores the rest and names the missing stretc
   assert.deepEqual([rest.candidates[0].level, rest.missing], ['some', [{ fromMile: 700, toMile: 700 }]]);
 
   const none = weatherWindow(points(() => null), { now });
-  assert.deepEqual([none.status, none.candidates, none.best, none.missing], ['no-forecasts', [], null, [{ fromMile: 0, toMile: 770 }]]);
+  assert.deepEqual([none.status, none.candidates, none.defaultDeparture, none.missing], ['no-forecasts', [], null, [{ fromMile: 0, toMile: 770 }]]);
   assert.match(none.message, /weather/i);
   const noStart = weatherWindow(points((p, i) => i === 0 ? null : forecast(DEN, '2026-12-07T00:00:00Z')), { now });
   assert.deepEqual([noStart.status, noStart.candidates], ['no-start-forecast', []]);
