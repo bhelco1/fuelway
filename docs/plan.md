@@ -17,7 +17,7 @@ Phases as worked through with Bobby. Status here is mirrored by `STATUS.json`.
 
 - [x] CI workflow (`.github/workflows/ci.yml`) with weekly schedule; reports `test/core/node`, `test/trip/node`, `ui/ui/chrome`
 - [x] `CLAUDE.md` with testpulse conformance statement; `STATUS.json`; Pi dashboard registry entry
-- [ ] Bobby: create and push `bhelco1/fuelway` (public)
+- [x] Bobby: create and push `bhelco1/fuelway` (public); first CI run green
 - [ ] testpulse side: `projects/fuelway.yaml`, fixtures, layer-rule tests (`handoff-testpulse-1.md`)
 - [ ] Bobby: `project:add fuelway`, set `TESTPULSE_TOKEN` secret and `TESTPULSE_URL` variable
 - [ ] Verify: `workflow_dispatch` run shows on Testament with 3 reports; deliberate red run records as failed
@@ -35,4 +35,5 @@ Run from `docs/dev-plan-weather-stops.md` by an orchestrator session in Claude C
 
 - 2026-11-27: Rebuilt ChatGPT's Fuelway page as Electron app on Google APIs; 50 tests; Send to phone at 9 stops per link (Android Maps app showed all 9); project setup started.
 - 2026-11-28: Print codes added to Send to phone.
+- 2026-12-05: Repo on GitHub; decisions D1–D3, D5, D6 made (see dev plan log); test cap raised to 100.
 - 2026-12-05: Weather window and stops investigated; clickable mockup approved for planning; dev plan written (`docs/dev-plan-weather-stops.md`).

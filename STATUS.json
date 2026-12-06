@@ -2,7 +2,7 @@
   "name": "Fuelway",
   "tagline": "Road-trip fuel planner: where to stop, each station's live price, drive times, route sent to your phone",
   "updated": "2026-12-05",
-  "state": "waiting",
+  "state": "active",
   "planDoc": "docs/plan.md",
   "phases": [
     {
@@ -46,15 +46,15 @@
       "status": "todo"
     }
   ],
-  "now": "Desktop apps work with live prices, 50 passing tests and printable Send-to-phone codes. Weather and stops features are planned (docs/dev-plan-weather-stops.md). The repo still isn't on GitHub.",
+  "now": "On GitHub with green CI (50 tests). Running the weather/stops dev plan: Phase A (engineering standard) in progress.",
   "next": [
-    "Run docs/dev-plan-weather-stops.md from Claude Code: Phase A (GitHub, engineering standard), then weather, then stops",
+    "A2: ESLint, coverage floors, conformance test, branch protection, labels",
+    "B0: weather API research for D4",
     "testpulse: projects/fuelway.yaml, fixtures and layer tests (handoff-testpulse-1.md)",
     "Android: first build and on-phone test"
   ],
   "waitingOnBobby": [
-    "Create github.com/bhelco1/fuelway (gh repo create bhelco1/fuelway --public)",
-    "Decisions D2-D7 in docs/dev-plan-weather-stops.md section 3",
+    "Decision D7 (weather thresholds, stop ranking): start with the plan's tables?",
     "Issue the testpulse key and set TESTPULSE_TOKEN / TESTPULSE_URL on the repo",
     "Run mobile/push-android.sh with the phone plugged in"
   ]

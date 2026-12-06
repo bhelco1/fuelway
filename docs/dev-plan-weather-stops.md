@@ -140,9 +140,9 @@ Status: `todo`, `active`, `review`, `done`, `blocked (reason)`.
 
 | Row | Work | Scope | Done when | Status |
 |---|---|---|---|---|
-| A1 | Put the repo on GitHub. Bobby creates `bhelco1/fuelway` (D1). Move `ci.yml` to `.github/workflows/ci.yml`, remove `linktest` and `.github/workflows/probe`, initial commit on `main`, push. Confirm no secret or build output is tracked (`fuelway-key.txt`, `src/bundled-key.txt`, `dist/`, `mobile/www/`). Fix the outdated gotcha in `CLAUDE.md` that says commits are run by Bobby. | repo setup, `CLAUDE.md` | First CI run exists; both jobs' test counts cited (34 + 4, 12) | todo |
+| A1 | Put the repo on GitHub. Bobby creates `bhelco1/fuelway` (D1). Move `ci.yml` to `.github/workflows/ci.yml`, remove `linktest` and `.github/workflows/probe`, initial commit on `main`, push. Confirm no secret or build output is tracked (`fuelway-key.txt`, `src/bundled-key.txt`, `dist/`, `mobile/www/`). Fix the outdated gotcha in `CLAUDE.md` that says commits are run by Bobby. | repo setup, `CLAUDE.md` | First CI run exists; both jobs' test counts cited (34 + 4, 12) | done (local `_to_delete/` and `linktest` left for Bobby) |
 | A2 | Meet the standard: ESLint with CI step (D2); coverage floors enforced by c8 (measured 2026-11-27: 99.2% lines, 86.6% branches on `src/core` + `mobile/bridge-core.js`; set floors within 3 points below what you measure, never below 80% lines); branch protection on `main` requiring the `test` and `ui` jobs; standard issue labels; add the repo to the shared project board; conformance statement in `CLAUDE.md`. Entry in `../engineering-standard/projects.md` goes by handoff file to that repo, not by editing it. | CI, config, `CLAUDE.md`, `handoff-engineering-standard-1.md` | CI red on a deliberate lint error and on a deliberate coverage drop (both reverted); protection verified with `gh api` | todo |
-| A3 | D3 is decided and the cap in `CLAUDE.md` is already 100. Check `handoff-testpulse-1.md` is still accurate and tell Bobby it is waiting for a testpulse session (do not edit testpulse). Update `docs/plan.md` and `STATUS.json`. | docs | Files updated; PR merged | todo |
+| A3 | D3 is decided and the cap in `CLAUDE.md` is already 100. Check `handoff-testpulse-1.md` is still accurate and tell Bobby it is waiting for a testpulse session (do not edit testpulse). Update `docs/plan.md` and `STATUS.json`. | docs | Files updated; PR merged | review |
 
 ### Phase B: weather window
 
@@ -181,3 +181,5 @@ Radar or map weather layers; road closures and chain requirements; adjusting MPG
 
 - 2026-12-05: Plan written from the investigation and the approved mockup. Repo not yet on GitHub. Decisions D1–D7 open.
 - 2026-12-05: D1 done: `bhelco1/fuelway` created and the initial commit pushed; first CI run green (34 + 4 + 12 tests). The rest of row A1 (cleanup of `_to_delete/` and `linktest`, which only Bobby can delete) is his. D3 decided: test cap 100.
+- 2026-12-05: A1 checked: CI run 47594715879, `test` 34 + 4 and `ui` 12, all passing; nothing secret or built is tracked; `linktest` and `probe` are out of git (git-ignored on disk). Bobby's decisions: D2 add ESLint; D5 switches in a file only, no new UI; D6 NWS warnings US-only is acceptable. D4 waits on B0; D7 open (needed by B2).
+- 2026-12-05: A3 run before A2, because standard rule 9.2 adds a conformance test in A2.
