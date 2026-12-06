@@ -10,7 +10,7 @@ Phases as worked through with Bobby. Status here is mirrored by `STATUS.json`.
 | 4 | Project setup: GitHub repo, CI, Testament reporting, Pi dashboard | active |
 | 5 | Android app (Capacitor): first build and on-phone test | todo (project built; first build is Bobby's) |
 | 6 | iPhone app | not started; needs an Apple Developer membership ($99/yr), Bobby's call |
-| 7 | Weather window (best time to leave, weather along the way) | planned: `docs/dev-plan-weather-stops.md`, Phase B |
+| 7 | Weather window (best time to leave, weather along the way) | paused: Bobby is reworking the design (dev plan, Phase B) |
 | 8 | Stops along the way (food by craving and time) | planned: `docs/dev-plan-weather-stops.md`, Phase C |
 
 ## Phase 4: project setup
@@ -35,6 +35,7 @@ Run from `docs/dev-plan-weather-stops.md` by an orchestrator session in Claude C
 
 - 2026-11-27: Rebuilt ChatGPT's Fuelway page as Electron app on Google APIs; 50 tests; Send to phone at 9 stops per link (Android Maps app showed all 9); project setup started.
 - 2026-11-28: Print codes added to Send to phone.
+- 2026-12-05: Weather work paused while Bobby explores other designs; scoring logic (B2) built and reviewed, not merged.
 - 2026-12-05: Engineering standard met (lint, coverage floors, conformance test, branch protection); 55 tests.
 - 2026-12-05: Repo on GitHub; decisions D1–D3, D5, D6 made (see dev plan log); test cap raised to 100.
 - 2026-12-05: Weather window and stops investigated; clickable mockup approved for planning; dev plan written (`docs/dev-plan-weather-stops.md`).
