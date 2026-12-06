@@ -41,7 +41,7 @@ This project follows the [engineering standard, v2](../../engineering-standard/S
 |---|---|---|---|
 | D1 | Create `bhelco1/fuelway` (public). It did not exist on 2026-12-05. | A1 | Yes |
 | D2 | Add ESLint as a dev dependency (standard rule 4.2 needs a linter; the project has none). | A2 | Yes |
-| D3 | Test cap. `CLAUDE.md` caps the suite at 50, and it is full. Rule 3.1 requires tests with every change. | A3 | Raise to 80; keep "every test must bite" |
+| D3 | Test cap. Decided 2026-12-05: 100 (was 50, and full). The features need about 39 tests; "every test must bite" stays. | decided | 100 |
 | D4 | Enable Google **Weather API** on the Fuelway key and add it to the key's API restrictions. Its price and free allowance have not been checked (row B0 does that and reports before any code). | B0 | Decide after B0's report |
 | D5 | Where the feature switches live: a file only Bobby edits, or visible in Settings. | B1 | File only (no new UI) |
 | D6 | Weather warnings from the US National Weather Service cover the US only. Acceptable? | B4 | Yes |
@@ -142,7 +142,7 @@ Status: `todo`, `active`, `review`, `done`, `blocked (reason)`.
 |---|---|---|---|---|
 | A1 | Put the repo on GitHub. Bobby creates `bhelco1/fuelway` (D1). Move `ci.yml` to `.github/workflows/ci.yml`, remove `linktest` and `.github/workflows/probe`, initial commit on `main`, push. Confirm no secret or build output is tracked (`fuelway-key.txt`, `src/bundled-key.txt`, `dist/`, `mobile/www/`). Fix the outdated gotcha in `CLAUDE.md` that says commits are run by Bobby. | repo setup, `CLAUDE.md` | First CI run exists; both jobs' test counts cited (34 + 4, 12) | todo |
 | A2 | Meet the standard: ESLint with CI step (D2); coverage floors enforced by c8 (measured 2026-11-27: 99.2% lines, 86.6% branches on `src/core` + `mobile/bridge-core.js`; set floors within 3 points below what you measure, never below 80% lines); branch protection on `main` requiring the `test` and `ui` jobs; standard issue labels; add the repo to the shared project board; conformance statement in `CLAUDE.md`. Entry in `../engineering-standard/projects.md` goes by handoff file to that repo, not by editing it. | CI, config, `CLAUDE.md`, `handoff-engineering-standard-1.md` | CI red on a deliberate lint error and on a deliberate coverage drop (both reverted); protection verified with `gh api` | todo |
-| A3 | Record D3 and update the test-cap rule in `CLAUDE.md`. Check `handoff-testpulse-1.md` is still accurate and tell Bobby it is waiting for a testpulse session (do not edit testpulse). Update `docs/plan.md` and `STATUS.json`. | docs | Files updated; PR merged | todo |
+| A3 | D3 is decided and the cap in `CLAUDE.md` is already 100. Check `handoff-testpulse-1.md` is still accurate and tell Bobby it is waiting for a testpulse session (do not edit testpulse). Update `docs/plan.md` and `STATUS.json`. | docs | Files updated; PR merged | todo |
 
 ### Phase B: weather window
 
@@ -180,3 +180,4 @@ Radar or map weather layers; road closures and chain requirements; adjusting MPG
 ## 8. Log
 
 - 2026-12-05: Plan written from the investigation and the approved mockup. Repo not yet on GitHub. Decisions D1–D7 open.
+- 2026-12-05: D1 done: `bhelco1/fuelway` created and the initial commit pushed; first CI run green (34 + 4 + 12 tests). The rest of row A1 (cleanup of `_to_delete/` and `linktest`, which only Bobby can delete) is his. D3 decided: test cap 100.
