@@ -156,6 +156,10 @@ test('planner: an extra stop\'s detour is paid in fuel, miles and time, and brin
   assert.ok(Math.abs(after.drivingSeconds - before.drivingSeconds - 1800) < 1e-6, 'detour time is driving time');
   assert.ok(Math.abs(after.totalSeconds - before.totalSeconds - 1800 - 45 * 60) < 1e-6, 'plus the stop\'s own minutes');
   assert.ok(Math.abs(fill.arriveAfterSeconds - ((fill.mile - 30) * 60 + 1800 + 45 * 60)) < 1e-6, 'later arrivals include detour and minutes');
+  // 270 miles fit in one tank; the same detour makes a fill-up necessary.
+  const short = await planTrip({ ...o, route: straightRoute(270).route, extraStops: [extra(200, { lngPerMile, detourMi: 30 })] });
+  assert.deepEqual(short.stops.map(s => s.id), ['x200', 'st240']);
+  assert.ok(short.arrivalFraction >= 0.25 - 1e-9, `arrives at ${short.arrivalFraction}`);
   await assert.rejects(planTrip({ ...o, extraStops: [extra(100, { lngPerMile, detourMi: 290 })] }), /detour to Place 100 is longer than a full tank/);
 });
 
