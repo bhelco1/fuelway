@@ -26,7 +26,7 @@ Desktop builds run in a Linux scratch folder, not in this folder (see Gotchas); 
 ## Rules
 
 - No feature bloat. A feature must finish the job the app already does (plan a trip, then drive it). New features live in their own files so they can be backed out; Send to phone is the model (README, "removable").
-- Test suite is capped at 50 tests. A new test checks something real; check it bites by planting the bug it guards against.
+- Test suite is capped at 100 tests (50 exist; raised 2026-12-05 for the weather and stops features). A new test checks something real; check it bites by planting the bug it guards against.
 - Keep `src/core/` free of Electron, DOM and Capacitor so it runs in Node tests and both apps. Platform differences go through `window.fuelway` (`src/preload.js` + `src/main.js` on desktop, `mobile/bridge-core.js` on phones).
 - The Google API key is never committed. It lives in git-ignored `fuelway-key.txt` and is copied into builds only.
 - Ask Bobby before adding a dependency.
