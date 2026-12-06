@@ -104,8 +104,9 @@ function normaliseAlerts(data) {
 }
 
 // One point's active NWS alerts. Straight through the injected fetch, never http.js: the Google key must not go to NWS.
-// A 4xx (other than 429) means no alerts are available there, as for a point outside the US: []. A network error,
-// timeout, unreadable reply, or 429 or 5xx after one retry throws.
+// A 4xx other than 403 and 429 means no alerts are available there, as for a point outside the US: []. A 403 (NWS
+// refusing Fuelway) throws at once: warnings must not vanish silently. A network error, timeout, unreadable reply, or
+// 429 or 5xx after one retry throws.
 async function fetchAlerts({ lat, lng }, { fetchImpl = globalThis.fetch, sleep = ms => new Promise(r => setTimeout(r, ms)), timeoutMs = NWS_TIMEOUT_MS } = {}) {
   const url = `${NWS_URL}?point=${lat},${lng}`;
   for (let attempt = 0; ; attempt++) {
@@ -119,6 +120,7 @@ async function fetchAlerts({ lat, lng }, { fetchImpl = globalThis.fetch, sleep =
       clearTimeout(timer);
     }
     if (res.ok) return normaliseAlerts(data);
+    if (res.status === 403) throw new Error('The Weather Service refused the request (403).');
     if (res.status >= 400 && res.status < 500 && res.status !== 429) return [];
     if (attempt >= 1) throw new Error(`The Weather Service answered ${res.status}.`);
     await sleep(NWS_RETRY_MS);

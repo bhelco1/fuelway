@@ -217,4 +217,15 @@ test('weather: an NWS failure leaves the forecast scoring and adds a note; a 4xx
   const abroad = await run(trip, fakeWeather({ now: NOW, alertsFail: () => 400 }));
   assert.deepEqual([abroad.status, abroad.alertsMissing, abroad.alertsNote], ['ok', [], null]);
   assert.ok(abroad.points.every(p => Array.isArray(p.forecast.alerts) && p.forecast.alerts.length === 0));
+  const gone = await run(trip, fakeWeather({ now: NOW, alertsFail: () => 404 }));
+  assert.deepEqual([gone.status, gone.alertsMissing, gone.alertsNote], ['ok', [], null], '404: no alerts here, no note');
+  // A 403 (NWS refusing Fuelway) is "couldn't check", not "no alerts": every point gets the note, and it isn't retried.
+  const blocked = fakeWeather({ now: NOW, alertsFail: () => 403 });
+  const waits = [];
+  const refused = await run(trip, blocked, { sleep: async ms => { waits.push(ms); } });
+  assert.equal(refused.status, 'ok');
+  assert.ok(refused.points.every(p => p.forecast && p.forecast.alerts === null), '403: alerts not checked');
+  assert.equal(refused.alertsNote, `Weather Service warnings couldn't be checked between mile 0 and ${r(points.at(-1).mile)}.`);
+  assert.deepEqual(waits, [], 'a 403 is not retried');
+  assert.ok(blocked.calls.nws.length <= points.length, `${blocked.calls.nws.length} alerts requests for ${points.length} points`);
 });
