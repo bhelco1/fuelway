@@ -37,6 +37,7 @@ Not planned and not researched. Each needs Bobby's go-ahead and a check against 
 
 - **Prepaid fuel.** A fuel brand (BP, Chevron or another) sells you the trip's fuel ahead of time. At each stop you pull up, scan the app, and the fuel is already paid for. Open questions: whether any brand offers a way for an outside app to do this, and how it fits with picking the cheapest station.
 - **Shipping cost estimates.** Transporters use the same plan (route, fuel stops, live prices, drive time) to estimate what a haul will cost in fuel before quoting it. Diesel is already a fuel choice. Open questions: what a transporter needs beyond fuel cost and time (truck-legal routes, large tanks, required rest stops, a cost per mile), and whether that stays inside the no-feature-bloat rule or is a separate product.
+- **Construction and closures.** Show road work and closed roads on the trip, and let them (and weather that closes a road) change the route. Known today: Fuelway asks Google for routes with `TRAFFIC_UNAWARE`, which Google documents as possibly including temporarily closed roads; `TRAFFIC_AWARE` and `TRAFFIC_AWARE_OPTIMAL` use current conditions. Open questions: whether Google reports construction as something the app can show (not checked); what the traffic-aware options cost; how useful live conditions are for a departure days away; and where forecast closures (a pass expected to shut) would come from, since the dev plan lists road closures and chain requirements as out of scope.
 
 ## Log
 
