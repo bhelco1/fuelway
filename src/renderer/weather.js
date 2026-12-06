@@ -1,0 +1,277 @@
+'use strict';
+// Weather on the trip map (plan 5.5): a departure picker, one sentence with a button to switch to a better departure,
+// balloons on the map, the bad stretch of road drawn thick, a weather tag on each stop row, and Google's source line.
+// Self-contained like sendtophone.js: app.js announces 'fuelway:planned' (the trip, plus event.view with the map and the
+// stop rows) and 'fuelway:cleared', and re-plans on 'fuelway:replan'. Everything drawn here lives in this file's own
+// Leaflet layer group, the #weather box and the tags it adds, so taking the feature out takes all of it out.
+// With the weather switch off nothing is asked for or drawn, and #weather stays hidden.
+(() => {
+  const api = window.fuelway;
+  const $ = id => document.getElementById(id);
+  const box = $('weather');
+  const switchedOn = Promise.resolve().then(() => api.getFeatures()).then(f => !!f && f.weather === true, () => false);
+
+  const PLAIN = 'Weather forecasts are not available for this trip right now.';
+  const BALLOON_KINDS = ['start', 'fuel', 'destination']; // row C adds extra stops ('stop') here and in tagFor
+  const SUFFIX = { start: 'start', fuel: 'fuel', destination: 'arrive' };
+  // Route colours and widths from the approved mockup (docs/mockup-weather-map.dc.html).
+  const ROUTE_COLOUR = { some: '#e9a23b', postpone: '#7a2e1f' };
+  const GAP = 12; // between a balloon and its place
+  const ICONS = { // the mockup's icons; fixed markup, no data in it
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+    moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
+    rain: '<path d="M7 15a4 4 0 0 1 .5-8 5 5 0 0 1 9.6 1.2A3.5 3.5 0 0 1 17 15z"/><path d="M8 18l-1 3M12 18l-1 3M16 18l-1 3"/>',
+    snow: '<path d="M12 2v20M3.3 7l17.4 10M20.7 7L3.3 17M9.5 3.5L12 6l2.5-2.5M9.5 20.5L12 18l2.5 2.5"/>',
+    wind: '<path d="M3 9h10a3 3 0 1 0-3-3M3 13h15a3 3 0 1 1-3 3M3 17h7"/>',
+    fog: '<path d="M4 8h16M4 12h12M8 16h12M4 20h9"/>',
+  };
+
+  let run = 0;          // bumped by every plan and clear, so a late answer for an old trip is dropped
+  let state = null;     // the trip on screen: { trip, view, result, zone, chosen, group, balloons, tags }
+  let refocus = null;   // the control that asked for a re-plan, focused again when the weather is back
+
+  const el = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; };
+  const fmt = (ms, timeZone, opts) => new Intl.DateTimeFormat('en-US', { timeZone, ...opts }).format(ms).replace(/\s+/g, ' ');
+  const dayKey = (ms, timeZone) => new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(ms);
+  const dayLabel = (ms, timeZone) => fmt(ms, timeZone, { weekday: 'short', month: 'short', day: 'numeric' }).replace(',', ''); // Mon Dec 7
+  const clock = (ms, timeZone) => fmt(ms, timeZone, { hour: 'numeric', minute: '2-digit' }).replace(/\b(AM|PM)\b/, s => s.toLowerCase()); // 6:00 am
+  const slotLabel = (ms, timeZone) => { const t = clock(ms, timeZone); return t === '12:00 pm' ? 'Noon' : t; };
+  const weekday = (ms, timeZone) => fmt(ms, timeZone, { weekday: 'short' });
+
+  // The departure as the ISO time trip.js accepts, with the start's UTC offset: 2026-12-07T06:00:00-07:00.
+  function isoAt(ms, timeZone) {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', timeZoneName: 'longOffset' }).formatToParts(ms).map(x => [x.type, x.value]));
+    const offset = p.timeZoneName.replace('GMT', '') || '+00:00';
+    return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:00${offset}`;
+  }
+
+  // ---------- what a point shows ----------
+  const condition = p => (p.level === 'unknown' ? 'No forecast yet' : p.level === 'clear' ? p.conditionWord || 'Clear' : p.condition || p.conditionWord);
+  const temp = p => (p.level !== 'unknown' && p.tempF != null ? `${Math.round(p.tempF)}°F` : null);
+  function iconKind(p) {
+    if (p.level === 'unknown') return null;
+    const words = `${p.level === 'clear' ? '' : p.condition || ''} ${p.conditionWord || ''}`.toLowerCase();
+    if (/snow|sleet|ice|freezing|blizzard|winter/.test(words)) return 'snow';
+    if (/rain|shower|drizzle|thunder|storm|hail/.test(words)) return 'rain';
+    if (/wind|gust/.test(words)) return 'wind';
+    if (/fog|visibility|haze|mist|smoke/.test(words)) return 'fog';
+    return p.dark ? 'moon' : 'sun';
+  }
+  function icon(p) {
+    const span = el('span', 'wxb-icon'), kind = iconKind(p);
+    if (!kind) { span.textContent = '?'; return span; }
+    span.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[kind]}</svg>`;
+    return span;
+  }
+  const shortName = p => String(p.town || p.name || p.place || '').split(',')[0];
+  const balloonName = p => (SUFFIX[p.kind] ? `${shortName(p)} · ${SUFFIX[p.kind]}` : p.place.charAt(0).toUpperCase() + p.place.slice(1));
+  const localTime = p => `${weekday(p.arrival, p.timeZone || state.zone)} ${p.localTime || clock(p.arrival, state.zone)}`;
+
+  // ---------- the box ----------
+  function show(mode, message = '') {
+    box.hidden = false; box.dataset.state = mode;
+    const ready = mode === 'ready';
+    ['wxPicker', 'wxVerdict', 'wxSource'].forEach(id => { $(id).hidden = !ready; });
+    box.querySelector('.wxlegend').hidden = !ready;
+    if (!ready) $('wxNote').hidden = true;
+    $('wxMessage').textContent = message; $('wxMessage').hidden = !message;
+  }
+
+  function reset() {
+    run++;
+    if (state) {
+      if (state.group) state.group.remove();
+      if (state.view.map) state.view.map.off('zoomend moveend resize', layout);
+      state.tags.forEach(t => t.remove());
+    }
+    state = null; box.hidden = true; delete box.dataset.state;
+  }
+
+  async function start(trip, view) {
+    const mine = run;
+    if (!(await switchedOn) || mine !== run) return;
+    if (!trip.departure) refocus = null; // a fresh plan from the form
+    show('loading', 'Checking the weather along your route…');
+    let res;
+    try { res = await api.weatherFor(trip); } catch (err) { res = { ok: false, error: err && err.message }; }
+    if (mine !== run) return;
+    const result = res && res.ok ? res.result : null;
+    if (result && result.status === 'off') { reset(); return; }
+    if (!result || result.status !== 'ok' || !result.candidates.length) { show('failed', (result && result.message) || PLAIN); return; }
+    const wanted = Date.parse(trip.departure || '');
+    const chosen = result.candidates.find(c => c.departure === wanted) || result.candidates.find(c => c.departure === result.defaultDeparture) || result.candidates[0];
+    state = { trip, view, result, zone: result.candidates[0].points[0].timeZone, chosen, group: null, balloons: [], tags: [] };
+    draw();
+  }
+
+  function draw() {
+    const { result, chosen, zone } = state;
+    // Picker: the candidates' days, and the times on the chosen day.
+    const day = dayKey(chosen.departure, zone), days = new Map();
+    result.candidates.forEach(c => { const k = dayKey(c.departure, zone); if (!days.has(k)) days.set(k, []); days.get(k).push(c); });
+    $('wxDay').replaceChildren(...[...days].map(([k, cs]) => { const o = el('option', null, dayLabel(cs[0].departure, zone)); o.value = k; return o; }));
+    $('wxDay').value = day;
+    $('wxTime').replaceChildren(...days.get(day).map(c => { const o = el('option', null, slotLabel(c.departure, zone)); o.value = String(c.departure); return o; }));
+    $('wxTime').value = String(chosen.departure);
+    state.days = days;
+
+    const end = chosen.points.at(-1), endZone = end.timeZone || zone;
+    const nextDay = dayKey(end.arrival, endZone) !== day ? ' next day' : '';
+    $('wxWhen').textContent = `Leaving ${dayLabel(chosen.departure, zone)} ${slotLabel(chosen.departure, zone)} · arriving ${end.localTime || clock(end.arrival, endZone)}${nextDay}`.toUpperCase();
+    $('wxSentence').textContent = chosen.sentence;
+    $('wxSwitch').textContent = chosen.switchLabel || '';
+    $('wxSwitch').hidden = !chosen.switchLabel;
+
+    const notes = [];
+    if (result.missing.length) notes.push(`No forecast yet ${joinAnd(result.missing.map(stretch))}.`);
+    if (result.alertsNote) notes.push(result.alertsNote);
+    $('wxNote').textContent = notes.join(' ');
+    show('ready');
+    $('wxNote').hidden = !notes.length;
+
+    tag();
+    if (state.view.map && window.L) { drawRoute(); drawBalloons(); }
+    if (refocus) { const target = $(refocus).hidden ? $('wxTime') : $(refocus); refocus = null; target.focus(); }
+  }
+
+  const stretch = s => (Math.round(s.fromMile) === Math.round(s.toMile) ? `at mile ${Math.round(s.fromMile)}` : `between mile ${Math.round(s.fromMile)} and ${Math.round(s.toMile)}`);
+  const joinAnd = list => (list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0]);
+
+  // ---------- choosing a departure ----------
+  function choose(departure, from) {
+    if (!state) return;
+    refocus = from;
+    document.dispatchEvent(new CustomEvent('fuelway:replan', { detail: { departure: isoAt(departure, state.zone) } }));
+  }
+  $('wxDay').onchange = e => {
+    if (!state) return;
+    const list = state.days.get(e.target.value) || [], slot = slotLabel(state.chosen.departure, state.zone);
+    const pick = list.find(c => slotLabel(c.departure, state.zone) === slot) || list[0];
+    if (pick) choose(pick.departure, 'wxDay');
+  };
+  $('wxTime').onchange = e => choose(Number(e.target.value), 'wxTime');
+  $('wxSwitch').onclick = () => { if (state && state.chosen.better) choose(state.chosen.better.departure, 'wxSwitch'); };
+
+  // ---------- stop-list tags ----------
+  function tag() {
+    const points = state.chosen.points, fuel = points.filter(p => p.kind === 'fuel');
+    for (const row of state.view.rows || []) {
+      const p = row.kind === 'start' ? points[0] : row.kind === 'destination' ? points.at(-1) : row.kind === 'fuel' ? fuel[row.index] : null;
+      if (!p || !row.el) continue;
+      const t = el('span', `wxtag lvl-${p.level}`, [condition(p), temp(p)].filter(Boolean).join(' · '));
+      row.el.append(t); state.tags.push(t);
+    }
+  }
+
+  // ---------- the map ----------
+  function group() {
+    if (!state.group) state.group = L.layerGroup().addTo(state.view.map);
+    return state.group;
+  }
+
+  // The stretches at "some" or "postpone": each point stands for the road half-way to its neighbours; neighbours at the
+  // same level join up. Drawn over the route line: a white casing, the level's colour, and a dashed mark on postpone.
+  function drawRoute() {
+    const { trip, chosen } = state, pts = trip.points || [], miles = trip.routeMiles;
+    if (pts.length < 2 || !(miles > 0)) return;
+    const cum = [0];
+    for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + L.latLng(pts[i - 1]).distanceTo(L.latLng(pts[i])));
+    const scale = miles / cum.at(-1);
+    const at = mile => {
+      const d = mile / scale; let i = 1;
+      while (i < cum.length - 1 && cum[i] < d) i++;
+      const f = cum[i] > cum[i - 1] ? Math.min(1, Math.max(0, (d - cum[i - 1]) / (cum[i] - cum[i - 1]))) : 0;
+      return { i, ll: [pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * f, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * f] };
+    };
+    const slice = (from, to) => { const a = at(from), b = at(to); return [a.ll, ...pts.slice(a.i, b.i), b.ll]; };
+    const points = chosen.points, stretches = [];
+    points.forEach((p, i) => {
+      if (!ROUTE_COLOUR[p.level]) return;
+      const from = i ? (points[i - 1].mile + p.mile) / 2 : 0, to = i < points.length - 1 ? (p.mile + points[i + 1].mile) / 2 : miles;
+      const last = stretches.at(-1);
+      if (last && last.level === p.level && last.to >= from) last.to = to; else stretches.push({ level: p.level, from, to });
+    });
+    const line = (lls, style, cls) => L.polyline(lls, { ...style, className: `wx-route ${cls}`, interactive: false, lineCap: 'round', lineJoin: 'round' }).addTo(group());
+    for (const s of stretches) {
+      const lls = slice(s.from, s.to);
+      line(lls, { color: '#fffefa', weight: 13, opacity: 1 }, 'wx-casing');
+      line(lls, { color: ROUTE_COLOUR[s.level], weight: 11, opacity: 1 }, `wx-${s.level}`);
+      if (s.level === 'postpone') line(lls, { color: '#ffffff', weight: 2, opacity: 1, dashArray: '5 7' }, 'wx-mark');
+    }
+    // Keep the trip's own start, fuel and end dots on top of the thick stretch (their order only; nothing else changes).
+    if (stretches.length) state.view.map.eachLayer(l => { if (l instanceof L.CircleMarker) l.bringToFront(); });
+  }
+
+  // One balloon over the start, each fuel stop and the destination, plus the worst moment when it is somewhere else.
+  function drawBalloons() {
+    const points = state.chosen.points;
+    const worst = state.chosen.level === 'clear' ? null : points.find(p => p.level === state.chosen.level);
+    const shown = points.filter(p => BALLOON_KINDS.includes(p.kind) || p === worst);
+    state.balloons = shown.map(p => {
+      const b = el('div', `wxb lvl-${p.level}`);
+      const words = el('div', 'wxb-words');
+      words.append(el('div', 'wxb-cond', condition(p)));
+      if (temp(p)) words.append(el('div', 'wxb-temp', temp(p)));
+      const row = el('div', 'wxb-row'); row.append(icon(p), words);
+      b.append(el('div', 'wxb-name', balloonName(p)), el('div', 'wxb-time', localTime(p)), row);
+      L.marker([p.lat, p.lng], { icon: L.divIcon({ html: b, className: 'wxb-pin', iconSize: [0, 0] }), interactive: false, keyboard: false }).addTo(group());
+      return { el: b, latlng: L.latLng(p.lat, p.lng) };
+    });
+    state.view.map.on('zoomend moveend resize', layout);
+    layout();
+  }
+
+  // Balloon placement: each balloon may sit on any of a fixed set of spots around its place (above, below, beside, the
+  // corners, each slid along its side, at three distances), nearest first. A depth-first search along the route takes the
+  // first arrangement where every balloon is on the map, clear of the map's controls and route label, and none overlaps
+  // another, preferring spots that leave the other
+  // places' dots uncovered. If there is none, each balloon takes the spot that overlaps least. Re-run after every zoom
+  // or move, so the balloons stay apart after the fuel plan's own zoom to the route.
+  const MAX_STEPS = 20000;
+  function layout() {
+    if (!state || !state.balloons.length) return;
+    const map = state.view.map, size = map.getSize(), n = state.balloons.length;
+    const anchors = state.balloons.map(b => map.latLngToContainerPoint(b.latlng));
+    const dots = anchors.map(a => ({ l: a.x - 6, r: a.x + 6, t: a.y - 6, b: a.y + 6 }));
+    const overlap = (a, b) => Math.max(0, Math.min(a.r, b.r) - Math.max(a.l, b.l)) * Math.max(0, Math.min(a.b, b.b) - Math.max(a.t, b.t));
+    const outside = r => Math.max(0, -r.l) + Math.max(0, r.r - size.x) + Math.max(0, -r.t) + Math.max(0, r.b - size.y);
+    const frame = map.getContainer().getBoundingClientRect();
+    const blocks = [...map.getContainer().querySelectorAll('.leaflet-control'), ...map.getContainer().parentElement.querySelectorAll('.maplabel')]
+      .filter(e => e.offsetParent).map(e => { const r = e.getBoundingClientRect(); return { l: r.left - frame.left, r: r.right - frame.left, t: r.top - frame.top, b: r.bottom - frame.top }; });
+    const spots = state.balloons.map(({ el: b }, i) => {
+      const a = anchors[i], w = b.offsetWidth, h = b.offsetHeight, list = [];
+      [GAP, GAP * 3, GAP * 6].forEach((g, ring) => [
+        [-w / 2, -h - g], [-w / 2, g], [g, -h / 2], [-w - g, -h / 2], [g, -h - g], [-w - g, -h - g], [g, g], [-w - g, g],
+        [-w + 16, -h - g], [-16, -h - g], [-w + 16, g], [-16, g], [g, -h + 12], [g, -12], [-w - g, -h + 12], [-w - g, -12],
+      ].forEach(([dx, dy], k) => {
+        const r = { l: a.x + dx, t: a.y + dy, r: a.x + dx + w, b: a.y + dy + h };
+        const covers = dots.some((d, j) => j !== i && overlap(r, d) > 0);
+        list.push({ dx, dy, r, out: outside(r) + blocks.reduce((sum, x) => sum + overlap(r, x), 0), rank: (covers ? 1000 : 0) + ring * 100 + k });
+      }));
+      return list.sort((x, y) => x.rank - y.rank);
+    });
+    const pick = [];
+    let steps = 0;
+    const fit = i => {
+      if (i === n) return true;
+      for (const c of spots[i]) {
+        if (++steps > MAX_STEPS) return false;
+        if (c.out > 0 || pick.slice(0, i).some(p => overlap(p.r, c.r) > 0)) continue;
+        pick[i] = c;
+        if (fit(i + 1)) return true;
+      }
+      return false;
+    };
+    if (!fit(0)) spots.forEach((list, i) => {
+      pick[i] = list.reduce((best, c) => {
+        const score = c.out * 1e6 + pick.slice(0, i).reduce((s, p) => s + overlap(p.r, c.r), 0);
+        return !best || score < best.score ? { ...c, score } : best;
+      }, null);
+    });
+    state.balloons.forEach(({ el: b }, i) => { b.style.transform = `translate(${Math.round(pick[i].dx)}px, ${Math.round(pick[i].dy)}px)`; });
+  }
+
+  document.addEventListener('fuelway:cleared', reset);
+  document.addEventListener('fuelway:planned', e => { reset(); start(e.detail, e.view || {}); });
+})();
