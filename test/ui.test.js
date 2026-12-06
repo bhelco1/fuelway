@@ -373,7 +373,7 @@ test('ui: weather: rows show each place\'s arrival time from the first load; the
   }
 });
 
-test('ui: weather: picking a day and time changes the departure on screen, with no re-plan and no new weather request; an arrival the next day says so', async () => {
+test('ui: weather: picking a day and time changes the departure on screen, with no re-plan and no new weather request; an arrival the next day says so, judged by the calendar where it arrives', async () => {
   const { page, context, errors } = await open({ features: { ...WEATHER_ON, weatherDrive: true }, results: [{ result: sample }], weather: [{ result: wxStormy }] });
   try {
     await planWithWeather(page);
@@ -397,6 +397,13 @@ test('ui: weather: picking a day and time changes the departure on screen, with 
     assert.equal(thu, '2:55 am', 'the fixture arrives early on Thursday');
     assert.equal(await text(page, '#wxWhen'), `LEAVING WED DEC 9 3:00 PM · ARRIVING ${thu.toUpperCase()} NEXT DAY`);
     assert.equal(await text(page, '#wxDriveTo'), `${thu} next day · Albany`, 'play the drive\'s end label too');
+    // Leaving Wed noon: 11:55 pm in Albany, already past midnight in Provo. Still the same day in Albany's own zone.
+    const wed12 = Date.parse('2026-12-09T19:00:00Z'), late = wed12 + sample.totalSeconds * 1000;
+    assert.deepEqual([formatTime(late, PACIFIC), formatTime(late, ZONE, { weekday: 'short' })], ['11:55 pm', 'Thu'], 'the fixture crosses midnight only in Provo');
+    await page.selectOption('#wxTime', { label: 'Noon' });
+    await page.waitForFunction(s => document.getElementById('wxSentence').textContent === s, at(wed12).sentence);
+    assert.equal(await text(page, '#wxWhen'), 'LEAVING WED DEC 9 NOON · ARRIVING 11:55 PM', 'the same day where it arrives');
+    assert.equal(await text(page, '#wxDriveTo'), '11:55 pm · Albany');
     assert.equal(await page.locator('#wxDay option:checked').textContent(), 'Wed Dec 9', 'the picker keeps the chosen day');
     assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.id), 'wxTime', 'focus stays on the control that was used');
     await idle(page);
