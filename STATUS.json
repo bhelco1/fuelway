@@ -37,7 +37,7 @@
     },
     {
       "id": "7",
-      "name": "Weather window",
+      "name": "Weather on the trip map",
       "status": "todo"
     },
     {
@@ -46,15 +46,14 @@
       "status": "todo"
     }
   ],
-  "now": "Meets the engineering standard (59 tests on main). Weather window paused while Bobby reworks its design; its scoring logic is built and reviewed (PR #8, not merged).",
+  "now": "Meets the engineering standard (59 tests on main). Weather redesigned as weather on the trip map (no separate screen); its scoring logic is built (PR #8, to be reworked to the new plan, not merged).",
   "next": [
-    "Weather: new design from Bobby, then decide whether PR #8's scoring logic still fits",
+    "Weather on the trip map: rework PR #8 to the new plan (row B2), then rows B3 to B6",
     "Stops along the way (Phase C), once Bobby says go",
     "testpulse: registration handoff in progress",
     "Android: first build and on-phone test"
   ],
   "waitingOnBobby": [
-    "New weather window design",
     "Go-ahead for Phase C (stops along the way)",
     "Issue the testpulse key once testpulse registers Fuelway",
     "Run mobile/push-android.sh with the phone plugged in"

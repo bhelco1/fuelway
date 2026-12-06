@@ -6,13 +6,16 @@ Written 2026-12-05 for a Claude Code CLI session acting as orchestrator. Status 
 
 Two features, each removable, each behind a switch.
 
-**Weather window.** After a trip is planned, Fuelway scores every candidate departure by the worst weather the driver would meet at the time they reach each point, and shows a grid of departures (rows = days, columns = times of day), a one-sentence verdict for the chosen departure, and the weather at each place hour by hour. Choosing a departure sets the trip's clock times.
+**Weather on the trip map** (redesigned 2026-12-05; replaces the departure grid). There is no weather screen. After a trip is planned, the trip screen the driver already has gains: one sentence saying whether to go, with one button to switch to a better departure when there is one; a weather balloon on the map over the start, each stop and the destination, showing the forecast for the time the driver gets there; the bad stretch of road drawn thick in its level's colour; a weather tag on each row of the stop list; and a play button that drives a car along the route at high speed with a weather bubble over it. The driver picks a departure day and time; that sets the trip's clock times.
 
 **Stops along the way.** The driver types what they want ("tacos") and roughly when ("around 12:30"). Fuelway works out where they will be at that time, searches the road ahead of that point, ranks places by rating, review count and added drive time, and adds the chosen place to the trip as a stop. Later times, the total, Send to phone and the printed sheet all include it.
 
-**Reference mockup.** `docs/mockup-weather-stops.dc.html` is the source of the clickable mockup Bobby approved for investigation (layout, wording, colours, behaviour; its data is invented and its route is fixed). Treat its screen layout and copy as the starting design. It is a Design-canvas file, not app code: read it, do not import it.
+**Reference mockups.** Both are Design-canvas files, not app code: read them, do not import them. Their data is invented and their route is fixed.
 
-**Bobby's constraints** (from `CLAUDE.md`): no feature bloat; each feature in its own files so it can be backed out; very easy to use; robust. Weather is one grid plus one verdict line. Stops is one "Add a stop" box. No radar, no forecast pages, no browsing, no favourites, no review text.
+- Weather: `docs/mockup-weather-map.dc.html`, the design Bobby chose on 2026-12-05. Treat its layout, wording, colours and behaviour as the starting design. Its map is a simplified drawing; the app draws on the existing Leaflet map.
+- Stops: the "Add a stop" box in `docs/mockup-weather-stops.dc.html`. The departure grid and the "hour by hour" list in that file are superseded: do not build them.
+
+**Bobby's constraints** (from `CLAUDE.md`): no feature bloat; each feature in its own files so it can be backed out; very easy to use; robust. Weather is one sentence, balloons on the map and tags on the stop list the app already has, and one play control: no new screen. Stops is one "Add a stop" box. No radar, no forecast pages, no browsing, no favourites, no review text.
 
 ## 2. How this plan is run
 
@@ -54,7 +57,7 @@ Record each answer in the Log (section 8) with the date.
 ### 4.1 Rules that keep the features removable
 
 - New logic goes in new files under `src/core/` (no Electron, DOM or Capacitor, as today). New screen code goes in new files under `src/renderer/`, loaded by their own `<script>` tags and talking to `app.js` only through DOM events, the way `sendtophone.js` does (`fuelway:planned`, `fuelway:cleared`).
-- `src/core/features.js` exports the switches: `{ weather: true, stops: true }`, overridable per D5. With a switch off, the feature's code is not called, its network requests are never made, and its markup stays hidden.
+- `src/core/features.js` exports the switches: `{ weather: true, weatherDrive: true, stops: true }`, overridable per D5. `weatherDrive` (the play button and car) does nothing unless `weather` is on, and can be turned off or removed alone. With a switch off, the feature's code is not called, its network requests are never made, and its markup stays hidden.
 - Existing files change only at named hook points (section 4.3). Any other edit to an existing file is out of scope for every row.
 - The README gains a removal list per feature, like "Send to phone (removable)".
 
@@ -65,9 +68,10 @@ Record each answer in the Log (section 8) with the date.
 | `src/core/features.js` | Feature switches |
 | `src/core/timeline.js` | Turns a planned trip plus a departure time into clock times at sample points, fuel stops and extra stops; sunrise/sunset per point |
 | `src/core/weather.js` | Fetch hourly forecasts and alerts for sample points (through an injected fetch); normalise to one shape |
-| `src/core/weatherscore.js` | Pure scoring: level per point-hour, worst moment per departure, verdict text, best window |
+| `src/core/weatherscore.js` | Pure scoring: level per point-hour, worst moment per departure, verdict text, nearest better departure |
 | `src/core/stops.js` | Where the driver is at a time; search request; ranking; open-at-arrival check |
-| `src/renderer/weather.js` | Departure grid, verdict, weather chips |
+| `src/renderer/weather.js` | Departure picker, verdict sentence and switch button, balloons and route colouring on the map (in its own Leaflet layer group), weather tags on the stop list |
+| `src/renderer/weatherdrive.js` | Play the drive: car marker, its weather bubble, play/pause, speed, slider. Uses what `weather.js` already fetched and scored; makes no requests |
 | `src/renderer/stops.js` | Add-a-stop box, results, add/remove |
 | `test/weather.test.js`, `test/weatherscore.test.js`, `test/timeline.test.js`, `test/stops.test.js`, `test/flags-off.test.js` | Tests; fakes go in `test/fake-weather.js` and additions to `test/fake-google.js` |
 
@@ -78,7 +82,7 @@ Record each answer in the Log (section 8) with the date.
 | `src/core/planner.js` | `planTrip` accepts `extraStops` (see 5.3). A general ability with its own tests; it stays even if Stops is removed, and does nothing when the list is empty. |
 | `src/core/trip.js` | Pass `extraStops` and `departure` through; expose what `timeline.js` needs (route points with cumulative miles and seconds). No weather or stop logic here. |
 | `src/core/routelink.js` | Include extra stops, in trip order, as waypoints. |
-| `src/renderer/app.js` | Render extra-stop rows; show clock times when a departure is set; dispatch one new event, `fuelway:replan`, that feature files use to request a re-plan. |
+| `src/renderer/app.js` | Render extra-stop rows; show clock times when a departure is set; dispatch one new event, `fuelway:replan`, that feature files use to request a re-plan. Give feature files the Leaflet map and the stop-list rows they may add to (in the `fuelway:planned` detail or an equally small hook); a feature draws only in its own layer group and its own elements, so removing the feature removes everything it drew. |
 | `src/renderer/index.html`, `styles.css` | One container and one script tag per feature; styles in a clearly marked block. |
 | `src/main.js`, `src/preload.js`, `mobile/bridge-core.js` | One bridge method per feature (`weatherFor(...)`, `findStops(...)`), mirroring `planTrip`. The key never reaches the renderer beyond what it does today. |
 
@@ -100,13 +104,14 @@ Record each answer in the Log (section 8) with the date.
 | clear | none of the above |
 
 - A departure's level is its worst point-hour. Its "worst moment" names that condition, place and local time, and says "after dark" when it is.
-- Candidate departures: 6 am, 9 am, noon, 3 pm, 6 pm (start-point local time) for today and the next four days; candidates in the past are omitted.
-- Best window: the earliest "clear" candidate; if none, the earliest "some weather"; if none, say every window in range is poor.
-- Forecast hours beyond what the provider returned score as "unknown", shown as such, never as clear. Days 4 and later are drawn faded.
+- Candidate departures: 6 am, 9 am, noon, 3 pm, 6 pm (start-point local time) for today and the next four days; candidates in the past are omitted. The driver picks one with two controls (day, time); the default is the first candidate still ahead.
+- Better departure: when the chosen departure is not clear, offer the clear candidate nearest in time to it (the earlier one on a tie); if none is clear and the chosen one is "postpone", the nearest "some weather" candidate; otherwise none, and the sentence says no better time is in range. Unknown is never offered.
+- Forecast hours beyond what the provider returned score as "unknown", shown as such, never as clear. For a departure four or more days out the sentence adds that a forecast this far ahead is less certain.
+- Each point-hour also carries the temperature and the provider's condition word for display. Neither is scored.
 - One forecast fetch per sample point serves every candidate departure. Results are cached in memory for 30 minutes per point.
 - Failure handling: if forecasts fail for some points, score the rest and say which stretch is missing; if all fail, the trip plan still shows, with a plain message in the weather area. Weather never blocks or delays the fuel plan.
 
-Acceptance (tests named in rows): scoring table boundaries; worst-moment selection; dark escalation; unknown hours; past candidates omitted; time-zone crossing; partial and total fetch failure; call budget (points ≤ 30, one forecast request chain per point, alerts per D6); nothing fetched with the switch off.
+Acceptance (tests named in rows): scoring table boundaries; worst-moment selection; dark escalation; unknown hours; past candidates omitted; nearest-better-departure rule including the tie and the none case; time-zone crossing; partial and total fetch failure; call budget (points ≤ 30, one forecast request chain per point, alerts per D6); nothing fetched with the switch off.
 
 ### 5.3 Extra stops in the planner
 
@@ -130,7 +135,24 @@ Acceptance: ranking order on fixed fixtures (many-review 4.6 beats few-review 4.
 
 ### 5.5 Screens
 
-Follow the mockup. Real `<button>`, `<label>` and `<input>` elements; levels are distinguished by lightness and a word in each cell, not hue alone; nothing overflows at phone width (390 px); the weather grid scrolls sideways inside its own box on narrow screens. UI tests run at desktop and phone sizes with a fake bridge, as `test/ui.test.js` does today.
+Follow the mockups (section 1). Real `<button>`, `<label>`, `<select>` and `<input>` elements; levels are distinguished by lightness, line weight and a word, not hue alone; nothing overflows at phone width (390 px). UI tests run at desktop and phone sizes with a fake bridge, as `test/ui.test.js` does today.
+
+**Weather on the trip map** (`weather.js`):
+
+- Sentence: clear reads "Good to go. Dry roads the whole way." Otherwise it names the worst moment (condition, place, local time, "after dark" when it is) and, when 5.2 offers a better departure, how much earlier or later it is ("Leaving 3 hours earlier misses it."), with one button, "Leave Sat 6:00 am instead", that switches to it.
+- Balloons: one over the start, each fuel stop, each extra stop and the destination, with the place, local arrival time, condition word, icon and temperature. When the worst moment is not at one of those, it gets a balloon too. Balloons must not cover each other or run off the map at the default zoom; at phone width a balloon shows the icon and temperature only.
+- Route: the stretch at "some weather" or "postpone" is drawn thicker in that level's colour over the normal line.
+- Stop list: each existing row gains one weather tag (condition and temperature). No new rows.
+- Unknown and failures: a point with no forecast shows "No forecast yet", never clear. Partial and total failures follow 5.2: the fuel plan always shows.
+- Google's required line, "Source: Includes weather data from Google", sits beside the weather.
+
+**Play the drive** (`weatherdrive.js`, switch `weatherDrive`):
+
+- A play button, speeds 1x, 2x and 4x (the whole trip in about 16, 8 and 4 seconds), and a slider the driver can drag to any moment. Nothing moves until the driver presses play.
+- The car follows the route by trip time and waits at each stop for the stop's length. Its bubble shows the local time, the nearest named place (5.1's naming), the condition, temperature and "after dark".
+- While the car is between the start and the end the balloons fade; they return when it arrives or the slider is back at the start.
+- Changing the departure keeps the car where it is and updates its bubble.
+- With `weatherDrive` off the controls are absent and everything above still works.
 
 ## 6. Rows
 
@@ -150,11 +172,12 @@ Status: `todo`, `active`, `review`, `done`, `blocked (reason)`.
 |---|---|---|---|---|
 | B0 | Research only, no code. From the providers' own documentation, establish and write to `docs/weather-api-notes.md` with links: Google Weather API hourly-forecast request, paging and maximum page size, the exact response fields for precipitation type and probability, thunderstorm probability, wind gust, visibility, time zone, and units; its price and free allowance; whether it can be called with an API key restricted like Fuelway's. National Weather Service: the alerts-by-point request, the fields giving event name, severity, onset and end, and its required request headers and rate guidance. Places API (New): which billing tier `rating`, `userRatingCount` and `regularOpeningHours` fall in for text search. Report to Bobby for D4. | `docs/weather-api-notes.md` | Every statement has a link the orchestrator opened; D4 answered | done |
 | B1 | `features.js` (D5) and `test/flags-off.test.js`: with both switches off, a trip plans exactly as before and the fake backends record zero weather or stop requests. Add the `fuelway:replan` hook and departure pass-through in `trip.js`/`app.js` with no visible change. | 4.2, 4.3 files named here | Tests pass; existing 50 untouched and green | done |
-| B2 | `timeline.js` and `weatherscore.js` per 5.1 and 5.2. Pure logic, fixtures only. | those two files and their tests | Acceptance list in 5.2 covered; each test shown to bite | blocked (paused by Bobby; PR #8 reviewed, open, unmerged) |
-| B3 | `weather.js` (core): forecast fetch with paging, normalisation, 30-minute cache, partial-failure handling, using `http.js` retry rules; `test/fake-weather.js` shaped from B0's notes. Bridge method on desktop and phone. | `src/core/weather.js`, bridge files, tests | Call-budget and failure tests pass; no real network in tests | blocked (paused by Bobby) |
-| B4 | NWS alerts (D6) folded into scoring; a failure to fetch alerts degrades to forecast-only with a note. | `weather.js`, `weatherscore.js`, tests | Warning and advisory fixtures change the level as 5.2 says | blocked (paused by Bobby) |
-| B5 | `src/renderer/weather.js`: grid, verdict, best-window button, weather chips and clock times in the plan, faded far days, unknown cells, messages for partial/total failure. | renderer files in 4.3, UI tests | UI tests at desktop and phone sizes; keyboard reachable; no overflow at 390 px | blocked (paused by Bobby) |
-| B6 | Check on a real key (Bobby at the keyboard): extend `check-key.sh` with a Weather API check; one real trip; compare two cells by hand against the provider's own forecast. README section "Weather window (removable)". | `check-key.sh`, README | Bobby's go-ahead; removal list written | blocked (paused by Bobby) |
+| B2 | `timeline.js` and `weatherscore.js` per 5.1 and 5.2. Pure logic, fixtures only. PR #8 holds the grid-era version: keep its timeline and scoring, replace its best-window rule with 5.2's nearest better departure, and add the display-only temperature to the forecast shape. | those two files and their tests | Acceptance list in 5.2 covered; each test shown to bite | todo (PR #8 open; rework to the new 5.2, then gate) |
+| B3 | `weather.js` (core): forecast fetch with paging, normalisation, 30-minute cache, partial-failure handling, using `http.js` retry rules; `test/fake-weather.js` shaped from B0's notes. Temperature and condition are carried for display. Bridge method on desktop and phone. | `src/core/weather.js`, bridge files, tests | Call-budget and failure tests pass; no real network in tests | todo |
+| B4 | NWS alerts (D6) folded into scoring; a failure to fetch alerts degrades to forecast-only with a note. | `weather.js`, `weatherscore.js`, tests | Warning and advisory fixtures change the level as 5.2 says | todo |
+| B5 | `src/renderer/weather.js` per 5.5 "Weather on the trip map": departure picker, sentence and switch button, balloons, route colouring, stop-list tags, unknown and failure messages, Google's source line. | renderer files in 4.3, UI tests | UI tests at desktop and phone sizes; keyboard reachable; no overflow at 390 px; balloons do not overlap on the test trip | todo |
+| B5b | `src/renderer/weatherdrive.js` per 5.5 "Play the drive", behind `weatherDrive`. Built after B5 so it can be dropped without touching it. Count the tests first: if the suite would pass the cap of 100 (`CLAUDE.md`), stop and tell Bobby. | `weatherdrive.js`, `features.js`, its container and script tag, UI tests | UI tests: play, pause, each speed, slider, wait at a stop; with the switch off the controls are absent and B5's tests still pass | todo |
+| B6 | Check on a real key (Bobby at the keyboard): extend `check-key.sh` with a Weather API check; one real trip; compare two balloons by hand against the provider's own forecast. README section "Weather on the map (removable)", with a separate removal list for Play the drive. | `check-key.sh`, README | Bobby's go-ahead; removal lists written | todo |
 
 ### Phase C: stops along the way
 
@@ -175,7 +198,7 @@ Rows B2 and C1 do not depend on each other and may run in parallel workers on se
 
 ## 7. Out of scope
 
-Radar or map weather layers; road closures and chain requirements; adjusting MPG or reserve for wind or cold; moving a fuel stop to suit a food stop; saved places; reading reviews; any service other than Google Weather, Google Places/Routes and the National Weather Service; iPhone.
+Radar, precipitation tiles or any weather map layer beyond 5.5's balloons and route colouring; a grid or calendar of departures; road closures and chain requirements; adjusting MPG or reserve for wind or cold; moving a fuel stop to suit a food stop; saved places; reading reviews; any service other than Google Weather, Google Places/Routes and the National Weather Service; iPhone.
 
 ## 8. Log
 
@@ -191,3 +214,4 @@ Radar or map weather layers; road closures and chain requirements; adjusting MPG
 - 2026-12-05: B2 built and reviewed (PR #8: 11 tests, suite at 70; the orchestrator's planted hour-boundary bug sent it back once; sun times checked against the USNO API). Not merged.
 - 2026-12-05: Bobby paused all weather work: he did not much like the design and is exploring other designs. B2's PR stays open until the new design says whether its scoring logic still fits. Phase C (stops) is not started.
 - 2026-12-05: Engineering standard: v2 merged there (#4), Fuelway added to `projects.md` (#5), the Bugs board (github.com/users/bhelco1/projects/1) named in rule 14.2 (#6). Testpulse registration handoff sent.
+- 2026-12-05: Weather redesigned with Bobby in the chat session: no weather screen. One sentence, balloons on the existing map and stop list, and a play-the-drive car (sections 1, 4.2, 4.3, 5.2, 5.5; rows B2 to B6, new row B5b; mockup `docs/mockup-weather-map.dc.html`). The departure grid is dropped. Weather rows are unpaused. PR #8's timeline and scoring stand; only its best-window rule changes.
