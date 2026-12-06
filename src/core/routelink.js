@@ -1,5 +1,6 @@
 'use strict';
-// "Send to phone": Google Maps directions links that include the fuel stops.
+// "Send to phone": Google Maps directions links that include the fuel stops and any extra stops, in trip order
+// (the plan's `stops` list already interleaves them).
 // Format: https://developers.google.com/maps/documentation/urls/get-started (Directions action).
 // Google documents up to 9 waypoints (3 if the link opens in a mobile *browser*). Opened from the
 // phone camera, the Google Maps app on Android showed all 9 (tested Nov 2026), so links carry up to

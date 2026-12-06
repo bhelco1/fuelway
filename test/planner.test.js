@@ -126,3 +126,57 @@ test('planner: mid-grade, premium and diesel use their own prices', async () => 
   const priceFor = async fuel => (await planTrip({ route, start, tankGal: 15, mpg: 25, reserve: 0.25, fuel, findStations: allStations([s]) })).stops[0].price;
   assert.deepEqual([await priceFor('regular'), await priceFor('midgrade'), await priceFor('premium'), await priceFor('diesel')], [3.0, 3.4, 3.8, 4.1]);
 });
+
+// Extra stops (plan 5.3), built by hand with known detours so the arithmetic can be checked exactly.
+const M = 1609.344;
+const extra = (mile, { lngPerMile, id = 'x' + mile, detourMi = 0, detourSeconds = 0, minutes = 0, off = 0 }) =>
+  ({ id, name: 'Place ' + mile, address: '', lat: 40 + off / 69, lng: -111 + mile * lngPerMile, minutes, driveMeters: 0, driveSeconds: 0, backMeters: 0, backSeconds: 0, detourMeters: detourMi * M, detourSeconds });
+
+test('planner: an extra stop\'s detour is paid in fuel, miles and time, and brings the fuel stop earlier to keep the reserve', async () => {
+  const { route, lngPerMile } = straightRoute(400);
+  const stations = Array.from({ length: 39 }, (_, i) => stationAt(10 + i * 10, { lngPerMile }));
+  stations[24].driveMeters = 260 * M; // st250 is 260 road miles away: fine alone, past the reserve with the detour
+  const windowEnds = [];
+  const o = { route, start, tankGal: 15, mpg: 25, reserve: 0.25, findStations: async pts => { windowEnds.push((pts.at(-1)[1] + 111) / lngPerMile); return stations; } };
+  const times = { routeSeconds: 400 * 60, routeMiles: 400, stopMinutes: 15 };
+  const before = addTimes(await planTrip(o), times);
+  assert.deepEqual(before.stops.map(s => s.id), ['st280'], 'without the stop, the latest safe station (281 mi of usable fuel)');
+  windowEnds.length = 0;
+  const after = addTimes(await planTrip({ ...o, extraStops: [extra(100, { lngPerMile, detourMi: 30, detourSeconds: 1800, minutes: 45 })] }), times);
+  assert.deepEqual(after.stops.map(s => [s.kind, s.id]), [['stop', 'x100'], [undefined, 'st240']], 'a 30-mile detour moves the fill-up earlier');
+  assert.ok(Math.abs(windowEnds[0] - (281.25 - 30)) < 0.01, `first search ends at mile ${windowEnds[0]}, not past what the detour leaves`);
+  for (const s of after.stops) assert.ok(s.arrivalFraction >= 0.25 - 1e-9, `${s.id} arrives at ${s.arrivalFraction}`);
+  assert.ok(after.arrivalFraction >= 0.25 - 1e-9);
+  const [x, fill] = after.stops;
+  assert.ok(Math.abs(x.legMiles - (100 + 30)) < 0.3, `road to the stop plus its detour: ${x.legMiles}`);
+  assert.ok(Math.abs(fill.mile - (fill.legMiles + x.legMiles)) < 1e-9);
+  assert.ok(Math.abs(fill.gallons - (fill.mile / 25)) < 1e-9, 'the refill replaces the detour too');
+  assert.ok(Math.abs(after.miles - before.miles - 30) < 1e-9, `miles ${after.miles} vs ${before.miles}`);
+  assert.ok(Math.abs(after.gallonsUsed - before.gallonsUsed - 30 / 25) < 1e-9);
+  assert.ok(Math.abs(after.drivingSeconds - before.drivingSeconds - 1800) < 1e-6, 'detour time is driving time');
+  assert.ok(Math.abs(after.totalSeconds - before.totalSeconds - 1800 - 45 * 60) < 1e-6, 'plus the stop\'s own minutes');
+  assert.ok(Math.abs(fill.arriveAfterSeconds - ((fill.mile - 30) * 60 + 1800 + 45 * 60)) < 1e-6, 'later arrivals include detour and minutes');
+  // 270 miles fit in one tank; the same detour makes a fill-up necessary.
+  const short = await planTrip({ ...o, route: straightRoute(270).route, extraStops: [extra(200, { lngPerMile, detourMi: 30 })] });
+  assert.deepEqual(short.stops.map(s => s.id), ['x200', 'st240']);
+  assert.ok(short.arrivalFraction >= 0.25 - 1e-9, `arrives at ${short.arrivalFraction}`);
+  await assert.rejects(planTrip({ ...o, extraStops: [extra(100, { lngPerMile, detourMi: 290 })] }), /detour to Place 100 is longer than a full tank/);
+});
+
+test('planner: extra stops fall in trip order before, between and after fuel stops, and behind the start or past the end', async () => {
+  const { route, lngPerMile } = straightRoute(900);
+  const stations = Array.from({ length: 45 }, (_, i) => stationAt(10 + i * 20, { lngPerMile }));
+  const o = { route, start, tankGal: 15, mpg: 25, reserve: 0.25, findStations: allStations(stations) };
+  const plain = await planTrip(o);
+  const fuelMiles = plain.stops.map(s => s.mile);
+  assert.deepEqual(plain.stops.map(s => s.id), ['st270', 'st550', 'st830']);
+  const at = [-20, 50, 400, 600, 860, 950];
+  const plan = await planTrip({ ...o, extraStops: [...at].reverse().map(m => extra(m, { lngPerMile, id: 'x' + m, detourMi: 1 })) });
+  assert.deepEqual(plan.stops.map(s => s.id), ['x-20', 'x50', 'st270', 'x400', 'st550', 'x600', 'st830', 'x860', 'x950']);
+  assert.ok(plan.stops.every((s, i) => i === 0 || s.mile > plan.stops[i - 1].mile), 'miles only go up');
+  assert.ok(plan.stops[0].mile < 1.01 && plan.stops.at(-1).mile > plan.miles - 0.01, 'behind the start counts as mile 0, past the end as the end');
+  assert.deepEqual(plan.stops.filter(s => s.kind !== 'stop').map(s => s.id), plain.stops.map(s => s.id), 'small detours leave the fuel plan alone');
+  assert.ok(Math.abs(plan.pumpCost - plan.stops.filter(s => s.kind !== 'stop').reduce((a, s) => a + s.cost, 0)) < 1e-9);
+  assert.ok(Math.abs(plan.miles - plain.miles - 6) < 1e-9, 'six 1-mile detours');
+  assert.ok(fuelMiles.every((m, i) => plan.stops.filter(s => s.kind !== 'stop')[i].mile > m), 'fuel stops are later in miles driven');
+});

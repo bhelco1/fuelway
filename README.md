@@ -48,15 +48,15 @@ src/core/            All planning logic, no dependencies (tested)
 src/renderer/        The Fuelway UI (Leaflet map, bundled)
   weather.js         Weather on the map: sentence, balloons, tags
   weatherdrive.js    Play the drive
-test/                87 tests (node:test, no network): 60 logic + 5 conformance + 22 screen tests
+test/                91 tests (node:test, no network): 64 logic + 5 conformance + 22 screen tests
 ```
 
 ## Commands
 
 ```
 npm install          # once: needed for the screen tests and to run/build the app
-npm test             # all 87 tests (screen tests use your installed Google Chrome)
-npm run test:unit    # the 60 logic and 5 conformance tests (no install needed)
+npm test             # all 91 tests (screen tests use your installed Google Chrome)
+npm run test:unit    # the 64 logic and 5 conformance tests (no install needed)
 npm run test:ui      # just the 22 screen tests
 npm run lint         # ESLint
 npm start            # run in development
