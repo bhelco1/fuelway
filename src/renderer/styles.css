@@ -97,3 +97,37 @@ body.print-qr .legstops{font-size:11px;color:#000}
 body.print-qr .legstops ol{margin:4px 0;padding-left:18px}
 body.print-qr .legstops p{margin:2px 0;color:#000}
 }
+/* ---------- Weather on the trip map (src/renderer/weather.js): remove this block with it. Colours from docs/mockup-weather-map.dc.html ---------- */
+.weather{margin-bottom:20px;display:flex;flex-direction:column;gap:14px}
+.wxpicker{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}
+.wxpicker label{margin-bottom:6px}
+.wxpicker select{width:auto;min-height:44px;padding:10px}
+.wxverdict{display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between;background:var(--ink);color:#fff;border-radius:13px;padding:18px 20px}
+.wxsay{flex:999 1 300px;min-width:0}
+.wxwhen{font-size:12px;letter-spacing:1.5px;color:#c0d4c4}
+.wxsentence{font-size:20px;font-weight:600;margin-top:6px;line-height:1.35}
+#wxSwitch{min-height:44px;padding:10px 16px;background:#fffefa;color:var(--ink);font-weight:700}
+#wxSwitch:focus-visible,.wxpicker select:focus-visible{outline:3px solid #8eb9a4;outline-offset:2px}
+.weather .help{margin:0}
+.wxlegend{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px 16px;font-size:13px}
+.wxlegend li{display:inline-flex;align-items:center;gap:6px}
+.wxswatch{display:inline-block;width:22px;height:10px;border-radius:5px}
+.wxswatch.lvl-clear{height:5px;border-radius:3px;background:var(--green)}
+.wxswatch.lvl-some{background:#e9a23b}
+.wxswatch.lvl-postpone{background:#7a2e1f}
+.stop .wxclock{font-size:14px;font-weight:700;font-variant-numeric:tabular-nums;margin-bottom:4px}
+.stop .wxtag{display:block;width:fit-content;margin-top:8px;font-size:12px;font-weight:700;padding:4px 10px;border-radius:20px}
+.wxtag.lvl-clear,.wxb.lvl-clear .wxb-icon{background:#dcebd9;color:#183b36}
+.wxtag.lvl-some,.wxb.lvl-some .wxb-icon{background:#e9a23b;color:#2b1a00}
+.wxtag.lvl-postpone,.wxb.lvl-postpone .wxb-icon{background:#7a2e1f;color:#fff}
+.wxtag.lvl-unknown,.wxb.lvl-unknown .wxb-icon{background:#eef2e8;color:var(--ink)}
+.wxb-pin{width:0;height:0}
+.wxb{position:absolute;left:0;top:0;width:128px;padding:8px 10px;border-radius:12px;background:#fffefa;border:2px solid #b9cfb5;box-shadow:0 4px 12px rgba(24,59,54,.2);color:var(--ink);font:13px system-ui,-apple-system,"Segoe UI",sans-serif;pointer-events:none}
+.wxb.lvl-some{border-color:#e9a23b}.wxb.lvl-postpone{border-color:#7a2e1f}.wxb.lvl-unknown{border-color:var(--line)}
+.wxb-name{font-weight:700;line-height:1.2}
+.wxb-time{font-size:12px;color:#536660;margin-top:2px;font-variant-numeric:tabular-nums}
+.wxb-row{display:flex;align-items:center;gap:8px;margin-top:6px}
+.wxb-icon{width:30px;height:30px;flex:none;border-radius:8px;display:flex;align-items:center;justify-content:center;font-weight:700}
+.wxb-words{font-weight:700;line-height:1.2;min-width:0}
+.wxb-temp{font-weight:400;color:#536660}
+@media(max-width:520px){.wxb{width:auto;padding:4px;white-space:nowrap}.wxb-name,.wxb-time,.wxb-cond{display:none}.wxb-row{margin-top:0;gap:4px}.wxb-icon{width:26px;height:26px}.wxb-temp{padding-right:2px}.wxsentence{font-size:18px}}
