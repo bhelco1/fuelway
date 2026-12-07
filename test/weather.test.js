@@ -9,6 +9,7 @@ const { buildTimeline } = require('../src/core/timeline');
 const { createBridge } = require('../mobile/bridge-core');
 const { INPUT, PTS, fakeGoogle } = require('./fake-google');
 const { fakeWeather, pagesAt, nwsAlert } = require('./fake-weather');
+const { jsonResponse } = require('./helpers');
 
 const HOUR = 3600000, MIN = 60000;
 // Mon 7 Dec 2026, 5:20 am in Denver (MST, UTC-7). The last candidate departure is Fri 11 Dec, 6 pm MST = 12 Dec 01:00 UTC.
@@ -150,6 +151,15 @@ test('weather: a failed point is left out and the rest scored; when all fail, a 
   assert.equal(none.status, 'no-forecasts');
   assert.match(none.message, /^Weather forecasts are not available for this trip right now\. .*Weather API.*Fake failure 403/);
   assert.equal(refused.calls.urls.length, 1, 'with no forecast for the start no departure can be scored, so nothing more is asked');
+  // #54: Google's 429 as Bobby saw it (project number replaced). A per-day limit says when weather comes back; neither
+  // message shows Google's raw text.
+  const quota = per => async () => jsonResponse(429, { error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: `Quota exceeded for quota metric 'Weather API - Forecast Hours Usage' and limit 'Weather API - Forecast Hours Usage per ${per}' of service 'weather.googleapis.com' for consumer 'project_number:000000000000'.` } });
+  const daily = await run(trip, { fetchImpl: quota('day') });
+  assert.equal(daily.status, 'no-forecasts');
+  assert.equal(daily.message, 'Weather is not available today: the daily limit of weather requests for this app has been reached. It comes back after midnight Pacific time.');
+  const minute = await run(trip, { fetchImpl: quota('minute') });
+  assert.equal(minute.message, 'Weather forecasts are not available for this trip right now. Google says the request limit was reached. Wait a minute and try again.');
+  for (const r of [daily, minute]) assert.doesNotMatch(r.message, /Quota exceeded|project_number|googleapis/, 'no raw Google text on screen');
   const noKey = await run(trip, fakeWeather({ now: NOW }), { apiKey: '' });
   assert.equal(noKey.status, 'no-forecasts');
   assert.match(noKey.message, /No Google API key/);
