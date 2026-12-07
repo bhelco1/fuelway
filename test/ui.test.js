@@ -56,7 +56,7 @@ const SIX = mountain(6, 0), NINE = mountain(9, 0), NINE_ISO = new Date(NINE).toI
 const STOP_RECORD = ['id', 'name', 'address', 'lat', 'lng', 'minutes', 'driveMeters', 'driveSeconds', 'backMeters', 'backSeconds', 'detourMeters', 'detourSeconds'];
 const record = r => Object.fromEntries(STOP_RECORD.map(k => [k, r[k]])); // the extra-stop record of plan 5.3
 // Built once, on first use (after test.before has planned `sample`).
-let stopsAhead, stopsLunch, withStop, withTwo, restored, withFill, withSkip, onlyFill, stopStatuses, stopsBuilt;
+let stopsAhead, stopsLunch, withStop, withTwo, restored, withFill, withSkip, onlyFill, onlyFills, stopStatuses, stopsBuilt;
 const stopFixtures = () => (stopsBuilt = stopsBuilt || (async () => {
   const look = (request, fetchImpl = fakeGoogle().fetchImpl) => findStops(sample, request, { apiKey: 'k', fetchImpl, sleep: async () => {} });
   const plan = (extraStops, fake) => planFullTrip({ ...INPUT, extraStops, departure: NINE_ISO }, { apiKey: 'k', fetchImpl: fakeGoogle(fake).fetchImpl });
@@ -73,6 +73,18 @@ const stopFixtures = () => (stopsBuilt = stopsBuilt || (async () => {
   withSkip = await plan([{ ...record(stopsLunch.results[0]), fillUp: false }], beside);
   // With a 50-gallon tank the fill-up there is the trip's only fuel: no fuel stops.
   onlyFill = await planFullTrip({ ...INPUT, tank: 50, extraStops: [record(stopsLunch.results[0])], departure: NINE_ISO }, { apiKey: 'k', fetchImpl: fakeGoogle(beside).fetchImpl });
+  // The same with two and with all three places, each with stations beside it: a gas-station search is answered by the fake
+  // whose place it passes, if any.
+  onlyFills = [];
+  for (const n of [2, 3]) {
+    const places = stopsLunch.results.slice(0, n), fakes = places.map(r => fakeGoogle({ fillUpNear: [r.lat, r.lng] }));
+    const fetchImpl = async (url, o) => {
+      if (JSON.parse(o.body).includedType !== 'gas_station') return fakes[0].fetchImpl(url, o);
+      for (const g of fakes) { const r = await g.fetchImpl(url, o); if ((await r.json()).places.some(p => p.id.startsWith('fill-'))) return r; }
+      return fakeGoogle().fetchImpl(url, o);
+    };
+    onlyFills.push(await planFullTrip({ ...INPUT, tank: 50, extraStops: places.map(record), departure: NINE_ISO }, { apiKey: 'k', fetchImpl }));
+  }
   const noPlaces = fakeGoogle();
   const empty = (url, o) => { const b = JSON.parse(o.body); return b.searchAlongRouteParameters && !b.includedType ? jsonResponse(200, {}) : noPlaces.fetchImpl(url, o); };
   stopStatuses = [
@@ -1282,7 +1294,7 @@ test('ui: stops: a food stop fills up: its row shows the fill-up and the totals 
   for (const [viewport, phone] of [[DESKTOP, false], [PHONE, true]]) {
     const { page, context, errors } = await open({
       phone, features: STOPS_ON, timezoneId: MT, clock: true, holdReplans: true, stops: [{ result: stopsLunch }],
-      results: [{ result: sample }, { result: withFill }, { result: withSkip }, { result: withSkip }, { result: withFill }, { result: onlyFill }],
+      results: [{ result: sample }, { result: withFill }, { result: withSkip }, { result: withSkip }, { result: withFill }, { result: onlyFill }, ...onlyFills.map(result => ({ result }))],
     }, viewport);
     try {
       const planCalls = () => page.evaluate(() => window.__calls.plan.length);
@@ -1381,7 +1393,18 @@ test('ui: stops: a food stop fills up: its row shows the fill-up and the totals 
       assert.equal(await text(page, '#total'), usd(only.cost));
       assert.equal(await text(page, '#purchase'), `You'll spend about ${usd(only.cost)} on ${only.gallons.toFixed(1)} gallons of regular at the stops above. The trip burns ${onlyFill.gallonsUsed.toFixed(1)} gallons in all, including what you start with.`);
       assert.equal(await text(page, '#timeNote'), 'Includes a 45 min stop');
-      assert.equal(await text(page, '#status'), 'Trip ready: 0 fuel stops.');
+      assert.equal(await text(page, '#status'), 'Trip ready: no fuel stops; you fill up at Popular Tacos.', 'by the food stop\'s name, not the station\'s');
+      for (const [t, want] of [[onlyFills[0], 'Popular Tacos and Mystery Tacos'], [onlyFills[1], 'Popular Tacos, Mystery Tacos and Edge BBQ']]) {
+        const stops = t.stops.filter(s => s.kind === 'stop');
+        assert.deepEqual([t.stops.length, stops.map(s => s.fillUp.status)], [stops.length, stops.map(() => 'filled')], 'the fixture: no fuel stops, every place fills up');
+        const calls = await planCalls();
+        // The fake answers in order whatever the input; a new stop list keeps the recent trips from answering instead.
+        await page.evaluate(n => document.dispatchEvent(new CustomEvent('fuelway:replan', { detail: { tank: 50, extraStops: n } })), stops.map(s => ({ id: s.id, name: s.name })));
+        await page.waitForFunction(() => window.__release); await release();
+        await page.waitForFunction(n => document.querySelectorAll('#stops .stop').length === n, stops.length + 2);
+        assert.equal(await planCalls(), calls + 1);
+        assert.equal(await text(page, '#status'), `Trip ready: no fuel stops; you fill up at ${want}.`);
+      }
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       assert.ok(overflow <= 0, `page fits the width (overflow ${overflow}px)`);
       assert.deepEqual(errors, [], 'no script errors');

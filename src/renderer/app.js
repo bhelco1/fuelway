@@ -206,7 +206,10 @@ function show(trip, input, keep) {
   planned.replan = keep;
   document.dispatchEvent(planned);
   const fuelCount = trip.stops.filter(s => s.kind !== 'stop').length;
-  say(`Trip ready: ${fuelCount} fuel stop${fuelCount === 1 ? '' : 's'}.`);
+  // With no fuel stops, a trip that still fills up at a food stop (plan 5.6) says where, by the food stop's name.
+  const fills = trip.stops.filter(s => s.kind === 'stop' && s.fillUp && s.fillUp.status === 'filled').map(s => s.name);
+  const names = n => (n.length < 3 ? n.join(' and ') : `${n.slice(0, -1).join(', ')} and ${n.at(-1)}`);
+  say(!fuelCount && fills.length ? `Trip ready: no fuel stops; you fill up at ${names(fills)}.` : `Trip ready: ${fuelCount} fuel stop${fuelCount === 1 ? '' : 's'}.`);
 }
 
 // A fresh plan clears the screen first. A re-plan (keep) shows a recent trip with the same input at once; otherwise it leaves
