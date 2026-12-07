@@ -134,4 +134,4 @@ function formatTime(instant, timeZone, options = { hour: 'numeric', minute: '2-d
     .replace(/\s+/g, ' ').replace(/\b(AM|PM)\b/g, s => s.toLowerCase());
 }
 
-module.exports = { buildTimeline, positionAt, placeLabel, townOf, atDeparture, isDark, solarZenith, formatTime };
+module.exports = { buildTimeline, anchorsOf, positionAt, placeLabel, townOf, atDeparture, isDark, solarZenith, formatTime };
