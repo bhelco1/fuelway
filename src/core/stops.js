@@ -7,7 +7,8 @@
 const { createClient } = require('./http');
 const { PLACES_SEARCH, computeRoute } = require('./google');
 const { encode, decode } = require('./polyline');
-const { buildRoute, sliceRoute, projectMile, haversineMiles, METERS_PER_MILE } = require('./geo');
+const { buildRoute, sliceRoute, projectMile, pointAtMile, haversineMiles, METERS_PER_MILE } = require('./geo');
+const { stationPrice } = require('./prices');
 const { buildTimeline, anchorsOf, positionAt, placeLabel } = require('./timeline');
 const FEATURES = require('./features');
 
@@ -23,7 +24,7 @@ const WEIGHTS = Object.freeze({
   // each leg's average speed, so on a faster stretch Google reaches a place sooner than that: an hour at 10 mph faster is
   // 10 miles. A place past the window is still dropped by its arrival; the room only costs a few of the 20 results.
   endMarginMiles: 10,
-  nearFuelMiles: 1,      // this close to a planned fuel stop: "one stop instead of two"
+  nearFuelMiles: 1,      // this close to a planned fuel stop: "one stop instead of two"; also how near a food stop its fill-up must be (5.6)
   maxResults: 3,
 });
 const DEFAULT_MINUTES = 45; // the mockup's stop length
@@ -199,4 +200,27 @@ async function findStops(trip, request = {}, { apiKey, fetchImpl, sleep, feature
   return { status: 'ok', query, position, windowStart, window: hour, searchedMiles, results };
 }
 
-module.exports = { WEIGHTS, DEFAULT_MINUTES, STOP_FIELDS, findStops, openAt, score };
+/**
+ * Fill up at a food stop (plan 5.6): one gas-station search on the road beside the stop, then the station with a listed
+ * price for `fuel` that is nearest the place in a straight line, within nearFuelMiles.
+ * The stretch searched runs from 2 × nearFuelMiles plus the place's distance off the road before the stop's route mile to the
+ * same after it, so every station within the radius of the place lies beside it; the origin is the stretch's start, on the
+ * road, as in the planner's own searches.
+ * @returns {Promise<object|null>} { station: { id, name, address, lat, lng }, distanceMiles, price, updateTime }, or null
+ */
+async function fillUpStation(stop, route, { findStations, fuel, now = Date.now() }) {
+  const { mile, offMiles } = projectMile(route, [stop.lat, stop.lng]);
+  const half = 2 * WEIGHTS.nearFuelMiles + offMiles;
+  const from = Math.max(0, mile - half), to = Math.min(route.totalMiles, mile + half);
+  const [lat, lng] = pointAtMile(route, from);
+  const found = await findStations(sliceRoute(route, from, to), { lat, lng });
+  let best = null;
+  for (const s of found) {
+    const listed = stationPrice(s.fuelPrices, fuel, now), distanceMiles = haversineMiles([stop.lat, stop.lng], [s.lat, s.lng]);
+    if (!listed || !(distanceMiles <= WEIGHTS.nearFuelMiles) || (best && best.distanceMiles <= distanceMiles)) continue;
+    best = { station: { id: s.id, name: s.name, address: s.address, lat: s.lat, lng: s.lng }, distanceMiles, price: listed.price, updateTime: listed.updateTime };
+  }
+  return best;
+}
+
+module.exports = { WEIGHTS, DEFAULT_MINUTES, STOP_FIELDS, findStops, openAt, score, fillUpStation };

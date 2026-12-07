@@ -170,13 +170,15 @@ test('stops: only places reached from 30 minutes before to 30 minutes after the 
   const none = await look(t, fakeGoogle({ timed: [place('late31', 2760, 4.9)] }), { query: 'tacos', at: at2 });
   assert.deepEqual([none.status, none.window], ['none', { from: at2 - 1800e3, to: at2 + 1800e3 }]);
 
-  // An added 20-minute stop, reached 5 minutes into the window: a place past it is later by its minutes and its detour.
-  const extra = Object.fromEntries(RECORD.map(k => [k, r.results[0][k]]));
-  const withStop = await planFullTrip({ ...INPUT, extraStops: [{ ...extra, minutes: 20 }], departure: DEPART }, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime }).fetchImpl });
-  const x = withStop.stops.find(s => s.kind === 'stop'), at3 = atSeconds(x.arriveAfterSeconds + 1200 + 300);
+  // An added 10-minute stop that fills the tank, reached 5 minutes into the window: it lasts the planner's 15 minutes, the
+  // longer of its minutes and a fuel stop's (5.6), so a place past it is later by those and its detour.
+  const extra = { ...Object.fromEntries(RECORD.map(k => [k, r.results[0][k]])), minutes: 10 };
+  const withStop = await planFullTrip({ ...INPUT, extraStops: [extra], departure: DEPART }, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime, fillUpNear: [extra.lat, extra.lng] }).fetchImpl });
+  const x = withStop.stops.find(s => s.kind === 'stop'), at3 = atSeconds(x.arriveAfterSeconds + 900 + 300);
+  assert.equal(x.fillUp.status, 'filled');
   const r3 = await look(withStop, fakeGoogle({ timed: [place('past', 1500, 4.5), place('first', 120, 4.4)] }), { query: 'tacos', at: at3 });
   assert.ok(x.detourSeconds > 0);
-  assert.deepEqual(r3.results.map(p => [p.id, p.arrival]), [['past', r3.windowStart.at + (1500 + 1200 + x.detourSeconds) * 1000], ['first', r3.windowStart.at + 120e3]]);
+  assert.deepEqual(r3.results.map(p => [p.id, p.arrival]), [['past', r3.windowStart.at + (1500 + 900 + x.detourSeconds) * 1000], ['first', r3.windowStart.at + 120e3]]);
 });
 
 test('stops: not on the road before leaving, after arriving or during a stop: say so and ask nothing', async () => {
