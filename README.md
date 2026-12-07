@@ -50,15 +50,15 @@ src/renderer/        The Fuelway UI (Leaflet map, bundled)
   weather.js         Weather on the map: sentence, balloons, tags
   weatherdrive.js    Play the drive
   stops.js           Stops along the way: the Add a stop box, results, add and remove
-test/                112 tests (node:test, no network): 77 logic + 5 conformance + 30 screen tests
+test/                113 tests (node:test, no network): 78 logic + 5 conformance + 30 screen tests
 ```
 
 ## Commands
 
 ```
 npm install          # once: needed for the screen tests and to run/build the app
-npm test             # all 112 tests (screen tests use your installed Google Chrome)
-npm run test:unit    # the 77 logic and 5 conformance tests (no install needed)
+npm test             # all 113 tests (screen tests use your installed Google Chrome)
+npm run test:unit    # the 78 logic and 5 conformance tests (no install needed)
 npm run test:ui      # just the 30 screen tests
 npm run lint         # ESLint
 npm start            # run in development
@@ -68,7 +68,7 @@ npm run dist:win     # build dist/Fuelway-1.0.0-win.zip (copies in the built-in 
 
 ## Tests
 
-- **Logic (75):** route math, price handling, Google request/response formats, retries, the fuel planner, whole trips against a fake Google (fuel, money and time all add up; API-call budget; with the feature switches off, the same plan and no other service asked), map tile sessions, weather forecasts against a fake Weather API (paging, units, call budget, cache, failures), US Weather Service warnings against a fake NWS (which alerts count, when, degrading when they can't be checked), stops along the way against a fake Places search (position at a time, drop rules, added drive time, ranking, call budget), the phone bridge (keys, GPS permissions, weather, stops), and the desktop build's key step.
+- **Logic (78):** route math, price handling, Google request/response formats, retries, the fuel planner, whole trips against a fake Google (fuel, money and time all add up; API-call budget; with the feature switches off, the same plan and no other service asked), map tile sessions, weather forecasts against a fake Weather API (paging, units, call budget, cache, failures), US Weather Service warnings against a fake NWS (which alerts count, when, degrading when they can't be checked), stops along the way against a fake Places search (position at a time, drop rules, added drive time, ranking, call budget), the phone bridge (keys, GPS permissions, weather, stops), and the desktop build's key step.
 - **Screens (30):** the real UI in Chrome with fake data, at desktop and phone sizes: results, errors, first-run Settings, phone-only controls, map retry, re-planning on a feature's request, weather on the trip map (departure picker, sentence and switch button, balloons, bad stretch, stop tags, failures), Play the drive (play, pause, speeds, slider, the car's bubble, stops, fading, switch off), and stops along the way (the Add a stop box, results, each message, adding and removing a stop, its row, balloon and place in Send to phone and the printed sheets).
 - **CI:** GitHub Actions (`.github/workflows/ci.yml`) runs all three groups on every push, pull request and weekly, and reports them to [Testament](https://testament.helcolabs.com) as `core` (unit), `trip` (integration) and `ui` (component).
 - **Live check:** `./check-key.sh` makes real Google calls, one to each of the four APIs (costs a few requests; the Weather API check asks for one hour at one place). Run it before handing out a new build.
@@ -139,7 +139,7 @@ To remove the weather entirely (Play the drive included):
 12. Docs: take the Weather API out of "Get a Google API key", "What it costs", "Built-in key", "Project layout" and "Tests" above, delete this section, and update the test counts here and in `CLAUDE.md`. `docs/weather-api-notes.md`, the `docs/mockup-weather-*.dc.html` mockups and the dev plan are planning records and can stay. Removing tests changes what CI reports to testpulse (see `CLAUDE.md`).
 13. Leftovers that stay on purpose: the `fuelway:planned` view (map and rows), `fuelway:replan` and `fuelway:replan-failed` in `app.js`, `departure` in `trip.js`, and `getFeatures` / `features:get` in the bridges. Stops along the way uses them too. `src/renderer/stops.js` keeps its listeners for `fuelway:weather` and `fuelway:weather-cleared`; with nothing sending them, it uses the trip's departure or the moment the trip was planned.
 
-Removal leaves 82 tests (66 logic and conformance, 16 screen).
+Removal leaves 83 tests (67 logic and conformance, 16 screen).
 
 To remove only Play the drive:
 1. Delete `src/renderer/weatherdrive.js`.
@@ -151,21 +151,21 @@ To remove only Play the drive:
 7. In `test/flags-off.test.js`, delete the `weatherDrive` comment line, `weatherDrive: false,` from `OFF`, the `weatherDrive: 0` check, and ", Play the drive included" from the message.
 8. Optional leftovers (harmless): the `fuelway:weather` and `fuelway:weather-cleared` events `weather.js` sends (Stops along the way still reads them), and Play the drive in this README's Tests line and section.
 
-Removal leaves 104 tests (82 logic and conformance, 22 screen).
+Removal leaves 105 tests (83 logic and conformance, 22 screen).
 
 ## Stops along the way (removable)
 
 After a trip is planned, the **Add a stop** box under the fuel plan asks what you're in the mood for ("tacos") and roughly when. **Find a place on my route** works out where you'll be then and shows up to three places on the road ahead, ranked by rating, number of reviews and added drive time, with "Best pick" on the first; each says when you'd get there, in the place's own local time. **Add to trip** re-plans the trip with that place as a stop (45 minutes): it gets its own row in the plan, a weather balloon and tag, and a place in Send to phone and the printed sheets; its **Remove** button re-plans without it. While it re-plans, the trip stays on screen until the new one is ready; if the re-plan fails, the trip stays as it was and the box says why. Removing a stop you added in the last 30 minutes brings back the trip from before it at once, with no new Google calls. Typing never searches: each press of the button is one Places search (billed as Text Search Enterprise + Atmosphere) and at most one route request. The "Around" times are 11:30 am, 12:30 pm, 1:30 pm and 6:30 pm on each day of the trip, only those while you're on the road, in the start's time zone. They follow the departure chosen above the map, and adding or removing a stop keeps that departure.
 
-Each stop is also a fill-up: Fuelway makes one more gas-station search there and picks the station with a listed price for your fuel nearest the place, within a mile in a straight line. The tank is filled to full there at that price, the rest of the trip is planned from the full tank (later fuel stops can move or drop), and the gallons and cost count in the totals. The stop lasts the longer of its own time and a fuel stop's, not both. With no priced station within a mile, the stop's row says "No gas within a mile of here" and the trip fuels as if there were no fill-up. A stop with `fillUp: false` skips all of this, search included.
+Each stop is also a fill-up: Fuelway makes one more gas-station search there and picks the station with a listed price for your fuel nearest the place, within a mile in a straight line. The tank is filled to full there at that price, the rest of the trip is planned from the full tank (later fuel stops can move or drop), and the gallons and cost count in the totals. The stop lasts the longer of its own time and a fuel stop's, not both. A stop that fills up no more than 15 miles of fuel past the point where the tank would reach your reserve is the fuel stop: Fuelway puts no separate fuel stop just before it, and you arrive a little under the reserve (never past empty; with a reserve under 15 miles, only that far). Farther past, the reserve rule holds as before and a fuel stop comes first. With no priced station within a mile, the stop's row says "No gas within a mile of here" and the trip fuels as if there were no fill-up. A stop with `fillUp: false` skips all of this, search included.
 
-On screen the stop's row says where and for how much, e.g. "Fill up at Shell (0.3 mi) · $3.29/gal · 12.1 gal · $39.81", and the cost at the pump and the purchase line include it. **Skip the fill-up** re-plans the trip without it (the row's button then says **Fill up here**, which turns it back on); like adding and removing, the trip stays on screen while it re-plans, and switching back within 30 minutes is instant. A row with no gas near it has no button, as both ways plan the same trip. The fill-up is part of the stop, not a stop of its own: one marker on the map, one waypoint in Send to phone and one line on the printed sheet, at the place.
+On screen the stop's row says where and for how much, e.g. "Fill up at Shell (0.3 mi) · $3.29/gal · 12.1 gal · $39.81", and the cost at the pump and the purchase line include it. When it arrives under the reserve the row says so, e.g. "arrive with 7.8 gal (23%, just under your reserve)". The FUEL STOPS card counts every place you buy fuel, with "including 1 at a food stop" under the number, and the status line names them, e.g. "Trip ready: 3 fuel stops (1 at Pizza Place).", or "Trip ready: 1 fuel stop (at Pizza Place)." when every fill is at a food stop. "Up to … mi between stops" is the tank's range above the reserve, or the longest stretch between fills when a food stop just past the reserve point makes one longer. The total time's note counts 15 minutes only for the separate fuel stops. **Skip the fill-up** re-plans the trip without it (the row's button then says **Fill up here**, which turns it back on); like adding and removing, the trip stays on screen while it re-plans, and switching back within 30 minutes is instant. A row with no gas near it has no button, as both ways plan the same trip. The fill-up is part of the stop, not a stop of its own: one marker on the map, one waypoint in Send to phone and one line on the printed sheet, at the place.
 
 The switch is `stops` in `src/core/features.js`. Set it to `false` and the box is gone, nothing is searched, and the planner ignores extra stops.
 
 To remove the feature entirely:
 1. Delete `src/core/stops.js`, `src/renderer/stops.js` and `test/stops.test.js`.
-2. In `src/core/trip.js`, delete the `fillUpStation` require line and the fill-up block, from `// Fill up at a food stop (plan 5.6)` through the `}));` that ends `planned`, and change `extraStops: planned` to `extraStops`.
+2. In `src/core/planner.js`, replace the line `const { WEIGHTS } = require('./stops');` with `const WEIGHTS = { reserveGraceMiles: 15 };`. In `src/core/trip.js`, delete the `fillUpStation` require line and the fill-up block, from `// Fill up at a food stop (plan 5.6)` through the `}));` that ends `planned`, and change `extraStops: planned` to `extraStops`.
 3. In `src/main.js`, delete the `findStops` require line and the `stops:find` handler with its comment. In `src/preload.js`, delete the `findStops:` line.
 4. In `mobile/bridge-core.js`, delete `findStops` from `createBridge`'s parameters and the `async findStops(trip, request)` method with its comment. In `mobile/bridge.js`, delete the `findStops` import and `findStops` from the `createBridge` call.
 5. In `src/renderer/index.html`, delete the block marked `Stops along the way` (`#addStop`) and the `stops.js` script tag.
@@ -181,6 +181,6 @@ To remove the feature entirely:
     - in the first test, delete the `// Stops off too` lines;
     - delete everything from `// ---------- stops along the way (row C3)` up to `// ---------- weather on the trip map (row B5)`, the two other tests whose names start with `ui: stops:` before it, and everything from `// ---------- a stop re-plan keeps the trip on screen` to the end of the file.
 12. Docs: take Stops out of "Project layout" and "Tests" above, delete this section, and update the test counts here, in `CLAUDE.md` and in `handoff-testpulse-1.md`. `docs/stops-api-notes.md`, the mockup and the dev plan are planning records and can stay. Removing tests changes what CI reports to testpulse (see `CLAUDE.md`).
-13. Leftovers that stay on purpose: the kept re-plan (`fuelway:replan` keeps the trip on screen, `fuelway:replan-failed`) in `app.js`, the recent-trips cache in `app.js` (it serves any re-plan back to a trip made in the last 30 minutes), the kept forecast in `weather.js`, and `holdReplans` in `test/ui.test.js`'s `open`; extra stops in the planner (`extraStops` in `planner.js` and `trip.js`, still behind the `stops` switch, with the planner's fill-ups at them, the `fillUp` check in `trip.js` and the last leg timed from a fill-up), in `routelink.js` and `timeline.js`; the extra-stop rows in `app.js` (with their fill-up line, and fill-ups counted in the cost and gallons lines); extra stops in `weather.js`, `weatherdrive.js` and `sendtophone.js`; the stops search and the fill-up stations in `test/fake-google.js`. Each does nothing when a trip has no extra stops.
+13. Leftovers that stay on purpose: the kept re-plan (`fuelway:replan` keeps the trip on screen, `fuelway:replan-failed`) in `app.js`, the recent-trips cache in `app.js` (it serves any re-plan back to a trip made in the last 30 minutes), the kept forecast in `weather.js`, and `holdReplans` in `test/ui.test.js`'s `open`; extra stops in the planner (`extraStops` in `planner.js` and `trip.js`, still behind the `stops` switch, with the planner's fill-ups at them, the `fillUp` check in `trip.js` and the last leg timed from a fill-up), in `routelink.js` and `timeline.js`; the extra-stop rows in `app.js` (with their fill-up line and under-the-reserve note, and fill-ups counted in the cost and gallons lines, the FUEL STOPS card, its `#countNote` and the status line); extra stops in `weather.js`, `weatherdrive.js` and `sendtophone.js`; the stops search and the fill-up stations in `test/fake-google.js`. Each does nothing when a trip has no extra stops.
 
-Removal leaves 93 tests (71 logic and conformance, 22 screen).
+Removal leaves 94 tests (72 logic and conformance, 22 screen).
