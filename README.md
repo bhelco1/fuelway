@@ -77,6 +77,8 @@ npm run dist:win     # build dist/Fuelway-1.0.0-win.zip (copies in the built-in 
 
 Put your key, alone on one line, in `fuelway-key.txt` in this folder before building. `npm run dist:mac` and `npm run dist:win` first run `scripts/bundle-key.js` (as `predist:mac` and `predist:win`), which writes the key, without surrounding spaces or blank lines, to `src/bundled-key.txt`; electron-builder then packs it into the app with the rest of `src/`. The script never prints the key. If `fuelway-key.txt` is missing or empty, it warns "fuelway-key.txt is missing or empty: the app will ask for a key in Settings", deletes any `src/bundled-key.txt` left from an earlier build, and the build carries on without a built-in key, for a friend who brings their own. Running `electron-builder` directly skips this step. Both files are git-ignored. A key saved in Settings always takes priority over the built-in one; clearing it in Settings falls back to the built-in key.
 
+Builds keep the built-in key (Bobby, 2026-12-07); friends who want to stop using it follow [docs/get-your-own-key.md](docs/get-your-own-key.md), a step-by-step guide to their own key, and paste it in Settings.
+
 Anyone with a copy of the app can extract a built-in key, and everything it's used for is billed to your account. Restrict the key to Places API (New), Routes API, Map Tiles API and Weather API, and cap usage in the Cloud console.
 
 ## Sharing with friends (Windows)
