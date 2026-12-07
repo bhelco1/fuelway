@@ -56,7 +56,7 @@ const SIX = mountain(6, 0), NINE = mountain(9, 0), NINE_ISO = new Date(NINE).toI
 const STOP_RECORD = ['id', 'name', 'address', 'lat', 'lng', 'minutes', 'driveMeters', 'driveSeconds', 'backMeters', 'backSeconds', 'detourMeters', 'detourSeconds'];
 const record = r => Object.fromEntries(STOP_RECORD.map(k => [k, r[k]])); // the extra-stop record of plan 5.3
 // Built once, on first use (after test.before has planned `sample`).
-let stopsAhead, stopsLunch, withStop, withTwo, restored, stopStatuses, stopsBuilt;
+let stopsAhead, stopsLunch, withStop, withTwo, restored, stopStatuses, twoDays, twoDaysNone, stopsBuilt;
 const stopFixtures = () => (stopsBuilt = stopsBuilt || (async () => {
   const look = (request, fetchImpl = fakeGoogle().fetchImpl) => findStops(sample, request, { apiKey: 'k', fetchImpl, sleep: async () => {} });
   const plan = extraStops => planFullTrip({ ...INPUT, extraStops, departure: NINE_ISO }, { apiKey: 'k', fetchImpl: fakeGoogle().fetchImpl });
@@ -75,6 +75,9 @@ const stopFixtures = () => (stopsBuilt = stopsBuilt || (async () => {
     await look({ query: 'tacos', at: mountain(12, 30), departure: SIX }, empty),
     await look({ query: 'tacos', at: mountain(12, 30), departure: SIX }, fakeGoogle({ failStops: 500 }).fetchImpl),
   ];
+  // About two days on the road; nothing on Tue at 12:30 pm.
+  twoDays = await planFullTrip(INPUT, { apiKey: 'k', fetchImpl: fakeGoogle({ mph: 15 }).fetchImpl });
+  twoDaysNone = await findStops(twoDays, { query: 'tacos', at: Date.parse('2026-12-08T12:30:00-07:00'), departure: SIX }, { apiKey: 'k', fetchImpl: empty, sleep: async () => {} });
 })());
 
 // Opens the UI with a fake window.fuelway. `cfg` controls what the fake returns; calls are recorded in window.__calls.
@@ -435,12 +438,12 @@ test('ui: stops: typing never searches and each press makes one search at a time
       ]);
       // Each card leads with when you'd get there, in the place's own time; one line on a desktop.
       assert.deepEqual(await page.locator('.stopcard-when').allTextContents(), getThere);
-      assert.equal(getThere[0], 'Get there about 1:43 pm', 'searched at 1:30 pm: the drive counts from 1:00 pm, where the search starts, and takes 43 min');
+      assert.equal(getThere[0], 'Get there about 1:20 pm', 'searched at 1:30 pm: the drive counts from 1:00 pm, where the search starts, and takes 20 min');
       assert.equal(await page.locator('.stopcard-line').first().textContent(), `${getThere[0]} · 4.6 stars from 1,840 reviews · adds 4 min · open when you arrive`);
       if (!phone) assert.deepEqual(await page.locator('.stopcard-line').evaluateAll(ls => ls.map(l => Math.round(l.getBoundingClientRect().height / parseFloat(getComputedStyle(l).lineHeight)))), [1, 1, 1], 'one line each');
       assert.equal(await text(page, '#stopWhere'), `Around 1:30 pm you'll be ${stopsAhead.position.near}. Best matches for "tacos" on the road ahead of there:`);
       assert.equal(stopsAhead.position.near, '217 mi past Gas 8');
-      assert.equal(await text(page, '#stopResults .stopfoot'), 'Ranked by rating, number of reviews and added drive time. Nothing behind you is shown.');
+      assert.equal(await text(page, '#stopResults .stopfoot'), 'Places you\'d reach between 1:00 and 2:00 pm, ranked by rating, reviews and added drive time.');
       assert.equal(await page.isVisible('#stopMessage'), false, 'no message with results');
       // Keyboard: on from the button to each card's add button, in order.
       await page.focus('#stopFind');
@@ -461,14 +464,15 @@ test('ui: stops: typing never searches and each press makes one search at a time
 test('ui: stops: an empty box, off-road, nothing found and a failed search each give one plain message and the fuel plan stays; several stops can be added; a failed re-plan, a fresh plan from the form and a failed plan each clear the stops and the results', async () => {
   await stopFixtures();
   const { page, context, errors } = await open({
-    features: STOPS_ON, results: [{ result: sample }, { result: withStop }, { result: withTwo }, { error: 'Route failed' }, { result: sample }, { error: 'Route failed' }],
+    features: STOPS_ON, timezoneId: MT, fixedNow: SIX, results: [{ result: sample }, { result: withStop }, { result: withTwo }, { error: 'Route failed' }, { result: sample }, { error: 'Route failed' }],
     stops: [...stopStatuses.map(result => ({ result })), { error: 'The app could not reach Google.' }, { result: stopsLunch }],
   });
   try {
     await planStops(page);
     assert.deepEqual(stopStatuses.map(r => r.status), ['invalid', 'off-road', 'none', 'error']);
     const messages = [...stopStatuses.map(r => r.message), 'Couldn\'t search for places right now. The app could not reach Google.'];
-    assert.deepEqual(messages.slice(1, 3), ['You\'re not on the road at that time with this departure. Pick another time.', 'Nothing for "tacos" on the next 60 miles of road. Try another word or time.']);
+    messages[2] = 'Nothing for "tacos" between 12:00 and 1:00 pm. Try another time.'; // the screen names the hour in its own clock
+    assert.equal(messages[1], 'You\'re not on the road at that time with this departure. Pick another time.');
     for (const [i, message] of messages.entries()) {
       await page.click('#stopFind');
       await page.waitForFunction(([n, m]) => window.__calls.stops.length === n && document.getElementById('stopMessage').textContent === m, [i + 1, message]);
@@ -489,7 +493,7 @@ test('ui: stops: an empty box, off-road, nothing found and a failed search each 
     const plans = await page.evaluate(() => window.__calls.plan);
     assert.deepEqual(plans.slice(1).map(p => p.extraStops.map(s => s.id)), [['popular'], ['popular', 'edge']]);
     assert.deepEqual(plans[2].extraStops, [record(stopsLunch.results[0]), record(stopsLunch.results[2])], 'the 5.3 record of each');
-    assert.deepEqual((await planOnScreen(page)).nums, ['A', '+', '1', '+', '2', '3', 'B'], 'fuel stops numbered 1 to 3 around the added stops');
+    assert.deepEqual((await planOnScreen(page)).nums, ['A', '+', '+', '1', '2', '3', 'B'], 'both added stops come before the first fuel stop, which is still 1');
     assert.deepEqual(await page.locator('.stop', { has: page.locator('.stopremove') }).locator('h3').allTextContents(), ['Popular Tacos', 'Edge BBQ']);
     assert.equal(await text(page, '#count'), '3');
     assert.equal(await text(page, '#timeNote'), 'Includes 3 × 15 min fuel stops and 2 other stops (1h 30m)');
@@ -510,6 +514,15 @@ test('ui: stops: an empty box, off-road, nothing found and a failed search each 
     assert.equal(await page.isVisible('#addStop'), false, 'no trip, no box');
     assert.deepEqual(errors, [], 'no script errors');
   } finally { await context.close(); }
+  // On a two-day trip the hour carries its weekday, as the "Around" times do.
+  const two = await open({ features: STOPS_ON, timezoneId: MT, fixedNow: SIX, results: [{ result: twoDays }], stops: [{ result: twoDaysNone }] });
+  try {
+    await planStops(two.page);
+    await two.page.selectOption('#stopTime', { label: 'Tue 12:30 pm' }); await two.page.click('#stopFind');
+    await two.page.waitForSelector('#stopMessage:not([hidden])');
+    assert.equal(await text(two.page, '#stopMessage'), 'Nothing for "tacos" between Tue 12:00 and 1:00 pm. Try another time.');
+    assert.deepEqual(two.errors, [], 'no script errors');
+  } finally { await two.context.close(); }
 });
 
 test('ui: stops: adding a place re-plans with it as an extra stop: its own row with Remove, not counted or priced as fuel; Send to phone and the printed sheets include it in trip order; Remove restores the previous plan exactly', async () => {
@@ -534,8 +547,8 @@ test('ui: stops: adding a place re-plans with it as an extra stop: its own row w
       assert.match(await row.locator('.help').textContent(), /^45 min stop · adds 4 min of driving\n1 Main St, Town popular, ID 83702, USA$/);
       assert.equal(await row.locator('.cost').textContent(), '45 minYour stop');
       assert.equal(await row.locator('.pill').count(), 0, 'not priced');
-      assert.equal(await row.locator('.legtime').textContent(), `🕑 ~3h 22m from start · 3h 22m into the trip`);
-      assert.equal(Math.round(stop.arriveAfterSeconds / 60), 202);
+      assert.equal(await row.locator('.legtime').textContent(), `🕑 ~2h 57m from start · 2h 57m into the trip`);
+      assert.equal(Math.round(stop.arriveAfterSeconds / 60), 177);
       assert.equal(await row.locator('.stopremove').getAttribute('aria-label'), 'Remove Popular Tacos');
       assert.equal(await text(page, '#count'), String(fuel.length), 'the stats card counts fuel stops only');
       assert.equal(await text(page, '#total'), '$' + withStop.pumpCost.toFixed(2));
@@ -799,7 +812,7 @@ test('ui: stops: with the weather on, the "Around" times and the search follow t
       assert.match(await text(page, '#wxWhen'), /^LEAVING MON DEC 7 9:00 AM · /);
       const chosen = wxWithStop.candidates.find(c => c.departure === NINE), sp = chosen.points.find(p => p.kind === 'stop');
       const clock = formatTime(NINE + sp.secondsFromStart * 1000, ZONE, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
-      assert.equal(clock, 'Mon 12:21 pm');
+      assert.equal(clock, 'Mon 11:56 am');
       const row = page.locator('.stop', { has: page.locator('.stopremove') });
       assert.equal(await row.locator('.wxclock').textContent(), clock, 'the stop\'s row has its arrival time');
       assert.equal(await row.locator('.wxtag').textContent(), 'Clear · 40°F', 'and its weather tag');

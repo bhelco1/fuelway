@@ -88,6 +88,16 @@
     box.hidden = true;
   }
 
+  // The hour the results are reached in, in the "Around" times' zone and with their weekday when they have one:
+  // "12:00 and 1:00 pm", "11:45 am and 12:45 pm", "Wed 12:00 and 1:00 pm", "Tue 11:45 pm and Wed 12:45 am".
+  function span({ from, to }) {
+    const day = ms => (many ? `${parts(ms, zone).weekday} ` : ''), a = clock(from, zone), b = clock(to, zone);
+    const sameDay = day(from) === day(to), samePart = sameDay && a.slice(-2) === b.slice(-2);
+    return `${day(from)}${samePart ? a.slice(0, -3) : a} and ${sameDay ? '' : day(to)}${b}`;
+  }
+  // Nothing in the hour. A reply could later carry the nearest places outside it; this is where they would be offered.
+  const nothing = r => `Nothing for "${r.query}" between ${span(r.window)}. Try another time.`;
+
   // "near Boise, ID" and "40 mi past Boise, ID" read as they are; "mile 240" becomes "at mile 240".
   const where = near => (/^near |mi past /.test(near) ? near : /^mile /.test(near) ? `at ${near}` : `near ${near}`);
 
@@ -104,10 +114,12 @@
     if (r && r.status === 'off') { reset(); return; }
     clearResults();
     if (!r) { say(`Couldn't search for places right now. ${(res && res.error) || ''}`.trim()); return; }
+    if (r.status === 'none') { say(nothing(r)); return; }
     if (r.status !== 'ok') { say(r.message, r.status === 'off-road'); return; }
     say('');
     answer = { results: r.results, departure: dep };
     $('stopWhere').textContent = `Around ${label} you'll be ${where(r.position.near)}. Best matches for "${r.query}" on the road ahead of there:`;
+    $('stopFoot').textContent = `Places you'd reach between ${span(r.window)}, ranked by rating, reviews and added drive time.`;
     drawCards();
     $('stopResults').hidden = false;
   };

@@ -1,5 +1,5 @@
 'use strict';
-// Stops along the way (plan 5.4): position at a time, the one search ahead of it, drop rules, added drive time, ranking.
+// Stops along the way (plan 5.4): position at a time, the one search over the hour around it, drop rules, added drive time, ranking.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { findStops, score, STOP_FIELDS } = require('../src/core/stops');
@@ -17,9 +17,10 @@ const atSeconds = s => departMs + s * 1000;
 const updateTime = '2026-12-01T00:00:00Z';
 let planned;
 const trip = async () => (planned = planned || await planFullTrip(INPUT, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime }).fetchImpl }));
+const RECORD = ['id', 'name', 'address', 'lat', 'lng', 'minutes', 'driveMeters', 'driveSeconds', 'backMeters', 'backSeconds', 'detourMeters', 'detourSeconds'];
 const look = (t, fake, request, opts = {}) => findStops(t, { departure: DEPART, ...request }, { apiKey: 'k', fetchImpl: fake.fetchImpl, sleep: async () => {}, ...opts });
 // One search and one route request, both from the window's start; the route request and every second leg end at the
-// polyline's end; added drive time = to + back - direct and arrival = leaving the window's start + to, exactly.
+// polyline's end; added drive time = to + back - direct and, with no stop on the way, arrival = leaving the window's start + to.
 function checkLegs(r, fake) {
   assert.equal(fake.calls.stops.length, 1, 'one search');
   assert.equal(fake.calls.route.length, 1, 'one route request');
@@ -69,7 +70,7 @@ test('stops: ranked by Bayesian rating less added time (many-review 4.6 beats fe
   assert.equal(evening.results[0].id, 'closed');
 });
 
-test('stops: one search from 30 minutes before the time to 60 miles past it, and one route request; added drive time = to + back - direct, exactly; each result is the 5.3 record', async () => {
+test('stops: one search from where the driver is 30 minutes before the time to 10 miles past where they are 30 minutes after it, and one route request; added drive time = to + back - direct, exactly; each result is the 5.3 record', async () => {
   const t = await trip(), route = buildRoute(t.points, t.routeMiles * METERS_PER_MILE);
   const fake = fakeGoogle();
   const at = atSeconds(2 * 3600);
@@ -86,8 +87,8 @@ test('stops: one search from 30 minutes before the time to 60 miles past it, and
   assert.deepEqual(r.windowStart, { ...positionAt(t, 5400), secondsFromStart: 5400, at: at - 1800 * 1000, near: r.windowStart.near });
   assert.equal(r.searchedMiles.from, r.windowStart.mile);
   assert.ok(Math.abs(projectMile(route, seg[0]).mile - r.windowStart.mile) < 1, 'the polyline starts at the window\'s start');
-  assert.ok(Math.abs(r.searchedMiles.to - r.position.mile - 60) < 1e-9, '60 miles past the position at the asked time');
-  assert.ok(Math.abs(projectMile(route, end).mile - r.searchedMiles.to) < 1, 'the polyline ends 60 miles on');
+  assert.ok(Math.abs(r.searchedMiles.to - positionAt(t, 9000).mile - 10) < 1e-9, '10 miles past the position 30 minutes after the asked time');
+  assert.ok(Math.abs(projectMile(route, end).mile - r.searchedMiles.to) < 1, 'the polyline ends there');
   assert.ok(Math.abs(r.position.secondsFromStart - 7200) < 1e-9);
   assert.match(fake.calls.urls[1], /computeRoutes/);
   assert.ok(r.results.every(p => p.minutes === 20));
@@ -95,10 +96,14 @@ test('stops: one search from 30 minutes before the time to 60 miles past it, and
   assert.deepEqual(Object.keys(r.results[0]).slice(0, 12), ['id', 'name', 'address', 'lat', 'lng', 'minutes', 'driveMeters', 'driveSeconds', 'backMeters', 'backSeconds', 'detourMeters', 'detourSeconds']);
   assert.equal((await look(t, fakeGoogle(), { query: 'tacos', at })).results[0].minutes, 45, 'a stop is 45 minutes unless said');
 
-  // Near the end the search stops at the route's end, and the route request goes there too.
+  // Stopped at a fuel stop 30 minutes after the asked time: the search ends 10 miles past the stop.
+  const fuel = t.stops[0], held = fakeGoogle();
+  const hr = await look(t, held, { query: 'tacos', at: atSeconds(fuel.arriveAfterSeconds - 1500) });
+  assert.equal(hr.searchedMiles.to, fuel.mile + 10);
+  checkLegs(hr, held);
+  // Arriving within 30 minutes of the asked time, the search stops at the route's end, and the route request goes there too.
   const late = fakeGoogle();
   const lr = await look(t, late, { query: 'coffee', at: atSeconds(t.totalSeconds - 120) });
-  assert.ok(lr.position.mile > t.routeMiles - 60, 'fewer than 60 miles to go');
   assert.equal(lr.searchedMiles.to, route.totalMiles);
   const lateEnd = decode(late.calls.stops[0].body.searchAlongRouteParameters.polyline.encodedPolyline).at(-1);
   assert.deepEqual(lateEnd, t.points.at(-1));
@@ -124,6 +129,7 @@ test('stops: the window starts 30 minutes earlier: a place there is found and on
   // 20 minutes after leaving: 30 minutes before that is before departure, so the window starts at the start, at departure.
   const soon = fakeGoogle(), rs = await look(t, soon, { query: 'tacos', at: atSeconds(1200) });
   assert.deepEqual(rs.windowStart, { lat: t.points[0][0], lng: t.points[0][1], mile: 0, secondsFromStart: 0, at: departMs, near: rs.windowStart.near });
+  assert.deepEqual(rs.window, { from: departMs, to: atSeconds(1200 + 1800) }, 'the hour starts at departure');
   assert.deepEqual(decode(soon.calls.stops[0].body.searchAlongRouteParameters.polyline.encodedPolyline)[0], t.points[0]);
   checkLegs(rs, soon);
 
@@ -136,6 +142,41 @@ test('stops: the window starts 30 minutes earlier: a place there is found and on
   assert.ok(Math.abs(rt.windowStart.secondsFromStart - (s.arriveAfterSeconds + t.stopMinutes * 60)) < 1e-6, 'leaves the stop');
   assert.equal(rt.windowStart.at, departMs + rt.windowStart.secondsFromStart * 1000);
   checkLegs(rt, stopped);
+});
+
+test('stops: only places reached from 30 minutes before to 30 minutes after the asked time, both ends kept; the arrival counts the fuel and added stops on the way (#46)', async () => {
+  const t = await trip();
+  const place = (id, after, rating) => ({ id, name: id, after, rating, n: 500, extra: 60, hours: null });
+  // On the road, no stop in the hour: kept at 25 minutes before and after; one 45 minutes after is beyond the search.
+  const at = atSeconds(2 * 3600), fake = fakeGoogle({ timed: [place('late45', 4500, 4.9), place('early25', 300, 4.6), place('late25', 3300, 4.5)] });
+  const r = await look(t, fake, { query: 'tacos', at });
+  checkLegs(r, fake);
+  assert.deepEqual(r.results.map(p => [p.id, (p.arrival - at) / 60e3]), [['early25', -25], ['late25', 25]]);
+  assert.deepEqual(r.window, { from: at - 1800e3, to: at + 1800e3 });
+  assert.ok(!fake.calls.stops[0].reply.places.some(q => q.id === 'late45'), 'the search no longer reaches 45 minutes on');
+
+  // 5 minutes after leaving the first fuel stop, so the window starts before it: a place past the station (by where it lies
+  // on the route, as the planner orders stops) is reached 15 minutes later than Google's drive time says; one before it is
+  // not, though the timeline has the driver past the station by then: in the fake, Google reaches it 38 minutes into the
+  // window, not the timeline's 10 (#32).
+  // 30 minutes after the asked time is kept, 31 is not.
+  const fuel = t.stops[0], at2 = atSeconds(fuel.arriveAfterSeconds + t.stopMinutes * 60 + 300);
+  const fuelled = fakeGoogle({ timed: [place('late31', 2760, 4.9), place('late30', 2700, 4.7), place('past', 2460, 4.6), place('before', 1500, 4.5)] });
+  const r2 = await look(t, fuelled, { query: 'tacos', at: at2 });
+  assert.equal(r2.windowStart.at, at2 - 1800e3);
+  assert.ok(fuelled.calls.stops[0].reply.places.some(q => q.id === 'late31'), 'Google returns it');
+  assert.deepEqual(r2.results.map(p => [p.id, (p.arrival - at2) / 60e3]), [['late30', 30], ['past', 26], ['before', -5]]);
+  assert.deepEqual([fuelled.calls.stops.length, fuelled.calls.route.length, fuelled.calls.urls.length], [1, 1, 2], 'one search, one route request');
+  const none = await look(t, fakeGoogle({ timed: [place('late31', 2760, 4.9)] }), { query: 'tacos', at: at2 });
+  assert.deepEqual([none.status, none.window], ['none', { from: at2 - 1800e3, to: at2 + 1800e3 }]);
+
+  // An added 20-minute stop, reached 5 minutes into the window: a place past it is later by its minutes and its detour.
+  const extra = Object.fromEntries(RECORD.map(k => [k, r.results[0][k]]));
+  const withStop = await planFullTrip({ ...INPUT, extraStops: [{ ...extra, minutes: 20 }], departure: DEPART }, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime }).fetchImpl });
+  const x = withStop.stops.find(s => s.kind === 'stop'), at3 = atSeconds(x.arriveAfterSeconds + 1200 + 300);
+  const r3 = await look(withStop, fakeGoogle({ timed: [place('past', 1500, 4.5), place('first', 120, 4.4)] }), { query: 'tacos', at: at3 });
+  assert.ok(x.detourSeconds > 0);
+  assert.deepEqual(r3.results.map(p => [p.id, p.arrival]), [['past', r3.windowStart.at + (1500 + 1200 + x.detourSeconds) * 1000], ['first', r3.windowStart.at + 120e3]]);
 });
 
 test('stops: not on the road before leaving, after arriving or during a stop: say so and ask nothing', async () => {
@@ -178,7 +219,7 @@ test('stops: a failed search or route request gives a plain message, never a thr
   const empty = { calls: [], fetchImpl: async url => { empty.calls.push(url); return jsonResponse(200, {}); } };
   const none = await look(t, empty, { query: 'sushi', at });
   assert.equal(none.status, 'none');
-  assert.equal(none.message, 'Nothing for "sushi" on the next 60 miles of road. Try another word or time.');
+  assert.deepEqual([none.message, none.query, none.window], ['Nothing for "sushi" within 30 minutes of that time. Try another time.', 'sushi', { from: at - 1800e3, to: at + 1800e3 }]);
   assert.equal(empty.calls.length, 1, 'no route request when nothing was found');
 
   const fake = fakeGoogle();
