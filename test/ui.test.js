@@ -122,7 +122,7 @@ async function open(cfg, viewport = DESKTOP) {
     };
     if (c.phone) { delete window.fuelway.copyText; window.fuelway.canPrint = false; window.fuelway.getLocation = async () => ({ ok: true, lat: 40.25, lng: -111.65 }); }
   }, cfg);
-  if (cfg.clock) await page.clock.install(); // Play the drive: time flows on its own until a test pauses it and steps it with runFor
+  if (cfg.clock) await page.clock.install(cfg.clock === true ? undefined : { time: cfg.clock }); // Play the drive: time flows on its own until a test pauses it and steps it with runFor
   if (cfg.fixedNow) await page.clock.setFixedTime(cfg.fixedNow); // Stops: the moment a trip is planned, its departure when weather is off
   await page.goto(PAGE);
   return { page, context, errors };
@@ -367,11 +367,11 @@ test('ui: fuelway:replan re-plans the last trip with the extra detail, and does 
     const first = await page.evaluate(() => window.__calls.plan);
     assert.equal(first.length, 1, 'a replan before any trip asks for nothing');
     assert.equal('departure' in first[0], false);
-    await page.evaluate(d => document.dispatchEvent(new CustomEvent('fuelway:replan', { detail: { departure: d } })), departure);
+    await page.evaluate(d => document.dispatchEvent(new CustomEvent('fuelway:replan', { detail: { departure: d, stopMinutes: 30 } })), departure);
     await page.waitForFunction(() => document.getElementById('count').textContent === '0');
     const calls = await page.evaluate(() => window.__calls.plan);
     assert.equal(calls.length, 2);
-    assert.deepEqual(calls[1], { ...calls[0], departure }, 'same inputs plus the departure');
+    assert.deepEqual(calls[1], { ...calls[0], departure, stopMinutes: 30 }, 'same inputs plus the extra detail');
     assert.equal(await page.locator('.stop').count(), 2, 're-rendered with the new result');
     assert.match(await text(page, '#status'), /Trip ready: 0 fuel stops/);
     assert.equal(await page.evaluate(() => window.__planned), 2, 'fuelway:planned fires for the re-plan too');
@@ -566,8 +566,8 @@ test('ui: stops: adding a place re-plans with it as an extra stop: its own row w
 
       // Remove: the trip as it was before the stop, on every count.
       if (phone) await row.locator('.stopremove').click(); else { await row.locator('.stopremove').focus(); await page.keyboard.press('Enter'); }
-      await page.waitForFunction(() => window.__calls.plan.length === 3 && !document.querySelector('.stopremove') && document.querySelectorAll('.stopcard').length === 3);
-      assert.deepEqual((await page.evaluate(() => window.__calls.plan))[2], { ...plans[0], extraStops: [], departure: NINE_ISO });
+      await page.waitForFunction(() => window.__calls.plan.length === 2 && !document.querySelector('.stopremove') && document.querySelectorAll('.stopcard').length === 3);
+      assert.equal((await page.evaluate(() => window.__calls.plan)).length, 2, 'the trip from before the stop comes back with no new planTrip call');
       assert.deepEqual(await planOnScreen(page), before, 'removing the stop restores the previous plan exactly');
       assert.deepEqual((await cards(page)).map(c => c.button), ['Add to trip', 'Add to trip', 'Add to trip']);
       assert.equal(await active(page), 'stopadd', 'the keyboard lands on the card it came from');
@@ -1095,7 +1095,8 @@ test('ui: stops: while a stop is added or removed the trip stays on screen, noth
   const wxWithStop = await weatherOver(withStop, { weather: STORMY }, { twoZones: true });
   for (const [viewport, phone] of [[DESKTOP, false], [PHONE, true]]) {
     const { page, context, errors } = await open({
-      phone, features: DRIVE_ON, holdReplans: true, stops: [{ result: stopsLunch }],
+      // The page's clock starts 35 minutes early, so the two half-hour jumps below leave the prices "updated under an hour ago".
+      phone, features: DRIVE_ON, holdReplans: true, clock: Date.now() - 35 * 60000, stops: [{ result: stopsLunch }],
       results: [{ result: sample }, { result: withStop }, { result: restored }, { result: withStop }, { result: restored }, { error: 'Route failed' }],
       weather: [{ result: wxStormy }, { result: wxWithStop }, { result: wxStormy }, { result: wxWithStop }, { result: wxStormy }],
     }, viewport);
@@ -1159,12 +1160,15 @@ test('ui: stops: while a stop is added or removed the trip stays on screen, noth
       assert.equal((await page.evaluate(() => window.__calls.plan)).length, 2, 'one re-plan for the add');
 
       // Remove it from its row, then (after adding it again) from the card.
+      // Half an hour on, the trip from before the stop is too old to reuse, so each removal here really re-plans.
       const rowRemove = '.stop .stopremove';
+      await page.clock.fastForward('31:00');
       await whilePending(() => page.click(rowRemove), rowRemove, withRow, rowRemove, 'removing from the row');
       await afterwards('removing from the row', sample.stops.length + 2, withRow, null); // the row went: focus goes to the card, in view
       assert.deepEqual(await tripOnScreen(page), plain, 'the trip is the one before the stop');
       const again = await whilePending(() => page.click(bestButton), bestButton, plain, bestButton, 'adding again');
       await afterwards('adding again', sample.stops.length + 3, plain, again);
+      await page.clock.fastForward('31:00');
       const toggled = await whilePending(() => page.click(bestButton), `${bestButton}, ${rowRemove}`, withRow, bestButton, 'removing from the card');
       await afterwards('removing from the card', sample.stops.length + 2, withRow, toggled);
       assert.deepEqual(await tripOnScreen(page), plain, 'the trip is the one before the stop');
@@ -1180,6 +1184,72 @@ test('ui: stops: while a stop is added or removed the trip stays on screen, noth
       assert.equal(await page.locator('[aria-busy="true"]').count(), 0);
       assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.matches('.stopcard.best .stopadd')), true, 'the keyboard is on the card\'s button');
       assert.equal((await page.evaluate(() => window.__calls.plan)).length, 6, 'one plan, then one re-plan per press');
+      assert.deepEqual(errors, [], 'no script errors');
+    } finally { await context.close(); }
+  }
+});
+
+test('ui: stops: removing the stop just added brings back the trip from before it at once, with no planTrip call and nothing busy, at the departure on screen; not after 30 minutes, nor for another input or a new plan', async () => {
+  await stopFixtures();
+  for (const [viewport, phone] of [[DESKTOP, false], [PHONE, true]]) {
+    const { page, context, errors } = await open({
+      phone, features: STOPS_ON, timezoneId: MT, clock: true, stops: [{ result: stopsLunch }],
+      results: [{ result: sample }, { result: withStop }, { result: withTwo }, { result: withStop }, { result: restored }, { result: sample }, { result: sample }, { result: sample }],
+    }, viewport);
+    try {
+      await page.evaluate(() => {
+        window.__trips = []; window.__asked = []; window.__seen = [];
+        document.addEventListener('fuelway:planned', e => window.__trips.push(e.detail));
+        document.addEventListener('fuelway:replan', e => window.__asked.push(e.detail.departure));
+        // Everything that ever shows, even for a moment: busy marks, button words and status lines.
+        new MutationObserver(ms => ms.forEach(m => {
+          const t = m.target.nodeType === 1 ? m.target : m.target.parentElement;
+          if (t.getAttribute('aria-busy') === 'true') window.__seen.push('aria-busy');
+          if (/Adding…|Removing…|Updating your trip…/.test(t.textContent)) window.__seen.push(t.textContent);
+        })).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['aria-busy'] });
+      });
+      const planCalls = () => page.evaluate(() => window.__calls.plan.length);
+      await planStops(page);
+      const before = await planOnScreen(page);
+      await page.fill('#stopQuery', 'tacos'); await page.click('#stopFind'); await page.waitForSelector('#stopResults:not([hidden])');
+      const press = name => page.locator('.stopcard', { hasText: name }).locator('.stopadd').click();
+      await press('Popular Tacos'); await page.waitForSelector('.stopremove');
+      const withRow = await planOnScreen(page);
+      assert.equal(await planCalls(), 2);
+
+      // Remove it: the trip from before, drawn at once (by the time the click returns), with no request and no busy state.
+      await page.evaluate(() => { window.__seen = []; });
+      await press('Popular Tacos');
+      assert.equal(await page.locator('.stopremove').count(), 0, 'gone as soon as it is pressed');
+      await page.waitForFunction(() => document.activeElement && document.activeElement.matches('.stopcard.best .stopadd'));
+      assert.equal(await planCalls(), 2, 'add then remove: one planTrip call in all');
+      assert.deepEqual(await planOnScreen(page), before, 'the trip from before the stop, exactly');
+      assert.deepEqual(await page.evaluate(() => window.__seen), [], 'nothing busy, no "Updating your trip…"');
+      const [asked, shown] = await page.evaluate(() => [window.__asked.at(-1), window.__trips.at(-1).departure]);
+      assert.ok(asked && !('departure' in sample), 'the trip from the form had no departure');
+      assert.equal(shown, asked, 'the trip brought back has the departure on screen now');
+      // Adding it back is the trip just made with it: also at once.
+      await press('Popular Tacos'); await page.waitForSelector('.stopremove');
+      assert.equal(await planCalls(), 2);
+      assert.deepEqual(await planOnScreen(page), withRow);
+
+      // Another stop set is another trip: it re-plans.
+      await press('Edge BBQ'); await page.waitForFunction(() => document.querySelectorAll('.stopremove').length === 2);
+      assert.equal(await planCalls(), 3, 'a different set of stops re-plans');
+      // Half an hour on, prices may have moved: removing re-plans, back to the trip with one stop, then none.
+      await page.clock.fastForward('31:00');
+      await press('Edge BBQ'); await page.waitForFunction(() => window.__calls.plan.length === 4 && document.querySelectorAll('.stopremove').length === 1);
+      await press('Popular Tacos'); await page.waitForFunction(() => window.__calls.plan.length === 5 && !document.querySelector('.stopremove'));
+      assert.deepEqual(await planOnScreen(page), before);
+      // Another fuel type is another trip, even with everything else the same.
+      await page.evaluate(() => document.dispatchEvent(new CustomEvent('fuelway:replan', { detail: { fuel: 'premium' } })));
+      await page.waitForFunction(() => window.__calls.plan.length === 6);
+      assert.equal((await page.evaluate(() => window.__calls.plan))[5].fuel, 'premium');
+      // A plan from the form starts afresh: the premium trip just made is not reused after it.
+      await page.click('#submit'); await page.waitForFunction(() => window.__calls.plan.length === 7);
+      await page.waitForSelector('#addStop:not([hidden])');
+      await page.evaluate(() => document.dispatchEvent(new CustomEvent('fuelway:replan', { detail: { fuel: 'premium', extraStops: [] } })));
+      await page.waitForFunction(() => window.__calls.plan.length === 8);
       assert.deepEqual(errors, [], 'no script errors');
     } finally { await context.close(); }
   }

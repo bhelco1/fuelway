@@ -58,7 +58,7 @@ $('settingsForm').onsubmit = async e => {
   try { res = await api.setKey($('apiKey').value); }
   catch (err) { res = { ok: false, error: (err && err.message) || 'Could not save the key.' }; }
   finally { btn.disabled = false; }
-  if (res.ok) { await refreshSettings(); $('settings').hidden = true; if (tiles) { tiles.remove(); tiles = null; } loadTiles(); say('Key saved. You\'re ready to plan.'); }
+  if (res.ok) { recent.clear(); await refreshSettings(); $('settings').hidden = true; if (tiles) { tiles.remove(); tiles = null; } loadTiles(); say('Key saved. You\'re ready to plan.'); }
   else $('keyState').textContent = res.error;
 };
 
@@ -70,6 +70,7 @@ function clearResults() {
   $('gallons').textContent = "Using each station's price";
   $('stops').replaceChildren(); $('purchase').textContent = '';
   if (layer) layer.clearLayers();
+  recent.clear();
   document.dispatchEvent(new CustomEvent('fuelway:cleared'));
 }
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
@@ -162,9 +163,50 @@ $('planner').onsubmit = async e => {
   await plan(input);
 };
 let lastPlanned = null; // inputs of the trip on screen, for fuelway:replan
-// A fresh plan clears the screen first. A re-plan (keep) leaves the trip on screen until the new one is ready and swaps it
-// in at once, so nothing goes blank; if it fails the old trip stays and 'fuelway:replan-failed' tells the feature that asked.
+
+// Recent trips by their planner input, so a re-plan back to one of them (removing the stop just added) shows it at once,
+// with no new (billed) Google calls. Up to 5, each for 30 minutes (prices move); emptied by a plan from the form and a key
+// change. The departure is not part of the key: the planner only copies it onto the trip (trip.js), so a hit gets the
+// departure asked for now. No extra stops and an empty list plan the same trip.
+const RECENT = 5, RECENT_MS = 30 * 60 * 1000;
+const recent = new Map();
+const recentKey = input => JSON.stringify(Object.entries({ ...input, extraStops: input.extraStops || [] })
+  .filter(([k]) => k !== 'departure').sort(([a], [b]) => (a < b ? -1 : 1)));
+function remember(input, trip) {
+  const key = recentKey(input);
+  recent.delete(key);
+  recent.set(key, { trip, at: Date.now() });
+  if (recent.size > RECENT) recent.delete(recent.keys().next().value);
+}
+function recall(input) {
+  const hit = recent.get(recentKey(input));
+  if (!hit || Date.now() - hit.at > RECENT_MS) return null;
+  const trip = { ...hit.trip };
+  delete trip.departure;
+  return typeof input.departure === 'string' && Number.isFinite(Date.parse(input.departure)) ? { ...trip, departure: input.departure } : trip;
+}
+
+// Shows a planned trip and tells the feature files. keep: it replaces a trip still on screen, in this same task.
+function show(trip, input, keep) {
+  if (keep) { $('stops').replaceChildren(); $('purchase').textContent = ''; if (layer) layer.clearLayers(); }
+  const rows = render(trip, input);
+  lastPlanned = input;
+  // detail is the trip; view is what feature files may draw on: the Leaflet map (in their own layer group) and the stop rows.
+  // replan is true when the trip replaces one still on screen (no fuelway:cleared came before it).
+  const planned = new CustomEvent('fuelway:planned', { detail: trip });
+  planned.view = { map, rows };
+  planned.replan = keep;
+  document.dispatchEvent(planned);
+  const fuelCount = trip.stops.filter(s => s.kind !== 'stop').length;
+  say(`Trip ready: ${fuelCount} fuel stop${fuelCount === 1 ? '' : 's'}.`);
+}
+
+// A fresh plan clears the screen first. A re-plan (keep) shows a recent trip with the same input at once; otherwise it leaves
+// the trip on screen until the new one is ready and swaps it in, so nothing goes blank; if it fails the old trip stays and
+// 'fuelway:replan-failed' tells the feature that asked.
 async function plan(input, { keep = false } = {}) {
+  const known = keep && recall(input);
+  if (known) { show(known, input, true); return; }
   if (!keep) lastPlanned = null;
   const controls = $('planner').querySelectorAll('input,select,button');
   const was = { text: $('status').textContent, error: $('status').className === 'error' };
@@ -175,17 +217,8 @@ async function plan(input, { keep = false } = {}) {
     loadTiles(); // retry the map if it failed earlier (e.g. an API was just enabled)
     const res = await api.planTrip(input);
     if (!res.ok) throw new Error(res.error);
-    if (keep) { $('stops').replaceChildren(); $('purchase').textContent = ''; if (layer) layer.clearLayers(); }
-    const rows = render(res.result, input);
-    lastPlanned = input;
-    // detail is the trip; view is what feature files may draw on: the Leaflet map (in their own layer group) and the stop rows.
-    // replan is true when the trip replaces one still on screen (no fuelway:cleared came before it).
-    const planned = new CustomEvent('fuelway:planned', { detail: res.result });
-    planned.view = { map, rows };
-    planned.replan = keep;
-    document.dispatchEvent(planned);
-    const fuelCount = res.result.stops.filter(s => s.kind !== 'stop').length;
-    say(`Trip ready: ${fuelCount} fuel stop${fuelCount === 1 ? '' : 's'}.`);
+    remember(input, res.result);
+    show(res.result, input, keep);
   } catch (err) {
     const error = (err && err.message) || 'Something went wrong. Please try again.';
     if (!keep) { $('maplabel').textContent = 'No fuel plan yet'; say(error, true); return; }
