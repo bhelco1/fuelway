@@ -162,28 +162,39 @@ $('planner').onsubmit = async e => {
   await plan(input);
 };
 let lastPlanned = null; // inputs of the trip on screen, for fuelway:replan
-async function plan(input) {
-  lastPlanned = null;
+// A fresh plan clears the screen first. A re-plan (keep) leaves the trip on screen until the new one is ready and swaps it
+// in at once, so nothing goes blank; if it fails the old trip stays and 'fuelway:replan-failed' tells the feature that asked.
+async function plan(input, { keep = false } = {}) {
+  if (!keep) lastPlanned = null;
   const controls = $('planner').querySelectorAll('input,select,button');
-  controls.forEach(c => c.disabled = true); clearResults(); $('maplabel').textContent = 'Planning your route…';
+  const was = { text: $('status').textContent, error: $('status').className === 'error' };
+  controls.forEach(c => c.disabled = true);
+  if (keep) say('Updating your trip…');
+  else { clearResults(); $('maplabel').textContent = 'Planning your route…'; }
   try {
     loadTiles(); // retry the map if it failed earlier (e.g. an API was just enabled)
     const res = await api.planTrip(input);
-    if (!res.ok) { $('maplabel').textContent = 'No fuel plan yet'; say(res.error, true); return; }
+    if (!res.ok) throw new Error(res.error);
+    if (keep) { $('stops').replaceChildren(); $('purchase').textContent = ''; if (layer) layer.clearLayers(); }
     const rows = render(res.result, input);
     lastPlanned = input;
     // detail is the trip; view is what feature files may draw on: the Leaflet map (in their own layer group) and the stop rows.
+    // replan is true when the trip replaces one still on screen (no fuelway:cleared came before it).
     const planned = new CustomEvent('fuelway:planned', { detail: res.result });
     planned.view = { map, rows };
+    planned.replan = keep;
     document.dispatchEvent(planned);
     const fuelCount = res.result.stops.filter(s => s.kind !== 'stop').length;
     say(`Trip ready: ${fuelCount} fuel stop${fuelCount === 1 ? '' : 's'}.`);
   } catch (err) {
-    say(err.message || 'Something went wrong. Please try again.', true);
+    const error = (err && err.message) || 'Something went wrong. Please try again.';
+    if (!keep) { $('maplabel').textContent = 'No fuel plan yet'; say(error, true); return; }
+    say(was.text, was.error);
+    document.dispatchEvent(new CustomEvent('fuelway:replan-failed', { detail: { error } }));
   } finally { controls.forEach(c => c.disabled = false); }
 }
 // Feature files ask for a re-plan of the trip on screen with extra inputs, e.g. { departure }.
-document.addEventListener('fuelway:replan', e => { if (lastPlanned) plan({ ...lastPlanned, ...e.detail }); });
+document.addEventListener('fuelway:replan', e => { if (lastPlanned) plan({ ...lastPlanned, ...e.detail }, { keep: true }); });
 $('print').onclick = () => window.print();
 if (api.canPrint === false) $('print').hidden = true;
 

@@ -4,7 +4,8 @@
 // results; "Add to trip" re-plans the trip with that place as an extra stop, and the stop's row in the plan gets a
 // "Remove" button that re-plans without it.
 // Self-contained like sendtophone.js: it listens to app.js's 'fuelway:planned' (the trip, plus event.view with the stop rows)
-// and 'fuelway:cleared', asks for re-plans with 'fuelway:replan' (detail: { extraStops, departure }), and reads the
+// and 'fuelway:cleared', asks for re-plans with 'fuelway:replan' (detail: { extraStops, departure }) and hears of a failed
+// one from 'fuelway:replan-failed' (detail: { error }), and reads the
 // departure the driver chose from weather.js's 'fuelway:weather' (detail.chosen.departure, and the start's time zone in
 // detail.chosen.points[0].timeZone). With weather off it uses the trip's departure, or else the moment the trip was planned.
 // A stop re-plan carries that departure, so the weather picker keeps the driver's choice (weather.js honours trip.departure).
@@ -133,24 +134,31 @@
   }
 
   // ---------- add and remove: a re-plan with the new list of extra stops, at the departure on screen ----------
-  function replan(list, focus) {
+  // While the re-plan runs, the trip stays on screen (app.js swaps it when ready); the pressed card and the stop's row say so,
+  // and their buttons take no second press.
+  function replan(list, focus, adding) {
     if (!trip || pending) return;
-    pending = { list, focus };
+    pending = { list, focus, adding };
+    document.querySelectorAll('.stopadd, .stopremove').forEach(b => {
+      if (b.dataset.id !== focus) return;
+      b.disabled = true; b.textContent = adding ? 'Adding…' : 'Removing…';
+      b.closest('.stopcard, .stop').setAttribute('aria-busy', 'true');
+    });
     const extraStops = list.map(s => Object.fromEntries(RECORD.map(k => [k, s[k]])));
     document.dispatchEvent(new CustomEvent('fuelway:replan', { detail: { extraStops, departure: new Date(departure()).toISOString() } }));
   }
   function add(p) {
     if (added.size >= MAX_STOPS) { say(`A trip can have at most ${MAX_STOPS} added stops.`); return; }
-    replan([...added.values(), p], p.id);
+    replan([...added.values(), p], p.id, true);
   }
-  function remove(id) { replan([...added.values()].filter(s => s.id !== id), id); }
+  function remove(id) { replan([...added.values()].filter(s => s.id !== id), id, false); }
 
   function addRemoveButtons() {
     for (const row of view.rows || []) {
       if (row.kind !== 'stop' || !row.el) continue;
       const s = added.get(row.id);
       const b = el('button', 'stopremove', 'Remove');
-      b.type = 'button'; b.setAttribute('aria-label', `Remove ${s ? s.name : 'this stop'}`);
+      b.type = 'button'; b.dataset.id = row.id; b.setAttribute('aria-label', `Remove ${s ? s.name : 'this stop'}`);
       b.onclick = () => remove(row.id);
       row.el.append(b);
     }
@@ -159,8 +167,22 @@
   // ---------- events ----------
   // A plan from the form is a fresh trip: its stops and results go, even if one of this file's re-plans had failed.
   document.addEventListener('submit', e => { if (e.target && e.target.id === 'planner') pending = null; }, true);
-  // Every plan starts with a clear. During this file's own re-plan the box only hides; otherwise everything goes.
-  document.addEventListener('fuelway:cleared', () => { if (pending) box.hidden = true; else reset(); });
+  // A fresh plan starts with a clear: everything goes. This file's own re-plans keep the trip on screen, with no clear.
+  document.addEventListener('fuelway:cleared', reset);
+  // A re-plan that failed leaves the trip as it was: the buttons come back and one message says why.
+  document.addEventListener('fuelway:replan-failed', e => {
+    const mine = pending;
+    if (!mine) return;
+    pending = null;
+    document.querySelectorAll('[aria-busy="true"]').forEach(x => x.removeAttribute('aria-busy'));
+    document.querySelectorAll('.stopremove').forEach(b => { b.disabled = false; b.textContent = 'Remove'; });
+    if (answer) drawCards();
+    const p = (answer && answer.results.find(r => r.id === mine.focus)) || added.get(mine.focus);
+    const name = p ? p.name : 'the stop';
+    say(`Couldn't ${mine.adding ? `add ${name} to` : `remove ${name} from`} your trip. ${(e.detail && e.detail.error) || ''}`.trim());
+    const card = [...$('stopCards').querySelectorAll('.stopadd')].find(b => b.dataset.id === mine.focus);
+    (card || $('stopQuery')).focus();
+  });
   document.addEventListener('fuelway:planned', async e => {
     const mine = pending;
     pending = null;
