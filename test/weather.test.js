@@ -7,8 +7,9 @@ const { fetchForecast, weatherFor, createForecastCache } = require('../src/core/
 const { planFullTrip } = require('../src/core/trip');
 const { buildTimeline } = require('../src/core/timeline');
 const { createBridge } = require('../mobile/bridge-core');
-const { INPUT, fakeGoogle } = require('./fake-google');
+const { INPUT, PTS, fakeGoogle } = require('./fake-google');
 const { fakeWeather, pagesAt, nwsAlert } = require('./fake-weather');
+const { jsonResponse } = require('./helpers');
 
 const HOUR = 3600000, MIN = 60000;
 // Mon 7 Dec 2026, 5:20 am in Denver (MST, UTC-7). The last candidate departure is Fri 11 Dec, 6 pm MST = 12 Dec 01:00 UTC.
@@ -68,22 +69,55 @@ test('weather: call budget: ≤ 30 points, one chain per point, ≤ 6 at a time,
   assert.equal(result.candidates.length, 25, 'one fetch serves all 25 candidate departures (5:20 am: all of today is ahead)');
 
   // The start goes first: its zone fixes the last candidate. Before that is known, it asks for the most the start can
-  // need: 4 days + 18 h from local midnight, plus the hour holding that instant = 115 hours.
+  // need: 4 days + 18 h from local midnight, plus the hour holding that instant = 115 hours, asked as its 5 whole pages.
   const chains = locations(fake.calls);
   assert.ok(chains.length <= points.length);
   assert.equal(chains[0], `${START.lat},${START.lng}`);
   const startPages = pagesAt(fake.calls, START);
   assert.deepEqual(startPages.map(p => p.page), [0, 1, 2, 3, 4]);
-  assert.ok(startPages.every(p => p.hours === 115));
-  // Every other point: the hours from the start of this hour that reach the last departure plus the whole trip.
-  const hours = Math.floor((LAST_DEPARTURE + trip.totalSeconds * 1000 - Date.parse('2026-12-07T12:00:00Z')) / HOUR) + 1;
-  assert.equal(hours, 122);
+  assert.ok(startPages.every(p => p.hours === 120));
+  // Every other point: the hours from the start of this hour that reach the last departure plus the whole trip, as whole pages.
+  assert.equal(Math.floor((LAST_DEPARTURE + trip.totalSeconds * 1000 - Date.parse('2026-12-07T12:00:00Z')) / HOUR) + 1, 122);
+  const hours = 144;
   for (const key of chains.slice(1)) {
     const [lat, lng] = key.split(',').map(Number);
     assert.deepEqual(pagesAt(fake.calls, { lat, lng }).map(p => [p.page, p.hours]), [[0, hours], [1, hours], [2, hours], [3, hours], [4, hours], [5, hours]], key);
   }
   assert.equal(fake.calls.urls.length, 5 + (chains.length - 1) * 6);
+  assert.equal(fake.calls.urls.length, 125, 'a first plan costs what it did before #52');
   assert.ok(fake.calls.maxInFlight <= 6, `${fake.calls.maxInFlight} requests at once`);
+
+  // #52: re-plans reuse every forecast that still reaches far enough; only places not fetched yet are asked for.
+  const seen = [...chains];
+  const replan = async (input, google = {}) => {
+    const next = await planFullTrip(input, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime: '2026-12-07T00:00:00Z', ...google }).fetchImpl });
+    const step = fakeWeather({ now: NOW }), had = new Set(seen);
+    const result = await run(next, step, { cache });
+    assert.equal(result.status, 'ok');
+    const asked = locations(step.calls);
+    seen.push(...asked);
+    return { trip: next, result, pages: step.calls.pages, calls: step.calls.urls.length, refetched: asked.filter(k => had.has(k)), asked };
+  };
+  const meal = { id: 'meal', name: 'Diner', address: '', lat: PTS[200][0], lng: PTS[200][1], minutes: 45,
+    driveMeters: 1000, driveSeconds: 60, backMeters: 1000, backSeconds: 60, detourMeters: 1609.344, detourSeconds: 120 };
+  const added = await replan({ ...INPUT, extraStops: [meal] });
+  assert.deepEqual(added.refetched, [], 'adding a 45-minute stop refetches no place already fetched');
+  assert.equal(added.calls, 6 * added.asked.length);
+  assert.equal(added.calls, 24, 'only the stop and the three fuel stops the fake moved (its stations follow the searched stretch)');
+  const fuel = await replan({ ...INPUT, extraStops: [meal], fuel: 'diesel', backupPrice: 3.9 });
+  assert.deepEqual(fuel.refetched, [], 'a fuel-type re-plan refetches no place already fetched');
+  assert.equal((await replan({ ...INPUT, extraStops: [meal], fuel: 'premium', backupPrice: 3.5 })).calls, 0, 'same stations, other fuel: nothing asked');
+  // A trip whose last hour passes the forecasts fetched does fetch again, with the extra page.
+  const slow = await replan(INPUT, { mph: 20 });
+  const placesBut = (t, start) => new Set(buildTimeline(t).map(p => `${Math.round(p.lat * 100) / 100},${Math.round(p.lng * 100) / 100}`).filter(k => k !== start));
+  assert.deepEqual(new Set(slow.refetched), placesBut(slow.trip, chains[0]), 'every place but the start (its forecast is not tied to the trip) is fetched again');
+  assert.equal(slow.calls, 7 * slow.asked.length);
+  // A trip whose last hour is past the API's 240 (docs/weather-api-notes.md) asks for 240 hours, 10 pages, and no more.
+  const crawl = await replan(INPUT, { mph: 5 });
+  assert.ok(LAST_DEPARTURE + crawl.trip.totalSeconds * 1000 > Date.parse('2026-12-07T12:00:00Z') + 240 * HOUR);
+  assert.ok(crawl.result.points.every(p => p.forecast), 'every place still has its forecast');
+  assert.ok(crawl.pages.every(p => p.hours === 240), `asked ${[...new Set(crawl.pages.map(p => p.hours))]} hours`);
+  assert.equal(crawl.calls, 10 * crawl.asked.length);
   // NWS alerts: one request per point, beside its forecast, ≤ 6 at a time; the Google key never goes to NWS.
   assert.deepEqual(nwsPoints(fake.calls).sort(), [...chains].sort(), 'one alerts request per point');
   assert.ok(fake.calls.nwsMaxInFlight <= 6, `${fake.calls.nwsMaxInFlight} alerts requests at once`);
@@ -124,6 +158,15 @@ test('weather: a failed point is left out and the rest scored; when all fail, a 
   assert.equal(none.status, 'no-forecasts');
   assert.match(none.message, /^Weather forecasts are not available for this trip right now\. .*Weather API.*Fake failure 403/);
   assert.equal(refused.calls.urls.length, 1, 'with no forecast for the start no departure can be scored, so nothing more is asked');
+  // #54: Google's 429 as Bobby saw it (project number replaced). A per-day limit says when weather comes back; neither
+  // message shows Google's raw text.
+  const quota = per => async () => jsonResponse(429, { error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: `Quota exceeded for quota metric 'Weather API - Forecast Hours Usage' and limit 'Weather API - Forecast Hours Usage per ${per}' of service 'weather.googleapis.com' for consumer 'project_number:000000000000'.` } });
+  const daily = await run(trip, { fetchImpl: quota('day') });
+  assert.equal(daily.status, 'no-forecasts');
+  assert.equal(daily.message, 'Weather is not available today: the daily limit of weather requests for this app has been reached. It comes back after midnight Pacific time.');
+  const minute = await run(trip, { fetchImpl: quota('minute') });
+  assert.equal(minute.message, 'Weather forecasts are not available for this trip right now. Google says the request limit was reached. Wait a minute and try again.');
+  for (const r of [daily, minute]) assert.doesNotMatch(r.message, /Quota exceeded|project_number|googleapis/, 'no raw Google text on screen');
   const noKey = await run(trip, fakeWeather({ now: NOW }), { apiKey: '' });
   assert.equal(noKey.status, 'no-forecasts');
   assert.match(noKey.message, /No Google API key/);
