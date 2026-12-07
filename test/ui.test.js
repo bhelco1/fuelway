@@ -56,7 +56,7 @@ const SIX = mountain(6, 0), NINE = mountain(9, 0), NINE_ISO = new Date(NINE).toI
 const STOP_RECORD = ['id', 'name', 'address', 'lat', 'lng', 'minutes', 'driveMeters', 'driveSeconds', 'backMeters', 'backSeconds', 'detourMeters', 'detourSeconds'];
 const record = r => Object.fromEntries(STOP_RECORD.map(k => [k, r[k]])); // the extra-stop record of plan 5.3
 // Built once, on first use (after test.before has planned `sample`).
-let stopsAhead, stopsLunch, withStop, withTwo, restored, withFill, withSkip, stopStatuses, stopsBuilt;
+let stopsAhead, stopsLunch, withStop, withTwo, restored, withFill, withSkip, onlyFill, stopStatuses, stopsBuilt;
 const stopFixtures = () => (stopsBuilt = stopsBuilt || (async () => {
   const look = (request, fetchImpl = fakeGoogle().fetchImpl) => findStops(sample, request, { apiKey: 'k', fetchImpl, sleep: async () => {} });
   const plan = (extraStops, fake) => planFullTrip({ ...INPUT, extraStops, departure: NINE_ISO }, { apiKey: 'k', fetchImpl: fakeGoogle(fake).fetchImpl });
@@ -71,6 +71,8 @@ const stopFixtures = () => (stopsBuilt = stopsBuilt || (async () => {
   const beside = { fillUpNear: [stopsLunch.results[0].lat, stopsLunch.results[0].lng] };
   withFill = await plan([record(stopsLunch.results[0])], beside);
   withSkip = await plan([{ ...record(stopsLunch.results[0]), fillUp: false }], beside);
+  // With a 50-gallon tank the fill-up there is the trip's only fuel: no fuel stops.
+  onlyFill = await planFullTrip({ ...INPUT, tank: 50, extraStops: [record(stopsLunch.results[0])], departure: NINE_ISO }, { apiKey: 'k', fetchImpl: fakeGoogle(beside).fetchImpl });
   const noPlaces = fakeGoogle();
   const empty = (url, o) => { const b = JSON.parse(o.body); return b.searchAlongRouteParameters && !b.includedType ? jsonResponse(200, {}) : noPlaces.fetchImpl(url, o); };
   stopStatuses = [
@@ -1280,7 +1282,7 @@ test('ui: stops: a food stop fills up: its row shows the fill-up and the totals 
   for (const [viewport, phone] of [[DESKTOP, false], [PHONE, true]]) {
     const { page, context, errors } = await open({
       phone, features: STOPS_ON, timezoneId: MT, clock: true, holdReplans: true, stops: [{ result: stopsLunch }],
-      results: [{ result: sample }, { result: withFill }, { result: withSkip }, { result: withSkip }, { result: withFill }],
+      results: [{ result: sample }, { result: withFill }, { result: withSkip }, { result: withSkip }, { result: withFill }, { result: onlyFill }],
     }, viewport);
     try {
       const planCalls = () => page.evaluate(() => window.__calls.plan.length);
@@ -1365,6 +1367,21 @@ test('ui: stops: a food stop fills up: its row shows the fill-up and the totals 
       await toggle.click(); await page.waitForFunction(() => window.__release); await release();
       await page.waitForFunction(() => document.querySelector('.stop .fillup'));
       assert.equal(await planCalls(), 5, 'after 30 minutes each toggle re-plans');
+
+      // A trip whose only fuel is the fill-up (a bigger tank): nothing else is bought, but that is, and the screen says so.
+      const only = onlyFill.stops.find(s => s.kind === 'stop').fillUp;
+      assert.deepEqual([onlyFill.stops.length, only.status], [1, 'filled'], 'the fixture: no fuel stops, one fill-up');
+      assert.ok(Math.abs(onlyFill.pumpCost - only.cost) < 1e-9 && Math.abs(onlyFill.gallonsBought - only.gallons) < 1e-9);
+      await page.evaluate(() => document.dispatchEvent(new CustomEvent('fuelway:replan', { detail: { tank: 50 } })));
+      await page.waitForFunction(() => window.__release); await release();
+      await page.waitForFunction(() => document.querySelectorAll('#stops .stop').length === 3);
+      assert.deepEqual((await planOnScreen(page)).nums, ['A', '+', 'B']);
+      assert.equal(await text(page, '#count'), '0');
+      assert.match(await text(page, '#gallons'), new RegExp(`^${only.gallons.toFixed(1)} gal bought`), 'the fill-up\'s gallons, not "No fuel stops needed"');
+      assert.equal(await text(page, '#total'), usd(only.cost));
+      assert.equal(await text(page, '#purchase'), `You'll spend about ${usd(only.cost)} on ${only.gallons.toFixed(1)} gallons of regular at the stops above. The trip burns ${onlyFill.gallonsUsed.toFixed(1)} gallons in all, including what you start with.`);
+      assert.equal(await text(page, '#timeNote'), 'Includes a 45 min stop');
+      assert.equal(await text(page, '#status'), 'Trip ready: 0 fuel stops.');
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       assert.ok(overflow <= 0, `page fits the width (overflow ${overflow}px)`);
       assert.deepEqual(errors, [], 'no script errors');
