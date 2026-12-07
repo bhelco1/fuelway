@@ -46,7 +46,7 @@
       "status": "active"
     }
   ],
-  "now": "Android app tested on Bobby's phone. Stops along the way built: fill-up at food stops and a 30-minute food window (109 tests).",
+  "now": "Friends are testing. Fixed today: weather reuse, timing gap, and fill-ups at food stops (113 tests).",
   "next": [
     "Finish C4 with Bobby, then D1r: share the builds",
     "Later: live trip mode (designed, saved)"
