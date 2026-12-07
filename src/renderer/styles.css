@@ -115,7 +115,8 @@ body.print-qr .legstops p{margin:2px 0;color:#000}
 .stopcard-head{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
 .stopcard-name{font-size:16px;font-weight:700;margin:0;min-width:0;overflow-wrap:anywhere}
 .stopbest{font-size:11px;font-weight:700;padding:3px 9px;border-radius:20px;background:var(--green);color:#fff}
-.stopcard-facts{font-size:13px;margin-top:6px;line-height:1.6;color:var(--ink)}
+.stopcard-line{font-size:13px;margin-top:6px;line-height:1.6;color:var(--ink)}
+.stopcard-when{font-weight:700}
 .stopcard-combo{font-size:13px;margin-top:6px;padding:8px 10px;border-radius:8px;background:#eaf0df;font-weight:600;color:var(--ink)}
 .stopadd{min-height:44px;margin-top:10px;padding:8px 16px;border:1px solid var(--green);background:#fff;color:var(--green);font-size:14px}
 .stopadd[aria-pressed="true"]{background:var(--green);color:#fff}
@@ -147,6 +148,7 @@ body.print-qr .legstops p{margin:2px 0;color:#000}
 .wxtag.lvl-clear,.wxb.lvl-clear .wxb-icon{background:#dcebd9;color:#183b36}
 .wxtag.lvl-some,.wxb.lvl-some .wxb-icon{background:#e9a23b;color:#2b1a00}
 .wxtag.lvl-postpone,.wxb.lvl-postpone .wxb-icon{background:#7a2e1f;color:#fff}
+.stop .wxtag.wxhold{visibility:hidden}
 .wxtag.lvl-unknown,.wxb.lvl-unknown .wxb-icon{background:#eef2e8;color:var(--ink)}
 .wxb-pin{width:0;height:0}
 .wxb{position:absolute;left:0;top:0;width:128px;padding:8px 10px;border-radius:12px;background:#fffefa;border:2px solid #b9cfb5;box-shadow:0 4px 12px rgba(24,59,54,.2);color:var(--ink);font:13px system-ui,-apple-system,"Segoe UI",sans-serif;pointer-events:none}

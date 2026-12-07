@@ -99,14 +99,18 @@
     document.dispatchEvent(new CustomEvent('fuelway:weather-cleared'));
   }
 
-  async function start(trip, view) {
+  // keep: a re-plan (a stop added or removed) leaves the last trip's weather on screen until this one's is ready.
+  async function start(trip, view, keep = false) {
     const mine = run;
     if (!(await switchedOn) || mine !== run) return;
-    show('loading', 'Checking the weather along your route…');
+    if (!keep) show('loading', 'Checking the weather along your route…');
     let res;
     try { res = await api.weatherFor(trip); } catch (err) { res = { ok: false, error: err && err.message }; }
     if (mine !== run) return;
     const result = res && res.ok ? res.result : null;
+    // A kept forecast is swapped in one go. Only when there is nothing to swap in does the weather go (and Play the drive
+    // with it, through 'fuelway:weather-cleared'); otherwise its next 'fuelway:weather' replaces the car in place.
+    if (keep) { if (result && result.status === 'ok' && result.candidates.length) undraw(); else reset(); }
     if (result && result.status === 'off') { reset(); return; }
     if (!result || result.status !== 'ok' || !result.candidates.length) { show('failed', (result && result.message) || PLAIN); return; }
     // A trip re-planned with a departure (Stops along the way does this when a stop is added or removed) keeps it when it is
@@ -177,6 +181,15 @@
       if (!p || !row.el) continue;
       const time = el('div', 'wxclock', localTime(p));
       const t = el('span', `wxtag lvl-${p.level}`, [condition(p), temp(p)].filter(Boolean).join(' · '));
+      row.el.prepend(time); row.el.append(t); state.added.push(time, t);
+    }
+  }
+
+  // A re-planned trip's rows keep the room their time and tag take until its forecast is drawn, so the page doesn't shrink.
+  function holdRows(view) {
+    for (const row of view.rows || []) {
+      if (!row.el) continue;
+      const time = el('div', 'wxclock', '…'), t = el('span', 'wxtag wxhold', '…');
       row.el.prepend(time); row.el.append(t); state.added.push(time, t);
     }
   }
@@ -290,5 +303,8 @@
   }
 
   document.addEventListener('fuelway:cleared', reset);
-  document.addEventListener('fuelway:planned', e => { reset(); start(e.detail, e.view || {}); });
+  document.addEventListener('fuelway:planned', e => {
+    if (e.replan && state) { run++; holdRows(e.view || {}); start(e.detail, e.view || {}, true); return; }
+    reset(); start(e.detail, e.view || {});
+  });
 })();

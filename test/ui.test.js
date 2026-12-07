@@ -93,15 +93,21 @@ async function open(cfg, viewport = DESKTOP) {
       setKey: async k => { window.__calls.setKey.push(k); if (k === 'BAD') return { ok: false, error: 'Your Google API key was not accepted.' }; window.__keySaved = true; return { ok: true }; },
       planTrip: async input => {
         window.__calls.plan.push(input);
+        const n = planCount++;
         if (c.delayMs) await new Promise(res => setTimeout(res, c.delayMs));
-        const r = (c.results || [])[planCount++] || c.results[c.results.length - 1];
+        // holdReplans: each plan and forecast after the first waits until the test calls window.__release() (window.__releaseWeather
+        // for a forecast), as a slow Google would.
+        if (c.holdReplans && n > 0) await new Promise(res => { window.__release = res; });
+        const r = (c.results || [])[n] || c.results[c.results.length - 1];
         return r.error ? { ok: false, error: r.error } : { ok: true, result: r.result };
       },
       getFeatures: async () => c.features || { weather: false, stops: false },
       weatherFor: async trip => {
         window.__calls.weather.push(trip.departure || null);
+        const n = weatherCount++;
         if (c.weatherDelayMs) await new Promise(res => setTimeout(res, c.weatherDelayMs));
-        const w = (c.weather || [])[weatherCount++] || (c.weather || []).at(-1);
+        if (c.holdReplans && n > 0) await new Promise(res => { window.__releaseWeather = res; });
+        const w = (c.weather || [])[n] || (c.weather || []).at(-1);
         return !w || w.error ? { ok: false, error: w ? w.error : 'No weather in this test.' } : { ok: true, result: w.result };
       },
       findStops: async (trip, request) => {
@@ -396,8 +402,12 @@ const planOnScreen = page => page.evaluate(() => ({
 test('ui: stops: typing never searches and each press makes one search at a time on the road; up to three cards with the mockup\'s text, Best pick, hours not listed and one stop instead of two; keyboard reachable; fits a phone', async () => {
   await stopFixtures();
   assert.deepEqual(stopsAhead.results.map(r => r.id), ['popular', 'nearfuel', 'mystery']);
+  // The last place is over the Oregon line, in Pacific time, so its time is its own and not the device's (Mountain).
+  const ahead = { ...stopsAhead, results: stopsAhead.results.map((r, i) => (i === 2 ? { ...r, utcOffsetMinutes: -480 } : r)) };
+  const getThere = ahead.results.map(r => `Get there about ${formatTime(r.arrival, `Etc/GMT+${-r.utcOffsetMinutes / 60}`)}`);
+  assert.deepEqual(stopsAhead.results.map(r => r.utcOffsetMinutes), [-420, -420, -420]);
   for (const [viewport, phone] of [[DESKTOP, false], [PHONE, true]]) {
-    const { page, context, errors } = await open({ phone, features: STOPS_ON, timezoneId: MT, fixedNow: SIX, results: [{ result: sample }], stops: [{ result: stopsAhead }] }, viewport);
+    const { page, context, errors } = await open({ phone, features: STOPS_ON, timezoneId: MT, fixedNow: SIX, results: [{ result: sample }], stops: [{ result: ahead }] }, viewport);
     try {
       await planStops(page);
       assert.equal(await text(page, '#addStopTitle'), 'Add a stop');
@@ -423,6 +433,11 @@ test('ui: stops: typing never searches and each press makes one search at a time
         { name: 'Pump-side Tacos', best: null, facts: '4.5 stars from 900 reviews · adds 3 min · open when you arrive', combo: 'Within a mile of your Gas 8 fill-up: one stop instead of two.', button: 'Add to trip' },
         { name: 'Mystery Tacos', best: null, facts: '4.4 stars from 600 reviews · adds 1 min · hours not listed', combo: null, button: 'Add to trip' },
       ]);
+      // Each card leads with when you'd get there, in the place's own time; one line on a desktop.
+      assert.deepEqual(await page.locator('.stopcard-when').allTextContents(), getThere);
+      assert.equal(getThere[0], 'Get there about 1:46 pm', 'searched at 1:30 pm, 16 min of road ahead');
+      assert.equal(await page.locator('.stopcard-line').first().textContent(), `${getThere[0]} · 4.6 stars from 1,840 reviews · adds 4 min · open when you arrive`);
+      if (!phone) assert.deepEqual(await page.locator('.stopcard-line').evaluateAll(ls => ls.map(l => Math.round(l.getBoundingClientRect().height / parseFloat(getComputedStyle(l).lineHeight)))), [1, 1, 1], 'one line each');
       assert.equal(await text(page, '#stopWhere'), `Around 1:30 pm you'll be ${stopsAhead.position.near}. Best matches for "tacos" on the road ahead of there:`);
       assert.equal(stopsAhead.position.near, '217 mi past Gas 8');
       assert.equal(await text(page, '#stopResults .stopfoot'), 'Ranked by rating, number of reviews and added drive time. Nothing behind you is shown.');
@@ -480,10 +495,10 @@ test('ui: stops: an empty box, off-road, nothing found and a failed search each 
     assert.equal(await text(page, '#timeNote'), 'Includes 3 × 15 min fuel stops and 2 other stops (1h 30m)');
     assert.deepEqual((await cards(page)).map(c => c.button), ['Added to your trip', 'Add to trip', 'Added to your trip']);
 
-    // A re-plan that fails leaves no trip, so no box; the plan from the form after it is a fresh trip: no stops, no results,
-    // no message.
-    await page.locator('.stopremove').first().click(); await page.waitForSelector('#status.error');
-    assert.equal(await page.isVisible('#addStop'), false, 'a failed re-plan: no trip, no box');
+    // A re-plan that fails keeps the trip on screen, and its box; the plan from the form after it is a fresh trip: no stops,
+    // no results, no message.
+    await page.locator('.stopremove').first().click(); await page.waitForSelector('#stopMessage:not([hidden])');
+    assert.equal(await page.isVisible('#addStop'), true, 'a failed re-plan keeps the trip and its box');
     await page.click('#submit');
     await page.waitForFunction(n => document.querySelectorAll('.stop').length === n && !document.querySelector('.stopremove'), sample.stops.length + 2);
     assert.equal('extraStops' in (await page.evaluate(() => window.__calls.plan))[4], false, 'the form sends no extra stops');
@@ -1047,4 +1062,125 @@ test('ui: stops: play the drive waits at an added stop for its minutes and names
     assert.equal((await bubble(page)).place, 'Fuel stop 1 · 15 min · Gas 8', 'the first fuel stop is still number 1');
     assert.deepEqual(errors, [], 'no script errors');
   } finally { await context.close(); }
+});
+
+// ---------- a stop re-plan keeps the trip on screen (Bobby: "pick someplace to eat and make sure the UI doesn't go blank") ----------
+// Everything a person sees of the trip, the stops box included, and where the page is.
+const tripOnScreen = page => page.evaluate(() => {
+  const q = s => document.querySelector(s), shown = e => !!e && !e.closest('[hidden]') && e.getClientRects().length > 0;
+  return {
+    stats: [...document.querySelectorAll('.stats .stat')].map(s => s.textContent),
+    rows: [...document.querySelectorAll('#stops .stop')].map(r => { const c = r.cloneNode(true); c.querySelectorAll('.stopremove').forEach(b => b.remove()); return c.textContent; }), purchase: q('#purchase').textContent,
+    map: q('#map').querySelectorAll('.leaflet-interactive').length, mapLabel: q('#maplabel').textContent,
+    weather: shown(q('#weather')) && q('#weather').dataset.state, when: q('#wxWhen').textContent, sentence: q('#wxSentence').textContent,
+    balloons: document.querySelectorAll('.wxb').length, drive: shown(q('#wxDrive')) && document.querySelectorAll('.wxcar').length,
+    box: shown(q('#addStop')), results: shown(q('#stopResults')), where: q('#stopWhere').textContent,
+    cards: [...document.querySelectorAll('.stopcard-name')].map(n => n.textContent),
+  };
+});
+const pageAt = (page, sel) => page.evaluate(s => ({ y: Math.round(scrollY), height: document.documentElement.scrollHeight, top: Math.round(document.querySelector(s).getBoundingClientRect().top) }), sel);
+const center = (page, sel) => page.locator(sel).first().evaluate(e => e.scrollIntoView({ block: 'center' })).then(() => idle(page));
+const bestButton = '.stopcard.best .stopadd';
+// Nothing jumps: either the page stays where it was (unless a removed row leaves it too short to stay there: then it ends
+// at the bottom, as any page must) or the card holds still on screen (Chrome's scroll anchoring does that when it can), and
+// the focused card is in view. `was` is null when focus moved away from where the person pressed.
+const inPlace = async (page, was, why) => {
+  const now = await pageAt(page, bestButton), seen = await page.locator(bestButton).evaluate(b => { const r = b.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; });
+  const want = was && Math.min(was.y, now.height - (await page.evaluate(() => innerHeight)));
+  assert.ok((!was || Math.abs(now.y - want) <= 2 || Math.abs(now.top - was.top) <= 2) && seen, `${why}: the page stays where it was and the card is in view (${JSON.stringify([was, now, seen])})`);
+};
+
+test('ui: stops: while a stop is added or removed the trip stays on screen, nothing goes blank or jumps, the pressed control says it is busy and takes one press; a failed re-plan keeps the trip and says so once', async () => {
+  await stopFixtures();
+  const wxWithStop = await weatherOver(withStop, { weather: STORMY }, { twoZones: true });
+  for (const [viewport, phone] of [[DESKTOP, false], [PHONE, true]]) {
+    const { page, context, errors } = await open({
+      phone, features: DRIVE_ON, holdReplans: true, stops: [{ result: stopsLunch }],
+      results: [{ result: sample }, { result: withStop }, { result: restored }, { result: withStop }, { result: restored }, { error: 'Route failed' }],
+      weather: [{ result: wxStormy }, { result: wxWithStop }, { result: wxStormy }, { result: wxWithStop }, { result: wxStormy }],
+    }, viewport);
+    try {
+      await planWithWeather(page); await page.waitForSelector('.wxcar');
+      await page.click('#wxSwitch'); // Mon 9:00 am, the departure the re-planned fixtures carry
+      await page.waitForFunction(v => document.getElementById('wxTime').value === v, String(NINE));
+      await page.fill('#stopQuery', 'tacos'); await page.click('#stopFind'); await page.waitForSelector('#stopResults:not([hidden])');
+      await settled(page);
+      const plain = await tripOnScreen(page);
+      assert.equal(plain.weather, 'ready'); assert.ok(plain.balloons > 0 && plain.drive > 0 && plain.map > 0, 'weather, balloons, the car and the route are drawn');
+
+      // Holds a re-plan open after `press`, checks the screen against `shown` while it waits, then lets it finish.
+      const whilePending = async (press, busy, shown, watch, why) => {
+        const calls = (await page.evaluate(() => window.__calls.plan)).length;
+        await center(page, watch);
+        const at = await pageAt(page, watch);
+        await press();
+        await page.waitForFunction(n => window.__calls.plan.length === n + 1 && window.__release, calls);
+        await idle(page);
+        const now = await tripOnScreen(page);
+        assert.deepEqual(now, shown, `${why}: the trip, weather, map and results stay as they were`);
+        assert.ok(!now.stats.some(s => s.includes('—')), `${why}: no stat goes back to —`);
+        assert.notEqual(now.mapLabel, 'Planning your route…');
+        const during = await pageAt(page, watch);
+        assert.ok(Math.abs(during.y - at.y) <= 2 && Math.abs(during.top - at.top) <= 2, `${why}: the page does not scroll (${JSON.stringify([at, during])})`);
+        assert.ok(during.height >= at.height - 4, `${why}: the page does not shrink (${at.height} -> ${during.height}px)`);
+        assert.deepEqual(await page.locator(busy).evaluateAll(bs => bs.map(b => [b.textContent, b.disabled, b.closest('[aria-busy]') && b.closest('[aria-busy]').getAttribute('aria-busy')])),
+          busy.split(', ').map(() => [why.startsWith('add') ? 'Adding…' : 'Removing…', true, 'true']), `${why}: the pressed control (and the stop's other control) says it is busy`);
+        await page.locator(busy).first().click({ force: true, timeout: 2000 }).catch(() => {});
+        await page.locator(busy).first().press('Enter', { timeout: 2000 }).catch(() => {});
+        await idle(page);
+        assert.equal((await page.evaluate(() => window.__calls.plan)).length, calls + 1, `${why}: a second press sends no second re-plan`);
+        await page.evaluate(() => { const r = window.__release; window.__release = null; r(); });
+        return at;
+      };
+      // The new trip lands at once; its forecast follows, and until then the last one stays (balloons, sentence, the car).
+      const afterwards = async (why, wantCount, shown, at) => {
+        await page.waitForFunction(n => document.querySelectorAll('#stops .stop').length === n && window.__releaseWeather, wantCount);
+        await idle(page);
+        await inPlace(page, at, `${why}, the trip swapped in`);
+        assert.equal(await page.locator('.stop').evaluateAll(rs => rs.filter(r => r.querySelectorAll('.wxclock').length !== 1 || r.querySelectorAll('.wxtag').length !== 1).length), 0, `${why}: each row keeps the room of its time and tag`);
+        const weatherAndBox = o => Object.fromEntries(['weather', 'when', 'sentence', 'balloons', 'drive', 'box', 'results', 'where'].map(k => [k, o[k]]));
+        assert.deepEqual(weatherAndBox(await tripOnScreen(page)), weatherAndBox(shown), `${why}: the weather and the stops box stay while the new forecast loads`);
+        await page.evaluate(() => { const r = window.__releaseWeather; window.__releaseWeather = null; r(); });
+        await page.waitForFunction(() => document.querySelector('#weather[data-state="ready"]') && document.querySelector('.wxcar') && !window.__releaseWeather);
+        await settled(page);
+        await inPlace(page, at, `${why}, the forecast drawn`);
+        assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.matches('.stopcard.best .stopadd')), true, `${why}: the keyboard is on the card's button`);
+        assert.equal(await page.locator(bestButton).isEnabled(), true);
+      };
+
+      // Add the best pick.
+      const added = await whilePending(() => page.click(bestButton), bestButton, plain, bestButton, 'adding');
+      await afterwards('adding', sample.stops.length + 3, plain, added);
+      const withRow = await tripOnScreen(page);
+      assert.equal(await page.locator('.stop', { has: page.locator('.stopremove') }).locator('h3').textContent(), 'Popular Tacos');
+      assert.equal(await text(page, '#count'), String(withStop.stops.filter(s => s.kind !== 'stop').length));
+      assert.equal(await text(page, '#timeNote'), 'Includes 3 × 15 min fuel stops and a 45 min stop', 'the stats are the new trip\'s');
+      assert.equal(await page.textContent(bestButton), 'Added to your trip');
+      assert.equal((await page.evaluate(() => window.__calls.plan)).length, 2, 'one re-plan for the add');
+
+      // Remove it from its row, then (after adding it again) from the card.
+      const rowRemove = '.stop .stopremove';
+      await whilePending(() => page.click(rowRemove), rowRemove, withRow, rowRemove, 'removing from the row');
+      await afterwards('removing from the row', sample.stops.length + 2, withRow, null); // the row went: focus goes to the card, in view
+      assert.deepEqual(await tripOnScreen(page), plain, 'the trip is the one before the stop');
+      const again = await whilePending(() => page.click(bestButton), bestButton, plain, bestButton, 'adding again');
+      await afterwards('adding again', sample.stops.length + 3, plain, again);
+      const toggled = await whilePending(() => page.click(bestButton), `${bestButton}, ${rowRemove}`, withRow, bestButton, 'removing from the card');
+      await afterwards('removing from the card', sample.stops.length + 2, withRow, toggled);
+      assert.deepEqual(await tripOnScreen(page), plain, 'the trip is the one before the stop');
+
+      // A re-plan that fails: the trip stays exactly as it was, the stop is not added, and one plain message says why.
+      await whilePending(() => page.click(bestButton), bestButton, plain, bestButton, 'adding (fails)');
+      await page.waitForFunction(() => !document.getElementById('submit').disabled); await idle(page); // the re-plan is over
+      assert.deepEqual(await tripOnScreen(page), plain, 'a failed re-plan keeps the trip on screen');
+      assert.equal(await text(page, '#stopMessage'), 'Couldn\'t add Popular Tacos to your trip. Route failed');
+      assert.equal(await page.locator('#status.error, #wxMessage.error').count(), 0, 'one message, by the stops box');
+      assert.match(await text(page, '#status'), /^Trip ready: 3 fuel stops\.$/);
+      assert.equal(await page.textContent(bestButton), 'Add to trip'); assert.equal(await page.getAttribute(bestButton, 'aria-pressed'), 'false');
+      assert.equal(await page.locator('[aria-busy="true"]').count(), 0);
+      assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.matches('.stopcard.best .stopadd')), true, 'the keyboard is on the card\'s button');
+      assert.equal((await page.evaluate(() => window.__calls.plan)).length, 6, 'one plan, then one re-plan per press');
+      assert.deepEqual(errors, [], 'no script errors');
+    } finally { await context.close(); }
+  }
 });

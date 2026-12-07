@@ -50,14 +50,14 @@ src/renderer/        The Fuelway UI (Leaflet map, bundled)
   weather.js         Weather on the map: sentence, balloons, tags
   weatherdrive.js    Play the drive
   stops.js           Stops along the way: the Add a stop box, results, add and remove
-test/                101 tests (node:test, no network): 69 logic + 5 conformance + 27 screen tests
+test/                102 tests (node:test, no network): 69 logic + 5 conformance + 28 screen tests
 ```
 
 ## Commands
 
 ```
 npm install          # once: needed for the screen tests and to run/build the app
-npm test             # all 101 tests (screen tests use your installed Google Chrome)
+npm test             # all 102 tests (screen tests use your installed Google Chrome)
 npm run test:unit    # the 69 logic and 5 conformance tests (no install needed)
 npm run test:ui      # just the 27 screen tests
 npm run lint         # ESLint
@@ -135,7 +135,7 @@ To remove the weather entirely (Play the drive included):
 10. In `test/flags-off.test.js`: delete the `weatherDrive` comment line and the `weatherFor` require; make `OFF` `{ stops: false }`; in the refused-switch check use `stops: 'false'` and `/Feature switch "stops" must be true or false/`; delete the `weatherDrive: 0` check and ", Play the drive included" from the message; in the second test, delete the `weatherFor` call, the two `weather` asserts and the `api.weather.gov` assert.
 11. In `check-key.sh`, delete the Weather API check (its `echo` and `curl` lines) and say "three" Google APIs in the first comment.
 12. Docs: take the Weather API out of "Get a Google API key", "What it costs", "Built-in key", "Project layout" and "Tests" above, delete this section, and update the test counts here and in `CLAUDE.md`. `docs/weather-api-notes.md`, the `docs/mockup-weather-*.dc.html` mockups and the dev plan are planning records and can stay. Removing tests changes what CI reports to testpulse (see `CLAUDE.md`).
-13. Leftovers that stay on purpose: the `fuelway:planned` view (map and rows) and `fuelway:replan` in `app.js`, `departure` in `trip.js`, and `getFeatures` / `features:get` in the bridges. Stops along the way uses them too. `src/renderer/stops.js` keeps its listeners for `fuelway:weather` and `fuelway:weather-cleared`; with nothing sending them, it uses the trip's departure or the moment the trip was planned.
+13. Leftovers that stay on purpose: the `fuelway:planned` view (map and rows), `fuelway:replan` and `fuelway:replan-failed` in `app.js`, `departure` in `trip.js`, and `getFeatures` / `features:get` in the bridges. Stops along the way uses them too. `src/renderer/stops.js` keeps its listeners for `fuelway:weather` and `fuelway:weather-cleared`; with nothing sending them, it uses the trip's departure or the moment the trip was planned.
 
 Removal leaves 74 tests (58 logic and conformance, 16 screen).
 
@@ -145,7 +145,7 @@ To remove only Play the drive:
 3. In `src/renderer/styles.css`, delete everything from the `Play the drive` block marker to the end of the file, and the `#map.wx-faded .wxb` line in the weather block.
 4. In `src/core/features.js`, delete the `weatherDrive` comment line and `weatherDrive: true,`.
 5. In `src/renderer/weather.js`, delete the four comment lines starting `// Hook for Play the drive`.
-6. In `test/ui.test.js`, delete everything from `// ---------- play the drive (row B5b)` to the end of the file (the last `ui: stops:` test, which plays the drive, goes with it), and the `if (cfg.clock)` line in `open`. Delete `slow` and `wxSlow` from the `let` line and the two lines that set them in `test.before`. In the test `ui: weather: picking a day and time…`, make the options `features: WEATHER_ON` and delete the two `#wxDriveTo` checks.
+6. In `test/ui.test.js`, delete everything from `// ---------- play the drive (row B5b)` to the end of the file (the last two `ui: stops:` tests, which play the drive, go with it), and the `if (cfg.clock)` line in `open`. Delete `slow` and `wxSlow` from the `let` line and the two lines that set them in `test.before`. In the test `ui: weather: picking a day and time…`, make the options `features: WEATHER_ON` and delete the two `#wxDriveTo` checks.
 7. In `test/flags-off.test.js`, delete the `weatherDrive` comment line, `weatherDrive: false,` from `OFF`, the `weatherDrive: 0` check, and ", Play the drive included" from the message.
 8. Optional leftovers (harmless): the `fuelway:weather` and `fuelway:weather-cleared` events `weather.js` sends (Stops along the way still reads them), and Play the drive in this README's Tests line and section.
 
@@ -153,7 +153,7 @@ Removal leaves 96 tests (74 logic and conformance, 22 screen).
 
 ## Stops along the way (removable)
 
-After a trip is planned, the **Add a stop** box under the fuel plan asks what you're in the mood for ("tacos") and roughly when. **Find a place on my route** works out where you'll be then and shows up to three places on the road ahead, ranked by rating, number of reviews and added drive time, with "Best pick" on the first. **Add to trip** re-plans the trip with that place as a stop (45 minutes): it gets its own row in the plan, a weather balloon and tag, and a place in Send to phone and the printed sheets; its **Remove** button re-plans without it. Typing never searches: each press of the button is one Places search (billed as Text Search Enterprise + Atmosphere) and at most one route request. The "Around" times are 11:30 am, 12:30 pm, 1:30 pm and 6:30 pm on each day of the trip, only those while you're on the road, in the start's time zone. They follow the departure chosen above the map, and adding or removing a stop keeps that departure.
+After a trip is planned, the **Add a stop** box under the fuel plan asks what you're in the mood for ("tacos") and roughly when. **Find a place on my route** works out where you'll be then and shows up to three places on the road ahead, ranked by rating, number of reviews and added drive time, with "Best pick" on the first; each says when you'd get there, in the place's own local time. **Add to trip** re-plans the trip with that place as a stop (45 minutes): it gets its own row in the plan, a weather balloon and tag, and a place in Send to phone and the printed sheets; its **Remove** button re-plans without it. While it re-plans, the trip stays on screen until the new one is ready; if the re-plan fails, the trip stays as it was and the box says why. Typing never searches: each press of the button is one Places search (billed as Text Search Enterprise + Atmosphere) and at most one route request. The "Around" times are 11:30 am, 12:30 pm, 1:30 pm and 6:30 pm on each day of the trip, only those while you're on the road, in the start's time zone. They follow the departure chosen above the map, and adding or removing a stop keeps that departure.
 
 The switch is `stops` in `src/core/features.js`. Set it to `false` and the box is gone, nothing is searched, and the planner ignores extra stops.
 
@@ -172,8 +172,8 @@ To remove the feature entirely:
     - delete the stops fixtures, from `// Stops fixtures (row C3)` through the line `})());` that ends them;
     - in `open`: delete `, ...(cfg.timezoneId && { timezoneId: cfg.timezoneId })`, `stops: []` from `window.__calls`, `stopsCount`, the fake `findStops` and the `if (cfg.fixedNow)` line;
     - in the first test, delete the `// Stops off too` lines;
-    - delete everything from `// ---------- stops along the way (row C3)` up to `// ---------- weather on the trip map (row B5)`, and the two other tests whose names start with `ui: stops:`.
+    - delete everything from `// ---------- stops along the way (row C3)` up to `// ---------- weather on the trip map (row B5)`, the two other tests whose names start with `ui: stops:` before it, and everything from `// ---------- a stop re-plan keeps the trip on screen` to the end of the file.
 11. Docs: take Stops out of "Project layout" and "Tests" above, delete this section, and update the test counts here, in `CLAUDE.md` and in `handoff-testpulse-1.md`. `docs/stops-api-notes.md`, the mockup and the dev plan are planning records and can stay. Removing tests changes what CI reports to testpulse (see `CLAUDE.md`).
-12. Leftovers that stay on purpose: extra stops in the planner (`extraStops` in `planner.js` and `trip.js`, still behind the `stops` switch), in `routelink.js` and `timeline.js`; the extra-stop rows in `app.js`; extra stops in `weather.js`, `weatherdrive.js` and `sendtophone.js`; the stops search in `test/fake-google.js`. Each does nothing when a trip has no extra stops.
+12. Leftovers that stay on purpose: the kept re-plan (`fuelway:replan` keeps the trip on screen, `fuelway:replan-failed`) in `app.js` and the kept forecast in `weather.js`, and `holdReplans` in `test/ui.test.js`'s `open`; extra stops in the planner (`extraStops` in `planner.js` and `trip.js`, still behind the `stops` switch), in `routelink.js` and `timeline.js`; the extra-stop rows in `app.js`; extra stops in `weather.js`, `weatherdrive.js` and `sendtophone.js`; the stops search in `test/fake-google.js`. Each does nothing when a trip has no extra stops.
 
 Removal leaves 91 tests (69 logic and conformance, 22 screen).
