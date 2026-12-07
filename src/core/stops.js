@@ -1,13 +1,14 @@
 'use strict';
-// Stops along the way (plan 5.4): where the driver is at a time, one search along the road ahead of there, the drop rules,
-// the open-at-arrival check and the ranking. Each result carries the extra-stop record planTrip takes (plan 5.3).
+// Stops along the way (plan 5.4): where the driver is at a time, one search along the road from 30 minutes before then to
+// 60 miles past there, the drop rules, the open-at-arrival check and the ranking. Each result carries the extra-stop record
+// planTrip takes (plan 5.3).
 // Request, fields, legs and billing: docs/stops-api-notes.md. Network goes through http.js and an injected fetch.
 
 const { createClient } = require('./http');
 const { PLACES_SEARCH, computeRoute } = require('./google');
 const { encode, decode } = require('./polyline');
 const { buildRoute, sliceRoute, projectMile, haversineMiles, METERS_PER_MILE } = require('./geo');
-const { buildTimeline, positionAt, placeLabel } = require('./timeline');
+const { buildTimeline, anchorsOf, positionAt, placeLabel } = require('./timeline');
 const FEATURES = require('./features');
 
 // Ranking and limits (D7: start with these, tune after use).
@@ -16,7 +17,8 @@ const WEIGHTS = Object.freeze({
   priorCount: 50,
   perAddedMinute: 0.03,  // taken off the score for each minute of added driving
   maxAddedMinutes: 15,   // more than this is dropped
-  aheadMiles: 60,        // how much road ahead of the driver is searched
+  aheadMiles: 60,        // how much road ahead of the driver's position at the asked time is searched
+  earlierMinutes: 30,    // the search starts where the driver is this long before the asked time (Bobby, 2026-12-07)
   nearFuelMiles: 1,      // this close to a planned fuel stop: "one stop instead of two"
   maxResults: 3,
 });
@@ -60,14 +62,31 @@ const score = (rating, n, addedMinutes) => {
   return (r * count + WEIGHTS.priorRating * WEIGHTS.priorCount) / (count + WEIGHTS.priorCount) - WEIGHTS.perAddedMinute * addedMinutes;
 };
 
+// Where the search starts: where the driver is `seconds` after leaving, as { lat, lng, mile, secondsFromStart }, where
+// secondsFromStart is when the driver sets off from there. At or before departure that is the start, at departure; while
+// stopped (fuel or extra) it is the stop, when the driver leaves it, since the drive to a place starts then.
+function windowStartAt(trip, route, seconds) {
+  if (!(seconds > 0)) {
+    const [lat, lng] = route.points[0];
+    return { lat, lng, mile: 0, secondsFromStart: 0 };
+  }
+  const moving = positionAt(trip, seconds);
+  if (moving) return { ...moving, secondsFromStart: seconds };
+  // Not moving between leaving and arriving: stopped at the last stop reached. Anchor 2i+2 is leaving stop i.
+  const stops = trip.stops || [], i = stops.findLastIndex(s => s.arriveAfterSeconds < seconds), s = stops[i];
+  return { lat: s.lat, lng: s.lng, mile: s.mile, secondsFromStart: anchorsOf(trip)[2 * i + 2].seconds };
+}
+
 /**
- * Places to stop for `query` around the instant `at`, on the road ahead of where the driver is then.
+ * Places to stop for `query` around the instant `at`: on the road from where the driver is 30 minutes earlier (the window's
+ * start) to 60 miles past where the driver is at `at`.
  * @param {object} trip     planFullTrip's result
  * @param {object} request  { query, at, departure, minutes }: `at` and `departure` are instants (ISO string, ms or Date);
  *                          departure defaults to trip.departure; minutes is the stop's length (default 45)
  * @returns {Promise<object>} { status, message?, ... }. status 'off' (switch off: nothing asked), 'invalid', 'off-road'
- *   (with reason), 'error', 'none' or 'ok'. 'none' and 'ok' carry position { lat, lng, mile, secondsFromStart, near } and
- *   searchedMiles; 'ok' carries up to 3 results, best first. Never throws for a Google failure.
+ *   (with reason), 'error', 'none' or 'ok'. 'none' and 'ok' carry position { lat, lng, mile, secondsFromStart, near } (where
+ *   the driver is at `at`), windowStart (the same fields, plus `at`, the instant the driver sets off from there) and
+ *   searchedMiles; 'ok' carries up to 3 results, best first, each with its arrival (ms). Never throws for a Google failure.
  */
 async function findStops(trip, request = {}, { apiKey, fetchImpl, sleep, features = FEATURES } = {}) {
   if (features.stops !== true) return { status: 'off' };
@@ -85,15 +104,18 @@ async function findStops(trip, request = {}, { apiKey, fetchImpl, sleep, feature
   }
   const route = buildRoute(trip.points, trip.routeMiles * METERS_PER_MILE);
   const endMile = Math.min(route.totalMiles, here.mile + WEIGHTS.aheadMiles);
-  // "Near Boise, ID" / "40 mi past Boise, ID": named timeline places behind the driver, then the driver.
-  const behind = buildTimeline(trip).filter(p => p.kind !== 'sample' && p.kind !== 'destination' && p.mile <= here.mile);
-  const position = { ...here, secondsFromStart: seconds, near: placeLabel([...behind, { kind: 'sample', mile: here.mile }], behind.length) };
-  const searchedMiles = { from: here.mile, to: endMile };
+  const from = windowStartAt(trip, route, seconds - WEIGHTS.earlierMinutes * 60);
+  // "Near Boise, ID" / "40 mi past Boise, ID": named timeline places behind a point, then the point.
+  const timeline = buildTimeline(trip).filter(p => p.kind !== 'sample' && p.kind !== 'destination');
+  const near = mile => { const behind = timeline.filter(p => p.mile <= mile); return placeLabel([...behind, { kind: 'sample', mile }], behind.length); };
+  const position = { ...here, secondsFromStart: seconds, near: near(here.mile) };
+  const windowStart = { ...from, at: departure + from.secondsFromStart * 1000, near: near(from.mile) };
+  const searchedMiles = { from: from.mile, to: endMile };
 
-  // The search polyline runs from the driver to endMile. Each place's second leg ends at the polyline's end, and so does the
-  // route request below, so all three legs of the added-drive sum share their ends.
-  // The end is sent as Google will read it back from the polyline (rounded to 5 decimals).
-  const encodedPolyline = encode(sliceRoute(route, here.mile, endMile));
+  // The search polyline runs from the window's start to endMile, and the routing origin is the window's start. Each place's
+  // second leg ends at the polyline's end, and so does the route request below (from the same origin), so all three legs of
+  // the added-drive sum share their ends. The end is sent as Google will read it back from the polyline (rounded to 5 decimals).
+  const encodedPolyline = encode(sliceRoute(route, from.mile, endMile));
   const [endLat, endLng] = decode(encodedPolyline).at(-1);
   let client, data;
   try {
@@ -101,28 +123,28 @@ async function findStops(trip, request = {}, { apiKey, fetchImpl, sleep, feature
     data = await client.post(PLACES_SEARCH, {
       textQuery: query, pageSize: PAGE_SIZE,
       searchAlongRouteParameters: { polyline: { encodedPolyline } },
-      routingParameters: { origin: { latitude: here.lat, longitude: here.lng }, travelMode: 'DRIVE', routingPreference: 'TRAFFIC_UNAWARE' },
+      routingParameters: { origin: { latitude: from.lat, longitude: from.lng }, travelMode: 'DRIVE', routingPreference: 'TRAFFIC_UNAWARE' },
     }, STOP_FIELDS);
   } catch (e) {
     return { status: 'error', message: `Couldn't search for places right now. ${e.message}` };
   }
 
-  // Before the route request: drop what isn't operational, lies behind the driver, or has no routing summary.
+  // Before the route request: drop what isn't operational, lies behind the window's start, or has no routing summary.
   const places = (data.places || []).slice(0, PAGE_SIZE), summaries = data.routingSummaries || [];
   const candidates = [];
   places.forEach((p, i) => {
     const lat = p.location && p.location.latitude, lng = p.location && p.location.longitude;
     if (!Number.isFinite(lat) || !Number.isFinite(lng) || p.businessStatus !== 'OPERATIONAL') return;
-    if (!(projectMile(route, [lat, lng]).mile >= here.mile)) return;
+    if (!(projectMile(route, [lat, lng]).mile >= from.mile)) return;
     const legs = (summaries[i] && summaries[i].legs) || [], to = leg(legs[0]), back = leg(legs[1]);
     if (to && back) candidates.push({ p, lat, lng, to, back });
   });
-  const none = { status: 'none', position, searchedMiles, message: `Nothing for "${query}" on the next ${Math.round(endMile - here.mile)} miles of road. Try another word or time.` };
+  const none = { status: 'none', position, windowStart, searchedMiles, message: `Nothing for "${query}" on the next ${Math.round(endMile - here.mile)} miles of road. Try another word or time.` };
   if (!candidates.length) return none;
 
   let direct;
   try {
-    direct = await computeRoute(client, here, { lat: endLat, lng: endLng });
+    direct = await computeRoute(client, from, { lat: endLat, lng: endLng });
   } catch (e) {
     return { status: 'error', message: `Couldn't work out the added drive time right now. ${e.message}` };
   }
@@ -134,7 +156,7 @@ async function findStops(trip, request = {}, { apiKey, fetchImpl, sleep, feature
     const detourMeters = Math.max(0, to.meters + back.meters - direct.meters);
     const addedMinutes = detourSeconds / 60;
     if (addedMinutes > WEIGHTS.maxAddedMinutes) continue;
-    const arrival = at + to.seconds * 1000;
+    const arrival = windowStart.at + to.seconds * 1000;
     const open = openAt(p, arrival);
     if (open === false) continue;
     const fuel = fuelStops.find(s => haversineMiles([s.lat, s.lng], [lat, lng]) <= WEIGHTS.nearFuelMiles);
@@ -152,7 +174,7 @@ async function findStops(trip, request = {}, { apiKey, fetchImpl, sleep, feature
   ranked.sort((a, b) => b.score - a.score);
   const results = ranked.slice(0, WEIGHTS.maxResults);
   results[0].best = true;
-  return { status: 'ok', query, position, searchedMiles, results };
+  return { status: 'ok', query, position, windowStart, searchedMiles, results };
 }
 
 module.exports = { WEIGHTS, DEFAULT_MINUTES, STOP_FIELDS, findStops, openAt, score };
