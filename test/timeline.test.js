@@ -2,7 +2,7 @@
 // Weather timeline (plan 5.1): sample points, arrival times with stop time included, dark/light, place labels.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { buildTimeline, placeLabel, atDeparture, isDark, formatTime } = require('../src/core/timeline');
+const { buildTimeline, positionAt, placeLabel, atDeparture, isDark, formatTime } = require('../src/core/timeline');
 const { planFullTrip } = require('../src/core/trip');
 const { straightRoute } = require('./helpers');
 const { INPUT, fakeGoogle } = require('./fake-google');
@@ -13,7 +13,7 @@ function fakeTrip(miles, stopMiles, stopFields = {}) {
   let t = 0, prev = 0;
   const stops = stopMiles.map((mile, i) => {
     const legSeconds = (mile - prev) * 60; t += legSeconds; prev = mile;
-    const s = { mile, lat: 40, lng: route.points[Math.round(mile * 2)]?.[1] ?? -111, name: 'Chevron', address: '', legSeconds, arriveAfterSeconds: t, ...stopFields[i] };
+    const s = { mile, routeMile: mile, lat: 40, lng: route.points[Math.round(mile * 2)]?.[1] ?? -111, name: 'Chevron', address: '', legSeconds, arriveAfterSeconds: t, ...stopFields[i] };
     t += 15 * 60; return s;
   });
   const finalLegSeconds = (miles - prev) * 60;
@@ -49,10 +49,15 @@ test('timeline: arrival = departure + driving + time at earlier fuel stops', asy
   const fuel = tl.filter(p => p.kind === 'fuel');
   assert.deepEqual(fuel.map(p => p.secondsFromStart), trip.stops.map(s => s.arriveAfterSeconds));
   assert.equal(tl.at(-1).secondsFromStart, trip.totalSeconds);
-  const [a, b] = trip.stops, after = tl.find(p => p.kind === 'sample' && p.mile > a.mile && p.mile < b.mile);
+  const [a, b] = trip.stops, after = tl.find(p => p.kind === 'sample' && p.mile > a.routeMile && p.mile < b.routeMile);
   const leave = a.arriveAfterSeconds + 15 * 60;
-  assert.ok(Math.abs(after.secondsFromStart - (leave + b.legSeconds * (after.mile - a.mile) / (b.mile - a.mile))) < 1e-6, 'includes the 15 min at stop 1');
+  assert.ok(Math.abs(after.secondsFromStart - (leave + b.legSeconds * (after.mile - a.routeMile) / (b.routeMile - a.routeMile))) < 1e-6, 'includes the 15 min at stop 1');
   assert.ok(tl.every((p, i) => i === 0 || p.secondsFromStart >= tl[i - 1].secondsFromStart));
+
+  // Route miles (#32): a leg that is only a detour (the next stop at the same route mile) is driven in place, not a stop.
+  const detour = fakeTrip(400, [197, 197]), [s1, s2] = detour.stops;
+  Object.assign(s2, { legSeconds: 600, arriveAfterSeconds: s2.arriveAfterSeconds + 600 }); detour.totalSeconds += 600;
+  assert.deepEqual([s1.arriveAfterSeconds + 60, s1.arriveAfterSeconds + 15 * 60 + 300, s2.arriveAfterSeconds + 60].map(t => positionAt(detour, t)?.mile ?? null), [null, 197, null]);
 
   const dep = Date.parse('2026-12-06T16:00:00Z');
   for (const d of [dep, new Date(dep)]) assert.deepEqual(atDeparture(tl, d).map(p => p.arrival), tl.map(p => dep + p.secondsFromStart * 1000));

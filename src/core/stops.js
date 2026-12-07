@@ -67,7 +67,7 @@ const score = (rating, n, addedMinutes) => {
   return (r * count + WEIGHTS.priorRating * WEIGHTS.priorCount) / (count + WEIGHTS.priorCount) - WEIGHTS.perAddedMinute * addedMinutes;
 };
 
-// Where the search starts (or ends): where the driver is `seconds` after leaving, as { lat, lng, mile, secondsFromStart },
+// Where the search starts (or ends): where the driver is `seconds` after leaving, as { lat, lng, mile (route miles), secondsFromStart },
 // where secondsFromStart is when the driver sets off from there. At or before departure that is the start, at departure;
 // while stopped (fuel or extra) it is the stop, when the driver leaves it, since the drive to a place starts then.
 function windowStartAt(trip, route, seconds) {
@@ -79,17 +79,16 @@ function windowStartAt(trip, route, seconds) {
   if (moving) return { ...moving, secondsFromStart: seconds };
   // Not moving between leaving and arriving: stopped at the last stop reached. Anchor 2i+2 is leaving stop i.
   const stops = trip.stops || [], i = stops.findLastIndex(s => s.arriveAfterSeconds < seconds), s = stops[i];
-  return { lat: s.lat, lng: s.lng, mile: s.mile, secondsFromStart: anchorsOf(trip)[2 * i + 2].seconds };
+  return { lat: s.lat, lng: s.lng, mile: s.routeMile, secondsFromStart: anchorsOf(trip)[2 * i + 2].seconds };
 }
 
-// The stops still ahead when the driver sets off from the window's start, as { mile, seconds }: the route mile it projects to
-// and the time it adds to a drive past it, which Google's drive time leaves out (#46): its minutes there, and for an added
-// stop its detour. A place is past a stop when it projects further along, as the planner orders them, rather than by time,
-// which the timeline's mile scale (#32) can shift.
-function stopsAhead(trip, route, from) {
+// The stops still ahead when the driver sets off from the window's start, as { mile, seconds }: the route mile the planner
+// placed it at and the time it adds to a drive past it, which Google's drive time leaves out (#46): its minutes there, and for
+// an added stop its detour. A place is past a stop when it projects further along, as the planner orders them.
+function stopsAhead(trip, from) {
   const anchors = anchorsOf(trip);
   return (trip.stops || []).flatMap((s, i) => (s.arriveAfterSeconds > from.secondsFromStart
-    ? [{ mile: projectMile(route, [s.lat, s.lng]).mile, seconds: anchors[2 * i + 2].seconds - s.arriveAfterSeconds + (s.kind === 'stop' ? s.detourSeconds : 0) }]
+    ? [{ mile: s.routeMile, seconds: anchors[2 * i + 2].seconds - s.arriveAfterSeconds + (s.kind === 'stop' ? s.detourSeconds : 0) }]
     : []));
 }
 
@@ -171,7 +170,7 @@ async function findStops(trip, request = {}, { apiKey, fetchImpl, sleep, feature
     return { status: 'error', message: `Couldn't work out the added drive time right now. ${e.message}` };
   }
 
-  const fuelStops = (trip.stops || []).filter(s => s.kind !== 'stop'), ahead = stopsAhead(trip, route, from);
+  const fuelStops = (trip.stops || []).filter(s => s.kind !== 'stop'), ahead = stopsAhead(trip, from);
   const ranked = [];
   for (const { p, lat, lng, mile, to, back } of candidates) {
     const detourSeconds = Math.max(0, to.seconds + back.seconds - direct.seconds);

@@ -42,8 +42,9 @@ test.before(async () => {
   noStops = await planFullTrip({ ...INPUT, tank: 100 }, { apiKey: 'k', fetchImpl: fakeGoogle().fetchImpl }); // makes it on one tank
   slow = await planFullTrip(INPUT, { apiKey: 'k', fetchImpl: fakeGoogle({ mph: 15 }).fetchImpl }); // about two days on the road
   wxStormy = await weatherOver(sample, { weather: STORMY }, { twoZones: true });
-  // The second fuel stop's forecast fails (and the sample point at the same spot); warnings can't be checked past mile 700.
-  wxPartial = await weatherOver(sample, { fail: ({ lng }) => (between(lng, -119.6, -119.5) ? 500 : null), alertsFail: ({ lng }) => (lng < -123 ? 'network' : null) });
+  // The second fuel stop's forecast fails (and the sample point at the same spot), and the one at mile 650's; warnings can't
+  // be checked at mile 600 or past mile 800.
+  wxPartial = await weatherOver(sample, { fail: ({ lng }) => (between(lng, -119.6, -119.5) || between(lng, -121.1, -121.0) ? 500 : null), alertsFail: ({ lng }) => (lng < -123 || between(lng, -120.4, -120.2) ? 'network' : null) });
   wxTotal = await weatherOver(sample, { fail: () => 500 });
   wxSlow = await weatherOver(slow, {}, { twoZones: true });
 });
@@ -459,11 +460,11 @@ test('ui: stops: typing never searches and each press makes one search at a time
       ]);
       // Each card leads with when you'd get there, in the place's own time; one line on a desktop.
       assert.deepEqual(await page.locator('.stopcard-when').allTextContents(), getThere);
-      assert.equal(getThere[0], 'Get there about 1:20 pm', 'searched at 1:30 pm: the drive counts from 1:00 pm, where the search starts, and takes 20 min');
+      assert.equal(getThere[0], 'Get there about 1:26 pm', 'searched at 1:30 pm: the drive counts from 1:00 pm, where the search starts, and takes 26 min');
       assert.equal(await page.locator('.stopcard-line').first().textContent(), `${getThere[0]} · 4.6 stars from 1,840 reviews · adds 4 min · open when you arrive`);
       if (!phone) assert.deepEqual(await page.locator('.stopcard-line').evaluateAll(ls => ls.map(l => Math.round(l.getBoundingClientRect().height / parseFloat(getComputedStyle(l).lineHeight)))), [1, 1, 1], 'one line each');
       assert.equal(await text(page, '#stopWhere'), `Around 1:30 pm you'll be ${stopsAhead.position.near}. Best matches for "tacos" on the road ahead of there:`);
-      assert.equal(stopsAhead.position.near, '217 mi past Gas 8');
+      assert.equal(stopsAhead.position.near, '249 mi past Gas 8');
       assert.equal(await text(page, '#stopResults .stopfoot'), 'Places you\'d reach between 1:00 and 2:00 pm, ranked by rating, reviews and added drive time.');
       assert.equal(await page.isVisible('#stopMessage'), false, 'no message with results');
       // Keyboard: on from the button to each card's add button, in order.
@@ -571,8 +572,8 @@ test('ui: stops: adding a place re-plans with it as an extra stop: its own row w
       assert.match(await row.locator('.help').textContent(), /^45 min stop · adds 4 min of driving\n1 Main St, Town popular, ID 83702, USA$/);
       assert.equal(await row.locator('.cost').textContent(), '45 minYour stop');
       assert.equal(await row.locator('.pill').count(), 0, 'not priced');
-      assert.equal(await row.locator('.legtime').textContent(), `🕑 ~2h 57m from start · 2h 57m into the trip`);
-      assert.equal(Math.round(stop.arriveAfterSeconds / 60), 177);
+      assert.equal(await row.locator('.legtime').textContent(), `🕑 ~3h 26m from start · 3h 26m into the trip`);
+      assert.equal(Math.round(stop.arriveAfterSeconds / 60), 206);
       assert.equal(await row.locator('.stopremove').getAttribute('aria-label'), 'Remove Popular Tacos');
       // No priced station within a mile of it in this fixture: the row says so, and there is no toggle, as on and off plan the same trip.
       assert.deepEqual(stop.fillUp, { status: 'none' });
@@ -639,7 +640,7 @@ test('ui: weather: rows show each place\'s arrival time from the first load; the
     try {
       await planWithWeather(page);
       assert.equal(await text(page, '#wxSentence'), first.sentence);
-      assert.match(first.sentence, /^Snow 160 mi past Gas 8 around 12:35 pm\. Leaving 3 hours later misses it\.$/);
+      assert.match(first.sentence, /^Snow 174 mi past Gas 8 around 12:28 pm\. Leaving 3 hours later misses it\.$/);
       assert.equal(await text(page, '#wxSwitch'), 'Leave Mon 9:00 am instead');
       assert.match(await text(page, '#wxWhen'), /^LEAVING MON DEC 7 6:00 AM · ARRIVING 5:55 PM$/, 'arriving in Pacific time');
       const before = await page.locator('.stop .wxclock').allTextContents();
@@ -705,7 +706,7 @@ test('ui: weather: balloons over the start, each fuel stop, the destination and 
     try {
       await planWithWeather(page); await settled(page);
       const balloons = page.locator('.wxb');
-      assert.equal(await balloons.count(), sample.stops.length + 3, 'start, 3 fuel stops, destination, and the snow 160 mi past Gas 8');
+      assert.equal(await balloons.count(), sample.stops.length + 3, 'start, 3 fuel stops, destination, and the snow 174 mi past Gas 8');
       const boxes = await rects(balloons), map = (await rects(page.locator('#map')))[0];
       for (let i = 0; i < boxes.length; i++) {
         const b = boxes[i];
@@ -716,16 +717,16 @@ test('ui: weather: balloons over the start, each fuel stop, the destination and 
       assert.deepEqual(await page.locator('.wxb .wxb-temp').allTextContents(), shown.map(p => `${p.tempF}°F`), 'each balloon shows its point\'s temperature, along the route');
       assert.deepEqual(shown.map(p => p.tempF), [40, 40, 29, 38, 40, 40]);
       const start = balloons.filter({ hasText: 'Provo · start' });
-      const snow = balloons.filter({ has: page.locator('.wxb-name', { hasText: '160 mi past Gas 8' }) });
+      const snow = balloons.filter({ has: page.locator('.wxb-name', { hasText: '174 mi past Gas 8' }) });
       assert.equal(await snow.count(), 1, 'the worst moment gets its own balloon');
       assert.equal(await snow.locator('.wxb-temp').textContent(), '29°F');
       assert.ok(await snow.locator('.wxb-icon svg').count() === 1);
       if (!phone) {
         assert.equal(await start.locator('.wxb-time').textContent(), 'Mon 6:00 am');
         assert.equal(await start.locator('.wxb-cond').textContent(), 'Clear');
-        assert.equal(await snow.locator('.wxb-time').textContent(), 'Mon 12:35 pm');
+        assert.equal(await snow.locator('.wxb-time').textContent(), 'Mon 12:28 pm');
         assert.equal(await snow.locator('.wxb-cond').textContent(), 'Snow');
-        assert.deepEqual(await balloons.locator('.wxb-name').allTextContents(), ['Provo · start', 'Gas 8 · fuel', '160 mi past Gas 8', 'Gas 8 · fuel', 'Gas 10 · fuel', 'Albany · arrive']);
+        assert.deepEqual(await balloons.locator('.wxb-name').allTextContents(), ['Provo · start', 'Gas 8 · fuel', '174 mi past Gas 8', 'Gas 8 · fuel', 'Gas 10 · fuel', 'Albany · arrive']);
         const times = await balloons.locator('.wxb-time').allTextContents();
         assert.deepEqual(await page.locator('.stop .wxclock').allTextContents(), times.filter((_, i) => i !== 2), 'each row\'s time matches its balloon, Pacific ones included');
       } else {
@@ -792,8 +793,8 @@ test('ui: weather: no forecast shows "No forecast yet", a partial failure names 
     const gap = page.locator('.wxb', { has: page.locator('.wxb-name', { hasText: 'Gas 8 · fuel' }) }).nth(1);
     assert.equal(await gap.locator('.wxb-cond').textContent(), 'No forecast yet');
     assert.equal(await page.locator('.wxb-cond', { hasText: /^Clear$/ }).count(), sample.stops.length + 1, 'the rest are clear; the gap is never shown as clear');
-    assert.equal(await text(page, '#wxNote'), 'No forecast yet at mile 479 and at mile 550. ' + wxPartial.alertsNote);
-    assert.match(wxPartial.alertsNote, /couldn't be checked at mile 731, between mile 800 and 880/);
+    assert.equal(await text(page, '#wxNote'), 'No forecast yet at mile 550 and at mile 650. ' + wxPartial.alertsNote);
+    assert.match(wxPartial.alertsNote, /couldn't be checked at mile 600, between mile 800 and 880/);
     assert.equal(await text(page, '#wxSentence'), wxPartial.candidates[0].sentence);
 
     for (const message of [wxTotal.message, 'Weather forecasts are not available for this trip right now.']) {
@@ -840,7 +841,7 @@ test('ui: stops: with the weather on, the "Around" times and the search follow t
       assert.match(await text(page, '#wxWhen'), /^LEAVING MON DEC 7 9:00 AM · /);
       const chosen = wxWithStop.candidates.find(c => c.departure === NINE), sp = chosen.points.find(p => p.kind === 'stop');
       const clock = formatTime(NINE + sp.secondsFromStart * 1000, ZONE, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
-      assert.equal(clock, 'Mon 11:56 am');
+      assert.equal(clock, 'Mon 12:25 pm');
       const row = page.locator('.stop', { has: page.locator('.stopremove') });
       assert.equal(await row.locator('.wxclock').textContent(), clock, 'the stop\'s row has its arrival time');
       assert.equal(await row.locator('.wxtag').textContent(), 'Clear · 40°F', 'and its weather tag');
@@ -946,21 +947,21 @@ test('ui: play the drive: the slider moves the car and its bubble (local time in
     assert.deepEqual(await balloonOpacity(page), ['1']);
     const start = await carAt(page);
 
-    const snow = point('160 mi past Gas 8'), vSnow = Math.round(snow.secondsFromStart / total * 1000);
+    const snow = point('174 mi past Gas 8'), vSnow = Math.round(snow.secondsFromStart / total * 1000);
     await scrub(page, vSnow);
     assert.notDeepEqual(await carAt(page), start, 'the slider moves the car');
-    assert.deepEqual(await bubble(page), { shown: true, time: bubbleClock(c.departure, at(vSnow), ZONE), cond: 'Snow', temp: '29°F', place: '160 mi past Gas 8', lvl: 'postpone' });
-    assert.equal((await bubble(page)).time, 'MON 12:36 PM');
+    assert.deepEqual(await bubble(page), { shown: true, time: bubbleClock(c.departure, at(vSnow), ZONE), cond: 'Snow', temp: '29°F', place: '174 mi past Gas 8', lvl: 'postpone' });
+    assert.equal((await bubble(page)).time, 'MON 12:28 PM');
     assert.deepEqual(await balloonOpacity(page), ['0.3'], 'balloons fade while the car is on the road');
-    assert.match(await page.getAttribute('#wxScrub', 'aria-valuetext'), /^Mon 12:36 pm, Snow, 29°F, 160 mi past Gas 8$/);
+    assert.match(await page.getAttribute('#wxScrub', 'aria-valuetext'), /^Mon 12:28 pm, Snow, 29°F, 174 mi past Gas 8$/);
 
-    const dusk = point('221 mi past Gas 8'), vDusk = Math.round(dusk.secondsFromStart / total * 1000);
+    const dusk = point('250 mi past Gas 8'), vDusk = Math.round(dusk.secondsFromStart / total * 1000);
     assert.equal(dusk.timeZone, PACIFIC); assert.equal(dusk.dark, true);
     await page.focus('#wxScrub');
     for (let v = vSnow; v < vDusk; v++) await page.keyboard.press('ArrowRight');
     assert.equal(await slider(page), vDusk, 'the slider works by keyboard');
-    assert.deepEqual(await bubble(page), { shown: true, time: `${bubbleClock(c.departure, at(vDusk), PACIFIC)} · AFTER DARK`, cond: 'Clear', temp: '40°F', place: '221 mi past Gas 8', lvl: 'clear' });
-    assert.equal((await bubble(page)).time, 'MON 4:36 PM · AFTER DARK', 'Pacific time, an hour behind Provo');
+    assert.deepEqual(await bubble(page), { shown: true, time: `${bubbleClock(c.departure, at(vDusk), PACIFIC)} · AFTER DARK`, cond: 'Clear', temp: '40°F', place: '250 mi past Gas 8', lvl: 'clear' });
+    assert.equal((await bubble(page)).time, 'MON 4:33 PM · AFTER DARK', 'Pacific time, an hour behind Provo');
 
     // Fuel stop 1: arrive at 13727 s, leave 15 minutes later. 1000 slider steps cover the trip, about 47 s each.
     const stop = sample.stops[0], arrive = Math.ceil(stop.arriveAfterSeconds / total * 1000), leave = Math.floor((stop.arriveAfterSeconds + sample.stopMinutes * 60) / total * 1000);
@@ -993,7 +994,7 @@ test('ui: play the drive: a departure change keeps the car\'s trip time and upda
     await page.evaluate(() => { window.__frames = 0; const raf = window.requestAnimationFrame; window.requestAnimationFrame = f => { window.__frames++; return raf(f); }; });
     const frames = () => page.evaluate(() => window.__frames);
     const [first, better] = wxStormy.candidates, total = sample.totalSeconds;
-    const snow = first.points.find(p => p.place === '160 mi past Gas 8'), v = Math.round(snow.secondsFromStart / total * 1000);
+    const snow = first.points.find(p => p.place === '174 mi past Gas 8'), v = Math.round(snow.secondsFromStart / total * 1000);
     await scrub(page, v);
     const car = await carAt(page);
     assert.equal((await bubble(page)).cond, 'Snow');
@@ -1001,8 +1002,8 @@ test('ui: play the drive: a departure change keeps the car\'s trip time and upda
     await page.waitForFunction(s => document.getElementById('wxSentence').textContent === s, better.sentence);
     assert.equal(await slider(page), v, 'the car keeps its place in the trip');
     assert.deepEqual(await carAt(page), car);
-    assert.deepEqual(await bubble(page), { shown: true, time: bubbleClock(better.departure, v / 1000 * total, ZONE), cond: 'Clear', temp: '40°F', place: '160 mi past Gas 8', lvl: 'clear' });
-    assert.equal((await bubble(page)).time, 'MON 3:36 PM');
+    assert.deepEqual(await bubble(page), { shown: true, time: bubbleClock(better.departure, v / 1000 * total, ZONE), cond: 'Clear', temp: '40°F', place: '174 mi past Gas 8', lvl: 'clear' });
+    assert.equal((await bubble(page)).time, 'MON 3:28 PM');
     assert.match(await page.locator('#wxDrive .wxends').textContent(), /^9:00 am · Provo.*8:55 pm · Albany$/, 'the clocks follow the departure');
     assert.deepEqual(await calls(page), { plan: 1, weather: 1 });
 

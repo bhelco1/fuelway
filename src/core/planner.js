@@ -29,6 +29,8 @@ function choose(candidates) {
  *   A stop's fillUpAt (plan 5.6) is the station to fill to full at while there, { station, distanceMiles, price }, or null when
  *   none was found (the stop's row then says so and the plan fuels as if there were no fill-up).
  */
+// Each stop has two miles (#32): `mile`, miles driven to it (road plus detours, for fuel), and `routeMile`, where it projects onto
+// the route polyline (the scale the trip timeline, the stops search and the map use). A detour adds to `mile`, not `routeMile`.
 async function planTrip(o) {
   const { route, start, tankGal, mpg, findStations } = o;
   const reserve = o.reserve ?? 0.25, startFraction = o.startFraction ?? 1, fuel = o.fuel || 'regular';
@@ -59,7 +61,7 @@ async function planTrip(o) {
       drivenMi += leg; fuelMi -= leg; done = f;
       stops.push({
         kind: 'stop', id: e.id, name: e.name, address: e.address, lat: e.lat, lng: e.lng, minutes: e.minutes,
-        mile: drivenMi, legMiles: leg, offMiles: e.offMiles, detourMiles: e.detourMi, detourSeconds: e.detourSeconds,
+        mile: drivenMi, routeMile: e.mile, legMiles: leg, offMiles: e.offMiles, detourMiles: e.detourMi, detourSeconds: e.detourSeconds,
         arrivalGallons: fuelMi / mpg, arrivalFraction: fuelMi / rangeMi,
       });
       if (e.fillUpAt === null) stops.at(-1).fillUp = { status: 'none' };
@@ -136,7 +138,7 @@ async function planTrip(o) {
     const gallons = (rangeMi - arrivalMi) / mpg;
     stops.push({
       id: picked.id, name: picked.name, address: picked.address, lat: picked.lat, lng: picked.lng, mapsUri: picked.mapsUri,
-      mile: drivenMi + legMiles, legMiles, offMiles: picked.offMiles,
+      mile: drivenMi + legMiles, routeMile: picked.along, legMiles, offMiles: picked.offMiles,
       // Google's time runs from the last fuel stop; after a fill-up on the way the leg starts there, so it is estimated instead.
       driveSeconds: !refilled && Number.isFinite(picked.driveSeconds) && picked.driveSeconds > 0 ? picked.driveSeconds : null,
       arrivalGallons: arrivalMi / mpg, arrivalFraction: arrivalMi / rangeMi,
