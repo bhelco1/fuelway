@@ -12,6 +12,14 @@ Fuelway plans once, then stays still. `planFullTrip` (`src/core/trip.js`) geocod
 
 Seven pieces, each of which can be chosen on its own. Desktop has no GPS, so every piece is phone-only, and the desktop app stays exactly as it is.
 
+**Effort** is a rough size, judged against the work already done on Weather and Stops:
+
+- **S (small):** one short PR, a few files and a handful of tests; about the size of C4's README and check work, or one worker session.
+- **M (medium):** one larger PR or two, with new logic and its own tests; about the size of C1 (extra stops in the planner) or C3 (the Add a stop box).
+- **L (large):** several PRs, or anything that can only be proved on a real phone in a real car.
+
+These are estimates, not measurements.
+
 A fact that shapes all of them: Google Maps, which Fuelway already opens, does the turn-by-turn navigation. Fuelway should not copy that. Its live job is the fuel job: where you are against the plan, how much fuel you have, whether the next stop still makes sense, and what it costs.
 
 ### 2.1 Live position on the phone
