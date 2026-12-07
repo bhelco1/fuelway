@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { planFullTrip } = require('../src/core/trip');
-const { haversineMiles, METERS_PER_MILE } = require('../src/core/geo');
+const { haversineMiles, buildRoute, projectMile, pointAtMile, METERS_PER_MILE } = require('../src/core/geo');
 const { findStops } = require('../src/core/stops');
 const { buildTimeline, placeLabel } = require('../src/core/timeline');
 const { createHash } = require('node:crypto');
@@ -172,7 +172,7 @@ async function fillPlan(extraStops, fake = {}, features) {
   const g = fakeGoogle({ updateTime: updated, ...fake });
   let planner = 0;
   const t = await planFullTrip({ ...INPUT, departure, extraStops }, { apiKey: 'k', fetchImpl: g.fetchImpl, features, progress: m => { planner += m.startsWith('Finding gas stations') ? 1 : 0; } });
-  return { t, fillSearches: g.calls.stations - planner };
+  return { t, fillSearches: g.calls.stations - planner, calls: g.calls };
 }
 const fuelStops = t => t.stops.filter(s => s.kind !== 'stop');
 
@@ -227,6 +227,17 @@ test('trip: with no priced station within a mile the stop says so and the plan f
   const late = await fillPlan([extraAt(1500)], { fillUpNear: PTS[1500] }), last = late.t.stops.at(-1);
   assert.equal(last.fillUp.status, 'filled');
   assert.equal(late.t.finalLegSeconds, Math.round(haversineMiles([last.fillUp.station.lat, last.fillUp.station.lng], PTS[1600]) * 1.05 / MPH * 3600));
+  // A place 1.8 mi off the road: the search runs 2 mi plus that distance either side of where it meets the road. The fill-up
+  // searches come before the planner's, so it is the first. The ends are exact points of the route, so they must match to
+  // within the polyline's rounding (1e-5 degrees, under 0.001 mi); 0.01 mi leaves room for that and nothing else.
+  const offRoad = { lat: PTS[FILL_AT][0] + 0.02322, lng: PTS[FILL_AT][1] + 0.01624 };
+  const wide = await fillPlan([extraAt(FILL_AT, offRoad)], { fillUpNear: [offRoad.lat, offRoad.lng] });
+  const road = buildRoute(wide.t.points, wide.t.routeMiles * METERS_PER_MILE), { mile, offMiles } = projectMile(road, [offRoad.lat, offRoad.lng]);
+  assert.ok(offMiles > 1.7 && offMiles < 1.9, `off the road by ${offMiles} mi`);
+  const line = wide.calls.stationLines[0];
+  assert.ok(haversineMiles(line[0], pointAtMile(road, mile - 2 - offMiles)) < 0.01, 'starts 2 mi plus the offset before the stop');
+  assert.ok(haversineMiles(line.at(-1), pointAtMile(road, mile + 2 + offMiles)) < 0.01, 'ends 2 mi plus the offset past it');
+  assert.equal(wide.t.stops.find(s => s.kind === 'stop').fillUp.station.id, 'fill-near');
   const offSwitch = await fillPlan([extraAt(FILL_AT)], { fillUpNear: PTS[FILL_AT] }, OFF_STOPS);
   assert.equal(offSwitch.fillSearches, 0);
   assert.equal(offSwitch.t.stops.length, 3);

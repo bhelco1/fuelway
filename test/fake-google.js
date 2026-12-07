@@ -19,9 +19,9 @@ const ROUTE_MILES = 880, MPH = 63;
 // fuel stop) adds a place 0.3 mi from it; `earlier` adds one halfway along the part of the stretch before its last 60 miles,
 // which is the 30 minutes before the asked time. calls.stops records each stops search's body, field mask and reply.
 // `fillUpNear` ([lat, lng], a food stop, plan 5.6) adds the FILL_UP stations around it to any gas-station search that passes
-// within 3 miles of it; `fillUpOnly` keeps just the named ones.
+// within 3 miles of it; `fillUpOnly` keeps just the named ones. calls.stationLines holds each gas-station search's polyline.
 function fakeGoogle({ failLastLeg = false, updateTime, mph = MPH, nearFuel = null, earlier = false, failStops = null, fillUpNear = null, fillUpOnly = null } = {}) {
-  const calls = { geocode: [], route: [], routeTo: [], stations: 0, urls: [], stops: [] };
+  const calls = { geocode: [], route: [], routeTo: [], stations: 0, stationLines: [], urls: [], stops: [] };
   const fetchImpl = async (url, opts) => {
     calls.urls.push(String(url));
     const body = JSON.parse(opts.body);
@@ -46,6 +46,7 @@ function fakeGoogle({ failLastLeg = false, updateTime, mph = MPH, nearFuel = nul
     if (body.includedType === 'gas_station') {
       calls.stations++;
       const line = decode(body.searchAlongRouteParameters.polyline.encodedPolyline), seg = line.filter((_, i) => i % 15 === 0);
+      calls.stationLines.push(line);
       const o = body.routingParameters.origin, at = updateTime || new Date().toISOString();
       const fill = fillUpNear && line.some(p => haversineMiles(p, fillUpNear) <= 3)
         ? FILL_UP.filter(f => !fillUpOnly || fillUpOnly.includes(f.id)).map(f => ({ ...f, point: [fillUpNear[0] + f.miles / 69, fillUpNear[1]] })) : [];
