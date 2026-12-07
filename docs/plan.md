@@ -11,7 +11,7 @@ Phases as worked through with Bobby. Status here is mirrored by `STATUS.json`.
 | 5 | Android app (Capacitor): first build and on-phone test | todo (project built; first build is Bobby's) |
 | 6 | iPhone app | not started; needs an Apple Developer membership ($99/yr), Bobby's call |
 | 7 | Weather on the trip map (go-or-wait sentence, balloons at each stop, play the drive) | done (dev plan, Phase B) |
-| 8 | Stops along the way (food by craving and time, fill up where you eat) | active: built; Bobby trying it with a real key (C4); fixing #44 (time window) |
+| 8 | Stops along the way (food by craving and time, fill up where you eat) | active: built; Bobby trying it with a real key (C4) |
 
 ## Phase 4: project setup
 

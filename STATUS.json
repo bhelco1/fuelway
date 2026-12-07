@@ -46,9 +46,8 @@
       "status": "active"
     }
   ],
-  "now": "Stops along the way built, with fill-up at food stops (108 tests). Bobby is trying it on a real key; fixing the food time window (#44).",
+  "now": "Stops along the way built: fill-up at food stops and a 30-minute food window (109 tests). Bobby is trying it on a real key (C4).",
   "next": [
-    "Fix #44: offer only places within 30 minutes of the chosen time",
     "Finish C4 with Bobby, then D1r: share the builds",
     "Android: first build and on-phone test",
     "Later: live trip mode (designed, saved)"
