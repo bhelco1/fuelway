@@ -4,7 +4,7 @@ Research from the providers' own documentation, read on 2026-12-05. Every statem
 
 ## Summary for Bobby
 
-- One trip costs about **150 Weather API calls**: up to 30 points × 5 pages of 24 hours each (5 days). [pageSize max 24](https://developers.google.com/maps/documentation/weather/reference/rest/v1/forecast.hours/lookup), [each successful request is billed](https://developers.google.com/maps/billing-and-pricing/sku-details/environment#weather-ess-sku)
+- One trip costs about **150 Weather API calls**: up to 30 points × 5 pages of 24 hours each (5 days). [pageSize max 24](https://developers.google.com/maps/documentation/weather/reference/rest/v1/forecast.hours/lookup), [each successful request is billed](https://developers.google.com/maps/billing-and-pricing/sku-details/environment#weather-ess-sku) Measured once built (2026-12-07, #52, over the test fakes): about 75–90 calls for a 600-mile trip and at most about 210 for the longest (30 points × 7 pages), because each forecast must reach the last candidate departure, 4 days on, plus the drive.
 - The first **10,000 calls a month are free**, then **$0.15 per 1,000**. That is about 66 full trips a month free, and about 2 cents a trip after that. [Pricing](https://developers.google.com/maps/billing-and-pricing/pricing#environment-pricing)
 - That is plenty for personal use for a few people.
 - It works with a plain API key, and the key can be restricted to the Weather API, like the other three APIs. [API key page](https://developers.google.com/maps/documentation/weather/get-api-key)

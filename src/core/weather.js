@@ -21,8 +21,10 @@ const NWS_HEADERS = Object.freeze({ 'User-Agent': 'Fuelway (github.com/bhelco1/f
 const NWS_TIMEOUT_MS = 15000, NWS_RETRY_MS = 5000, MAX_ALERTS = 100;
 
 const floorHour = ms => Math.floor(ms / HOUR) * HOUR;
-// The API counts hours from the start of the current hour; this many reach the hour holding `until`.
-const hoursUntil = (until, now) => Math.min(MAX_HOURS, Math.max(1, Math.floor((until - floorHour(now)) / HOUR) + 1));
+// The API counts hours from the start of the current hour; this many reach the hour holding `until`, rounded up to whole
+// pages: the pages cost the same, and a re-plan that makes the trip a little longer can reuse the forecast (#52).
+const hoursUntil = (until, now) => Math.min(MAX_HOURS,
+  Math.ceil(Math.max(1, Math.floor((until - floorHour(now)) / HOUR) + 1) / PAGE_SIZE) * PAGE_SIZE);
 const lastDeparture = (timeZone, now) => candidateDepartures([{ forecast: { timeZone } }], now).departures.at(-1);
 
 // A value in the units the API says it used, in imperial; a value with no unit is in the units asked for (IMPERIAL);

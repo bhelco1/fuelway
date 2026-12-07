@@ -7,7 +7,7 @@ const { fetchForecast, weatherFor, createForecastCache } = require('../src/core/
 const { planFullTrip } = require('../src/core/trip');
 const { buildTimeline } = require('../src/core/timeline');
 const { createBridge } = require('../mobile/bridge-core');
-const { INPUT, fakeGoogle } = require('./fake-google');
+const { INPUT, PTS, fakeGoogle } = require('./fake-google');
 const { fakeWeather, pagesAt, nwsAlert } = require('./fake-weather');
 
 const HOUR = 3600000, MIN = 60000;
@@ -68,22 +68,48 @@ test('weather: call budget: ≤ 30 points, one chain per point, ≤ 6 at a time,
   assert.equal(result.candidates.length, 25, 'one fetch serves all 25 candidate departures (5:20 am: all of today is ahead)');
 
   // The start goes first: its zone fixes the last candidate. Before that is known, it asks for the most the start can
-  // need: 4 days + 18 h from local midnight, plus the hour holding that instant = 115 hours.
+  // need: 4 days + 18 h from local midnight, plus the hour holding that instant = 115 hours, asked as its 5 whole pages.
   const chains = locations(fake.calls);
   assert.ok(chains.length <= points.length);
   assert.equal(chains[0], `${START.lat},${START.lng}`);
   const startPages = pagesAt(fake.calls, START);
   assert.deepEqual(startPages.map(p => p.page), [0, 1, 2, 3, 4]);
-  assert.ok(startPages.every(p => p.hours === 115));
-  // Every other point: the hours from the start of this hour that reach the last departure plus the whole trip.
-  const hours = Math.floor((LAST_DEPARTURE + trip.totalSeconds * 1000 - Date.parse('2026-12-07T12:00:00Z')) / HOUR) + 1;
-  assert.equal(hours, 122);
+  assert.ok(startPages.every(p => p.hours === 120));
+  // Every other point: the hours from the start of this hour that reach the last departure plus the whole trip, as whole pages.
+  assert.equal(Math.floor((LAST_DEPARTURE + trip.totalSeconds * 1000 - Date.parse('2026-12-07T12:00:00Z')) / HOUR) + 1, 122);
+  const hours = 144;
   for (const key of chains.slice(1)) {
     const [lat, lng] = key.split(',').map(Number);
     assert.deepEqual(pagesAt(fake.calls, { lat, lng }).map(p => [p.page, p.hours]), [[0, hours], [1, hours], [2, hours], [3, hours], [4, hours], [5, hours]], key);
   }
   assert.equal(fake.calls.urls.length, 5 + (chains.length - 1) * 6);
+  assert.equal(fake.calls.urls.length, 125, 'a first plan costs what it did before #52');
   assert.ok(fake.calls.maxInFlight <= 6, `${fake.calls.maxInFlight} requests at once`);
+
+  // #52: re-plans reuse every forecast that still reaches far enough; only places not fetched yet are asked for.
+  const seen = [...chains];
+  const replan = async (input, google = {}) => {
+    const next = await planFullTrip(input, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime: '2026-12-07T00:00:00Z', ...google }).fetchImpl });
+    const step = fakeWeather({ now: NOW }), had = new Set(seen);
+    assert.equal((await run(next, step, { cache })).status, 'ok');
+    const asked = locations(step.calls);
+    seen.push(...asked);
+    return { trip: next, calls: step.calls.urls.length, refetched: asked.filter(k => had.has(k)), asked };
+  };
+  const meal = { id: 'meal', name: 'Diner', address: '', lat: PTS[200][0], lng: PTS[200][1], minutes: 45,
+    driveMeters: 1000, driveSeconds: 60, backMeters: 1000, backSeconds: 60, detourMeters: 1609.344, detourSeconds: 120 };
+  const added = await replan({ ...INPUT, extraStops: [meal] });
+  assert.deepEqual(added.refetched, [], 'adding a 45-minute stop refetches no place already fetched');
+  assert.equal(added.calls, 6 * added.asked.length);
+  assert.equal(added.calls, 24, 'only the stop and the three fuel stops the fake moved (its stations follow the searched stretch)');
+  const fuel = await replan({ ...INPUT, extraStops: [meal], fuel: 'diesel', backupPrice: 3.9 });
+  assert.deepEqual(fuel.refetched, [], 'a fuel-type re-plan refetches no place already fetched');
+  assert.equal((await replan({ ...INPUT, extraStops: [meal], fuel: 'premium', backupPrice: 3.5 })).calls, 0, 'same stations, other fuel: nothing asked');
+  // A trip whose last hour passes the forecasts fetched does fetch again, with the extra page.
+  const slow = await replan(INPUT, { mph: 20 });
+  const placesBut = (t, start) => new Set(buildTimeline(t).map(p => `${Math.round(p.lat * 100) / 100},${Math.round(p.lng * 100) / 100}`).filter(k => k !== start));
+  assert.deepEqual(new Set(slow.refetched), placesBut(slow.trip, chains[0]), 'every place but the start (its forecast is not tied to the trip) is fetched again');
+  assert.equal(slow.calls, 7 * slow.asked.length);
   // NWS alerts: one request per point, beside its forecast, ≤ 6 at a time; the Google key never goes to NWS.
   assert.deepEqual(nwsPoints(fake.calls).sort(), [...chains].sort(), 'one alerts request per point');
   assert.ok(fake.calls.nwsMaxInFlight <= 6, `${fake.calls.nwsMaxInFlight} alerts requests at once`);
