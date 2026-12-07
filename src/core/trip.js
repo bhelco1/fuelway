@@ -48,9 +48,9 @@ async function planFullTrip(input, { apiKey, fetchImpl, progress = () => {}, sle
   const r = await computeRoute(client, from, to);
   const points = decode(r.encodedPolyline);
   const route = buildRoute(points, r.meters);
+  const findStations = (pts, origin) => searchStations(client, pts, origin);
   // Fill up at a food stop (plan 5.6): `fillUp` is on unless set to false; one station search per stop that fills up.
   // fillUpAt is the station picked, or null when none with a price lies near enough (the plan then fuels as if it were off).
-  const findStations = (pts, origin) => searchStations(client, pts, origin);
   const planned = await Promise.all(extraStops.map(async e => {
     if (e.fillUp === false) return e;
     return { ...e, fillUpAt: await fillUpStation(e, route, { findStations, fuel: input.fuel }) };
