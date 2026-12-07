@@ -17,10 +17,12 @@ const ROUTE_MILES = 880, MPH = 63;
 // `mph` sets the driving speed, so a slower one makes a trip that lasts more than a day.
 // Any other search along a route is a stops search (plan 5.4), answered with STOP_PLACES; `nearFuel` ([lat, lng], a planned
 // fuel stop) adds a place 0.3 mi from it; `earlier` adds one halfway along the part of the stretch before its last 60 miles,
-// which is the 30 minutes before the asked time. calls.stops records each stops search's body, field mask and reply.
+// which is the 30 minutes before the asked time. `timed` replaces all of those with places given by when they are reached: each
+// has `after`, its first leg's seconds from the search's origin, and sits that far along the searched road; one past the
+// road's end is not returned. calls.stops records each stops search's body, field mask and reply.
 // `fillUpNear` ([lat, lng], a food stop, plan 5.6) adds the FILL_UP stations around it to any gas-station search that passes
 // within 3 miles of it; `fillUpOnly` keeps just the named ones. calls.stationLines holds each gas-station search's polyline.
-function fakeGoogle({ failLastLeg = false, updateTime, mph = MPH, nearFuel = null, earlier = false, failStops = null, fillUpNear = null, fillUpOnly = null } = {}) {
+function fakeGoogle({ failLastLeg = false, updateTime, mph = MPH, nearFuel = null, earlier = false, failStops = null, timed = null, fillUpNear = null, fillUpOnly = null } = {}) {
   const calls = { geocode: [], route: [], routeTo: [], stations: 0, stationLines: [], urls: [], stops: [] };
   const fetchImpl = async (url, opts) => {
     calls.urls.push(String(url));
@@ -39,7 +41,7 @@ function fakeGoogle({ failLastLeg = false, updateTime, mph = MPH, nearFuel = nul
     }
     if (body.searchAlongRouteParameters && !body.includedType) {
       if (failStops) return jsonResponse(failStops, { error: { message: 'Fake stops failure ' + failStops } });
-      const reply = stopsReply(body, { mph, nearFuel, earlier });
+      const reply = stopsReply(body, { mph, nearFuel, earlier, timed });
       calls.stops.push({ body, fieldMask: opts.headers['X-Goog-FieldMask'], reply });
       return jsonResponse(200, reply);
     }
@@ -100,7 +102,7 @@ const AHEAD_MILES = 60, ROUTE_SCALE = ROUTE_MILES / PTS.slice(1).reduce((a, p, i
 
 // The reply to a stops search: legs from the routing origin to each place and from the place to the polyline's end,
 // summing to the fake's own origin -> end drive plus the place's `extra`.
-function stopsReply(body, { mph, nearFuel, earlier }) {
+function stopsReply(body, { mph, nearFuel, earlier, timed }) {
   const seg = decode(body.searchAlongRouteParameters.polyline.encodedPolyline), end = seg.at(-1);
   const o = body.routingParameters.origin, origin = [o.latitude, o.longitude];
   const base = fakeDrive(origin, end, mph);
@@ -111,9 +113,13 @@ function stopsReply(body, { mph, nearFuel, earlier }) {
   for (let j = seg.length - 2; j >= 0; j--) toEnd[j] = toEnd[j + 1] + haversineMiles(seg[j], seg[j + 1]) * ROUTE_SCALE;
   const j0 = Math.max(0, toEnd.findLastIndex(m => m >= AHEAD_MILES - 1e-3)), last = seg.length - 1;
   const at = (f, j) => ({ ...f, at: j / last, point: seg[j] });
-  const fixtures = [...STOP_PLACES.map(f => (f.at === 'behind' ? { ...f, point: PTS[Math.max(0, k - 30)] } : at(f, j0 + Math.round(f.at * (last - j0))))),
-    ...(nearFuel ? [{ ...NEAR_FUEL, at: 0.5, point: [nearFuel[0] + 0.3 / 69, nearFuel[1]] }] : []),
-    ...(earlier ? [at(EARLIER, Math.round(j0 / 2))] : [])];
+  // A timed place sits as far along the searched road as Google's drive time to it, less half its extra, would take.
+  const along = f => (f.after - Math.floor(f.extra / 2)) / base.seconds;
+  const fixtures = timed
+    ? timed.filter(f => along(f) >= 0 && along(f) <= 1).map(f => ({ ...f, at: along(f), point: seg[Math.round(along(f) * last)] }))
+    : [...STOP_PLACES.map(f => (f.at === 'behind' ? { ...f, point: PTS[Math.max(0, k - 30)] } : at(f, j0 + Math.round(f.at * (last - j0))))),
+      ...(nearFuel ? [{ ...NEAR_FUEL, at: 0.5, point: [nearFuel[0] + 0.3 / 69, nearFuel[1]] }] : []),
+      ...(earlier ? [at(EARLIER, Math.round(j0 / 2))] : [])];
   const split = (total, f, extra) => { const first = Math.round(total * f) + Math.floor(extra / 2); return [first, total + extra - first]; };
   const extraMeters = f => f.extra / 3600 * mph * METERS_PER_MILE;
   return {
@@ -121,7 +127,7 @@ function stopsReply(body, { mph, nearFuel, earlier }) {
       location: { latitude: f.point[0], longitude: f.point[1] }, rating: f.rating, userRatingCount: f.n, businessStatus: f.status || 'OPERATIONAL',
       utcOffsetMinutes: MOUNTAIN, ...(f.hours && { currentOpeningHours: f.hours }) })),
     routingSummaries: fixtures.map(f => {
-      const fr = f.at === 'behind' ? 0 : f.at, [s0, s1] = split(base.seconds, fr, f.extra);
+      const fr = f.at === 'behind' ? 0 : f.at, [s0, s1] = f.after != null ? [f.after, base.seconds + f.extra - f.after] : split(base.seconds, fr, f.extra);
       const m0 = base.meters * fr + extraMeters(f) / 2, m1 = base.meters * (1 - fr) + extraMeters(f) / 2;
       return { legs: [{ distanceMeters: m0, duration: s0 + 's' }, { distanceMeters: m1, duration: s1 + 's' }] };
     }),
