@@ -50,15 +50,15 @@ src/renderer/        The Fuelway UI (Leaflet map, bundled)
   weather.js         Weather on the map: sentence, balloons, tags
   weatherdrive.js    Play the drive
   stops.js           Stops along the way: the Add a stop box, results, add and remove
-test/                104 tests (node:test, no network): 70 logic + 5 conformance + 29 screen tests
+test/                105 tests (node:test, no network): 71 logic + 5 conformance + 29 screen tests
 ```
 
 ## Commands
 
 ```
 npm install          # once: needed for the screen tests and to run/build the app
-npm test             # all 104 tests (screen tests use your installed Google Chrome)
-npm run test:unit    # the 70 logic and 5 conformance tests (no install needed)
+npm test             # all 105 tests (screen tests use your installed Google Chrome)
+npm run test:unit    # the 71 logic and 5 conformance tests (no install needed)
 npm run test:ui      # just the 29 screen tests
 npm run lint         # ESLint
 npm start            # run in development
@@ -137,7 +137,7 @@ To remove the weather entirely (Play the drive included):
 12. Docs: take the Weather API out of "Get a Google API key", "What it costs", "Built-in key", "Project layout" and "Tests" above, delete this section, and update the test counts here and in `CLAUDE.md`. `docs/weather-api-notes.md`, the `docs/mockup-weather-*.dc.html` mockups and the dev plan are planning records and can stay. Removing tests changes what CI reports to testpulse (see `CLAUDE.md`).
 13. Leftovers that stay on purpose: the `fuelway:planned` view (map and rows), `fuelway:replan` and `fuelway:replan-failed` in `app.js`, `departure` in `trip.js`, and `getFeatures` / `features:get` in the bridges. Stops along the way uses them too. `src/renderer/stops.js` keeps its listeners for `fuelway:weather` and `fuelway:weather-cleared`; with nothing sending them, it uses the trip's departure or the moment the trip was planned.
 
-Removal leaves 75 tests (59 logic and conformance, 16 screen).
+Removal leaves 76 tests (60 logic and conformance, 16 screen).
 
 To remove only Play the drive:
 1. Delete `src/renderer/weatherdrive.js`.
@@ -149,7 +149,7 @@ To remove only Play the drive:
 7. In `test/flags-off.test.js`, delete the `weatherDrive` comment line, `weatherDrive: false,` from `OFF`, the `weatherDrive: 0` check, and ", Play the drive included" from the message.
 8. Optional leftovers (harmless): the `fuelway:weather` and `fuelway:weather-cleared` events `weather.js` sends (Stops along the way still reads them), and Play the drive in this README's Tests line and section.
 
-Removal leaves 97 tests (75 logic and conformance, 22 screen).
+Removal leaves 98 tests (76 logic and conformance, 22 screen).
 
 ## Stops along the way (removable)
 
