@@ -3,9 +3,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { planFullTrip } = require('../src/core/trip');
-const { haversineMiles, METERS_PER_MILE } = require('../src/core/geo');
+const { haversineMiles, buildRoute, projectMile, pointAtMile, METERS_PER_MILE } = require('../src/core/geo');
 const { findStops } = require('../src/core/stops');
 const { buildTimeline, placeLabel } = require('../src/core/timeline');
+const { createHash } = require('node:crypto');
 const { START, PTS, MPH, INPUT, fakeGoogle } = require('./fake-google');
 
 
@@ -101,7 +102,7 @@ test('trip: no extra stops, an empty list, or the switch off all give today\'s t
   assert.equal(off.stops.length, 3); assert.equal(off.miles, base.miles);
   assert.deepEqual(off, base);
   assert.deepEqual(await plan({ ...INPUT, extraStops: [{ bad: true }] }, OFF_STOPS), base, 'with the switch off the list is not even read');
-  for (const [field, value] of [['lat', NaN], ['lng', Infinity], ['minutes', -1], ['minutes', '30'], ['detourMeters', -5], ['detourSeconds', -1], ['detourSeconds', undefined], ['driveMeters', null], ['backSeconds', NaN]]) {
+  for (const [field, value] of [['lat', NaN], ['lng', Infinity], ['minutes', -1], ['minutes', '30'], ['detourMeters', -5], ['detourSeconds', -1], ['detourSeconds', undefined], ['driveMeters', null], ['backSeconds', NaN], ['fillUp', 'false'], ['fillUp', 1], ['fillUp', null]]) {
     await assert.rejects(plan({ ...INPUT, extraStops: [extraAt(500, { [field]: value })] }), new RegExp(`Extra stop 1: "${field}" must`), `${field}=${value} accepted`);
   }
   await assert.rejects(plan({ ...INPUT, extraStops: 'tacos' }), /Extra stops must be a list/);
@@ -161,4 +162,83 @@ test('trip: search for a stop, add the best pick, re-plan: its detour and minute
   assert.deepEqual(tl.map(p => p.kind).filter(k => k !== 'sample'), ['start', 'stop', 'fuel', 'fuel', 'fuel', 'destination']);
   assert.equal(tl[i].secondsFromStart, stop.arriveAfterSeconds);
   assert.equal(placeLabel(tl, i), 'Popular Tacos');
+});
+
+// Fill up at a food stop (plan 5.6). The fake's fill-up stations sit around the stop: the nearest priced one within a mile is
+// fill-near (0.6 mi); fill-cheaper (0.9 mi) and fill-out (1.05 mi) are cheaper, and fill-unpriced (0.2 mi) sells only diesel.
+// Planner searches are counted by their progress lines, so whatever else the fake was asked is the fill-up's searches.
+const FILL_AT = 950, updated = '2026-12-01T00:00:00Z', departure = '2026-12-07T09:00:00-07:00';
+async function fillPlan(extraStops, fake = {}, features) {
+  const g = fakeGoogle({ updateTime: updated, ...fake });
+  let planner = 0;
+  const t = await planFullTrip({ ...INPUT, departure, extraStops }, { apiKey: 'k', fetchImpl: g.fetchImpl, features, progress: m => { planner += m.startsWith('Finding gas stations') ? 1 : 0; } });
+  return { t, fillSearches: g.calls.stations - planner, calls: g.calls };
+}
+const fuelStops = t => t.stops.filter(s => s.kind !== 'stop');
+
+test('trip: a food stop fills up at the nearest priced station within a mile, with one search; later fuel stops follow from the full tank, and it shows as one stop', async () => {
+  const near = { fillUpNear: PTS[FILL_AT] };
+  const { t, fillSearches } = await fillPlan([extraAt(FILL_AT)], near);
+  assert.equal(fillSearches, 1, 'one extra station search for the one stop that fills up');
+  const stop = t.stops.find(s => s.kind === 'stop'), [first, later] = fuelStops(t);
+  assert.equal(stop.fillUp.status, 'filled', 'fillUp is on when the stop does not say');
+  assert.deepEqual([stop.fillUp.station.id, stop.fillUp.price], ['fill-near', 3.49], 'nearest priced inside the mile, not the cheaper one farther in or outside it');
+  assert.ok(Math.abs(stop.fillUp.distanceMiles - 0.6) < 0.01);
+  const { t: off } = await fillPlan([extraAt(FILL_AT, { fillUp: false })], near);
+  assert.equal(fuelStops(off).length, 3);
+  assert.deepEqual(fuelStops(t).map(s => s.id), [fuelStops(off)[0].id, later.id], 'the second fuel stop is gone');
+  assert.ok(Math.abs(stop.fillUp.gallons - (stop.mile - first.mile) / 18) < 1e-9, 'full again: every gallon since the first fuel stop');
+  assert.ok(Math.abs(later.gallons - (later.mile - stop.mile) / 18) < 1e-9, 'the next fill-up starts from the full tank');
+  assert.ok(Math.abs(t.arrivalGallons - (21.4 - (t.miles - later.mile) / 18)) < 1e-9);
+  assert.ok(Math.abs(t.gallonsBought - (first.gallons + stop.fillUp.gallons + later.gallons)) < 1e-9);
+  assert.ok(Math.abs(t.pumpCost - (first.cost + stop.fillUp.cost + later.cost)) < 1e-9, 'the totals include the fill-up');
+  assert.ok(Math.abs(t.totalSeconds - t.drivingSeconds - (2 * 15 + 30) * 60) < 1e-6, 'two fuel stops and the 30-minute meal, the fill-up inside it');
+  assert.ok(Math.abs(stop.legSeconds - (stop.legMiles - stop.detourMiles) * t.seconds / t.routeMiles - 120) < 1e-6, 'to the stop: estimated, plus its detour');
+  assert.equal(later.legSeconds, later.driveSeconds, 'from it: Google\'s time from the fill-up station');
+  assert.equal(buildTimeline(t).filter(p => p.kind === 'stop' || p.kind === 'fuel').length, 3, 'one point for the meal and its fill-up');
+  assert.deepEqual(new URL(t.routeLinks[0].url).searchParams.get('waypoints').split('|'), t.stops.map(s => `${s.lat.toFixed(5)},${s.lng.toFixed(5)}`), 'one waypoint for it');
+
+  // Off is C1's plan exactly: a snapshot of this trip taken on main at 1dc460a, before fill-ups existed, with no searches.
+  const c1 = await fillPlan([extraAt(FILL_AT, { fillUp: false })]);
+  assert.equal(c1.fillSearches, 0);
+  assert.deepEqual(c1.t.stops.map(s => s.id), ['st41.703,-115.588', 'X950', 'st43.191,-119.556', 'st44.79471,-123.83257']);
+  assert.deepEqual([c1.t.miles, c1.t.totalSeconds, c1.t.pumpCost], [772.9581925076174, 48426, 130.17884094485217]);
+  assert.equal(createHash('sha256').update(JSON.stringify(c1.t)).digest('hex').slice(0, 16), '8b7b4ba12b88584e');
+  // Removing the stop gives back the plan from before it.
+  const before = await fillPlan([]), removed = await fillPlan([]);
+  assert.deepEqual(removed.t, before.t);
+  assert.equal(removed.fillSearches, 0);
+});
+
+test('trip: with no priced station within a mile the stop says so and the plan fuels as if the fill-up were off; a late fill-up times the last leg; with Stops off nothing is searched', async () => {
+  for (const only of [['fill-out'], ['fill-unpriced'], []]) {
+    const fake = { fillUpNear: PTS[FILL_AT], fillUpOnly: only };
+    const { t, fillSearches } = await fillPlan([extraAt(FILL_AT)], fake);
+    assert.equal(fillSearches, 1, `${only}: one search`);
+    const stop = t.stops.find(s => s.kind === 'stop');
+    assert.deepEqual(stop.fillUp, { status: 'none' }, `${only}: flagged`);
+    delete stop.fillUp;
+    assert.deepEqual(t, (await fillPlan([extraAt(FILL_AT, { fillUp: false })], fake)).t, `${only}: same plan as off`);
+  }
+  const two = await fillPlan([extraAt(400), extraAt(FILL_AT)], { fillUpNear: PTS[FILL_AT] });
+  assert.equal(two.fillSearches, 2, 'one search per stop that fills up');
+  assert.deepEqual(two.t.stops.filter(s => s.kind === 'stop').map(s => s.fillUp.status), ['none', 'filled']);
+  // A fill-up after the last fuel stop: Google times the last leg from its station.
+  const late = await fillPlan([extraAt(1500)], { fillUpNear: PTS[1500] }), last = late.t.stops.at(-1);
+  assert.equal(last.fillUp.status, 'filled');
+  assert.equal(late.t.finalLegSeconds, Math.round(haversineMiles([last.fillUp.station.lat, last.fillUp.station.lng], PTS[1600]) * 1.05 / MPH * 3600));
+  // A place 1.8 mi off the road: the search runs 2 mi plus that distance either side of where it meets the road. The fill-up
+  // searches come before the planner's, so it is the first. The ends are exact points of the route, so they must match to
+  // within the polyline's rounding (1e-5 degrees, under 0.001 mi); 0.01 mi leaves room for that and nothing else.
+  const offRoad = { lat: PTS[FILL_AT][0] + 0.02322, lng: PTS[FILL_AT][1] + 0.01624 };
+  const wide = await fillPlan([extraAt(FILL_AT, offRoad)], { fillUpNear: [offRoad.lat, offRoad.lng] });
+  const road = buildRoute(wide.t.points, wide.t.routeMiles * METERS_PER_MILE), { mile, offMiles } = projectMile(road, [offRoad.lat, offRoad.lng]);
+  assert.ok(offMiles > 1.7 && offMiles < 1.9, `off the road by ${offMiles} mi`);
+  const line = wide.calls.stationLines[0];
+  assert.ok(haversineMiles(line[0], pointAtMile(road, mile - 2 - offMiles)) < 0.01, 'starts 2 mi plus the offset before the stop');
+  assert.ok(haversineMiles(line.at(-1), pointAtMile(road, mile + 2 + offMiles)) < 0.01, 'ends 2 mi plus the offset past it');
+  assert.equal(wide.t.stops.find(s => s.kind === 'stop').fillUp.station.id, 'fill-near');
+  const offSwitch = await fillPlan([extraAt(FILL_AT)], { fillUpNear: PTS[FILL_AT] }, OFF_STOPS);
+  assert.equal(offSwitch.fillSearches, 0);
+  assert.equal(offSwitch.t.stops.length, 3);
 });

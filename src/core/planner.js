@@ -25,7 +25,9 @@ function choose(candidates) {
  * @param {string} o.fuel         regular | midgrade | premium | diesel
  * @param {number} [o.backupPrice] used only when no station price is available nearby
  * @param {(points, origin) => Promise<Array>} o.findStations
- * @param {Array} [o.extraStops]  places to visit on the way (plan 5.3); only detourMeters/detourSeconds count for fuel and time
+ * @param {Array} [o.extraStops]  places to visit on the way (plan 5.3); only detourMeters/detourSeconds count for fuel and time.
+ *   A stop's fillUpAt (plan 5.6) is the station to fill to full at while there, { station, distanceMiles, price }, or null when
+ *   none was found (the stop's row then says so and the plan fuels as if there were no fill-up).
  */
 async function planTrip(o) {
   const { route, start, tankGal, mpg, findStations } = o;
@@ -43,14 +45,15 @@ async function planTrip(o) {
   const extras = (o.extraStops || []).map(e => ({ ...e, ...projectMile(route, [e.lat, e.lng]), detourMi: e.detourMeters / METERS_PER_MILE }))
     .sort((a, b) => a.mile - b.mile);
   for (const e of extras) if (e.detourMi > rangeMi - reserveMi) throw new PlanError(`The detour to ${e.name || 'a stop'} is longer than a full tank allows above your reserve.`);
-  let next = 0;
+  let next = 0, refilled;
   const detoursTo = mile => { let d = 0; for (let k = next; k < extras.length && extras[k].mile <= mile; k++) d += extras[k].detourMi; return d; };
   // Drive one stretch whose road distance is `legMi` and whose route miles run from `pos` to `toMile`, visiting the extra stops
-  // on it in order (`last`: every one left); each gets its share of the stretch plus its detour. Returns the share driven.
-  const visitExtras = (legMi, toMile, last = false) => {
+  // on it in order (`last`: every one left; `upto`: none past that index); each gets its share of the stretch plus its detour,
+  // and one with a fill-up station fills the tank to full there. Returns the share driven.
+  const visitExtras = (legMi, toMile, last = false, upto = Infinity) => {
     const span = toMile - pos;
     let done = 0;
-    while (next < extras.length && (last || extras[next].mile <= toMile)) {
+    while (next < extras.length && next <= upto && (last || extras[next].mile <= toMile)) {
       const e = extras[next++], f = span > 0 ? Math.min(1, Math.max(0, (e.mile - pos) / span)) : 0;
       const leg = legMi * (f - done) + e.detourMi;
       drivenMi += leg; fuelMi -= leg; done = f;
@@ -59,11 +62,31 @@ async function planTrip(o) {
         mile: drivenMi, legMiles: leg, offMiles: e.offMiles, detourMiles: e.detourMi, detourSeconds: e.detourSeconds,
         arrivalGallons: fuelMi / mpg, arrivalFraction: fuelMi / rangeMi,
       });
+      if (e.fillUpAt === null) stops.at(-1).fillUp = { status: 'none' };
+      else if (e.fillUpAt) {
+        const { station, distanceMiles, price } = e.fillUpAt, gallons = (rangeMi - fuelMi) / mpg;
+        stops.at(-1).fillUp = { status: 'filled', station, distanceMiles, price, gallons, cost: gallons * price };
+        fuelMi = rangeMi; refilled = true;
+      }
     }
     return done;
   };
+  const fillUps = () => stops.filter(s => s.fillUp && s.fillUp.status === 'filled').map(s => s.fillUp);
 
-  while (route.totalMiles - pos + detoursTo(Infinity) > fuelMi - reserveMi + 1e-9) {
+  for (;;) {
+    // The next stop with a fill-up comes first if the tank reaches it above the reserve; else, as without one: done if the
+    // destination is in reach, otherwise a fuel stop.
+    const k = extras.findIndex((e, j) => j >= next && e.fillUpAt);
+    if (k >= 0) {
+      const e = extras[k], roadMi = e.mile - pos + lastOff;
+      let need = roadMi;
+      for (let j = next; j <= k; j++) need += extras[j].detourMi;
+      if (need <= fuelMi - reserveMi + 1e-9) {
+        visitExtras(roadMi, e.mile, false, k);
+        pos = e.mile; loc = { lat: e.fillUpAt.station.lat, lng: e.fillUpAt.station.lng }; lastOff = 0;
+        continue;
+      }
+    } else if (!(route.totalMiles - pos + detoursTo(Infinity) > fuelMi - reserveMi + 1e-9)) break;
     if (visited.size >= 40) throw new PlanError('This trip needs more than 40 fuel stops. Split it into shorter trips.');
     const usable = fuelMi - reserveMi;
     if (usable < 2) throw new PlanError('Not enough fuel to safely start. Try a fuller starting tank or a smaller reserve.');
@@ -91,7 +114,9 @@ async function planTrip(o) {
         if (drive + detoursTo(mile) > usable + 0.01) continue;
         candidates.push({ ...s, along: mile, offMiles, drive, listed: stationPrice(s.fuelPrices, fuel, now) });
       }
-      if (candidates.length) { picked = choose(candidates); break; }
+      // A fuel stop before a stop with a fill-up: one past it would refill a full tank, so take one past it only if none is before.
+      const before = k >= 0 ? candidates.filter(c => c.along < extras[k].mile) : candidates;
+      if (candidates.length) { picked = choose(before.length ? before : candidates); break; }
     }
     if (!picked) throw new PlanError(`No gas station could be found between mile ${Math.round(pos)} and mile ${Math.round(reach)} that you can safely reach. Try a smaller reserve or a different route.`);
 
@@ -104,6 +129,7 @@ async function planTrip(o) {
       else throw new PlanError(`No fuel price is listed near ${picked.name}. Enter a backup price per gallon and try again.`);
     }
 
+    refilled = false;
     const done = visitExtras(picked.drive, picked.along);
     const legMiles = picked.drive * (1 - done);
     const arrivalMi = fuelMi - legMiles;
@@ -111,7 +137,8 @@ async function planTrip(o) {
     stops.push({
       id: picked.id, name: picked.name, address: picked.address, lat: picked.lat, lng: picked.lng, mapsUri: picked.mapsUri,
       mile: drivenMi + legMiles, legMiles, offMiles: picked.offMiles,
-      driveSeconds: Number.isFinite(picked.driveSeconds) && picked.driveSeconds > 0 ? picked.driveSeconds : null,
+      // Google's time runs from the last fuel stop; after a fill-up on the way the leg starts there, so it is estimated instead.
+      driveSeconds: !refilled && Number.isFinite(picked.driveSeconds) && picked.driveSeconds > 0 ? picked.driveSeconds : null,
       arrivalGallons: arrivalMi / mpg, arrivalFraction: arrivalMi / rangeMi,
       gallons, price, priceSource, updateTime, cost: gallons * price,
     });
@@ -124,9 +151,9 @@ async function planTrip(o) {
   const finalMi = finalRoadMi * (1 - visitExtras(finalRoadMi, route.totalMiles, true));
   drivenMi += finalMi;
   const arrivalMi = fuelMi - finalMi;
-  const fuelStops = stops.filter(s => s.kind !== 'stop');
-  const pumpCost = fuelStops.reduce((s, x) => s + x.cost, 0);
-  const gallonsBought = fuelStops.reduce((s, x) => s + x.gallons, 0);
+  const fuelStops = stops.filter(s => s.kind !== 'stop'), bought = [...fuelStops, ...fillUps()];
+  const pumpCost = bought.reduce((s, x) => s + x.cost, 0);
+  const gallonsBought = bought.reduce((s, x) => s + x.gallons, 0);
   return {
     rangeMi, reserveMi, stops, miles: drivenMi,
     gallonsUsed: drivenMi / mpg, gallonsBought, pumpCost,
@@ -139,15 +166,18 @@ async function planTrip(o) {
  * Adds drive times to a plan.
  * Leg times use Google's driving time to each station when known; otherwise they're estimated
  * from the whole route's average speed. finalSeconds is the last fuel stop -> destination drive time.
- * An extra stop splits the stretch it sits on by road miles, adds its detour time to its own leg and its minutes after it.
+ * An extra stop splits the stretch it sits on by road miles, adds its detour time to its own leg and its minutes after it;
+ * one where the tank is filled (plan 5.6) lasts the longer of its minutes and stopMinutes, as the fill-up overlaps the stop.
+ * Such a stop ends a stretch like a fuel stop does (the next leg starts from its station), timed from the route's average
+ * speed; finalSeconds is then timed from the last fuel stop or fill-up, whichever is later.
  */
 function addTimes(plan, { routeSeconds, routeMiles, finalSeconds, stopMinutes = 15 }) {
   const secPerMile = routeMiles > 0 && routeSeconds > 0 ? routeSeconds / routeMiles : 60; // fallback: 60 mph
-  const isExtra = s => s.kind === 'stop';
+  const isExtra = s => s.kind === 'stop', filled = s => isExtra(s) && s.fillUp && s.fillUp.status === 'filled';
   const roadMiles = s => s.legMiles - (isExtra(s) ? s.detourMiles : 0);
   const lastLegMiles = plan.stops.length ? plan.miles - plan.stops[plan.stops.length - 1].mile : plan.miles;
   const finalKnown = Number.isFinite(finalSeconds) && finalSeconds > 0 ? finalSeconds
-    : !plan.stops.some(s => !isExtra(s)) && routeSeconds > 0 ? routeSeconds : null;
+    : !plan.stops.some(s => !isExtra(s) || filled(s)) && routeSeconds > 0 ? routeSeconds : null;
   let driving = 0, elapsed = 0, pending = [];
   const stops = [];
   // Times one stretch: the extra stops waiting in `pending`, then `endMiles` more road; returns the seconds of that last part.
@@ -159,14 +189,14 @@ function addTimes(plan, { routeSeconds, routeMiles, finalSeconds, stopMinutes = 
       const legSeconds = seconds * share(roadMiles(s)) + s.detourSeconds;
       driving += legSeconds; elapsed += legSeconds;
       stops.push({ ...s, legSeconds, legEstimated: true, arriveAfterSeconds: elapsed });
-      elapsed += s.minutes * 60;
+      elapsed += (filled(s) ? Math.max(s.minutes, stopMinutes) : s.minutes) * 60;
     }
     const rest = pending.length ? seconds * share(endMiles) : seconds;
     pending = [];
     return rest;
   };
   for (const s of plan.stops) {
-    if (isExtra(s)) { pending.push(s); continue; }
+    if (isExtra(s)) { pending.push(s); if (filled(s)) stretch(null, 0); continue; }
     const legSeconds = stretch(s.driveSeconds ?? null, s.legMiles);
     driving += legSeconds; elapsed += legSeconds;
     stops.push({ ...s, legSeconds, legEstimated: s.driveSeconds == null, arriveAfterSeconds: elapsed });

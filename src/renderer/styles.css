@@ -121,10 +121,12 @@ body.print-qr .legstops p{margin:2px 0;color:#000}
 .stopadd{min-height:44px;margin-top:10px;padding:8px 16px;border:1px solid var(--green);background:#fff;color:var(--green);font-size:14px}
 .stopadd[aria-pressed="true"]{background:var(--green);color:#fff}
 .addstop .stopfoot{font-size:12px;color:#536660;line-height:1.5;margin:12px 0 0}
-.stopremove{display:block;min-height:28px;margin-top:8px;font-size:12px;padding:4px 9px;border-radius:20px;border:1px solid #cfd9d2;background:#fff;color:var(--ink)}
-#stopFind:focus-visible,.stopadd:focus-visible,.stopremove:focus-visible{outline:3px solid #8eb9a4;outline-offset:2px}
+.stop .fillup{margin:6px 0 0;font-size:12px;font-weight:600;color:var(--ink)}
+.stopactions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.stopremove,.stopfill{min-height:28px;font-size:12px;padding:4px 9px;border-radius:20px;border:1px solid #cfd9d2;background:#fff;color:var(--ink)}
+#stopFind:focus-visible,.stopadd:focus-visible,.stopremove:focus-visible,.stopfill:focus-visible{outline:3px solid #8eb9a4;outline-offset:2px}
 .legstops li.extra{list-style:none}
-@media print{.addstop,.stopremove{display:none!important}}
+@media print{.addstop,.stopactions{display:none!important}}
 /* ---------- Weather on the trip map (src/renderer/weather.js): remove this block with it. Colours from docs/mockup-weather-map.dc.html ---------- */
 .weather{margin-bottom:20px;display:flex;flex-direction:column;gap:14px}
 .wxpicker{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}

@@ -2,14 +2,15 @@
 // Stops along the way (plan 5.4, 5.5): the "Add a stop" box under the fuel plan. The driver types what they'd like and picks
 // roughly when; one press of "Find a place on my route" makes one findStops call (typing never searches). Up to three
 // results; "Add to trip" re-plans the trip with that place as an extra stop, and the stop's row in the plan gets a
-// "Remove" button that re-plans without it.
+// "Remove" button that re-plans without it. Each stop is a fill-up unless the driver skips it (plan 5.6): the row's
+// "Skip the fill-up" re-plans with the stop's fillUp false, and "Fill up here" re-plans without it, back to the default.
 // Self-contained like sendtophone.js: it listens to app.js's 'fuelway:planned' (the trip, plus event.view with the stop rows)
 // and 'fuelway:cleared', asks for re-plans with 'fuelway:replan' (detail: { extraStops, departure }) and hears of a failed
 // one from 'fuelway:replan-failed' (detail: { error }), and reads the
 // departure the driver chose from weather.js's 'fuelway:weather' (detail.chosen.departure, and the start's time zone in
 // detail.chosen.points[0].timeZone). With weather off it uses the trip's departure, or else the moment the trip was planned.
 // A stop re-plan carries that departure, so the weather picker keeps the driver's choice (weather.js honours trip.departure).
-// It draws only in #addStop and the Remove buttons it adds to extra-stop rows, so removing the feature removes all of it.
+// It draws only in #addStop and the Remove and fill-up buttons it adds to extra-stop rows, so removing the feature removes all of it.
 // With the stops switch off nothing is asked for and #addStop stays hidden.
 (() => {
   const api = window.fuelway;
@@ -26,9 +27,9 @@
   let trip = null, view = null;
   let plannedAt = null;          // fallback departure (ms) when neither weather nor the trip gives one
   let chosen = null, zone;       // weather.js's chosen departure (ms) and the start's IANA zone (undefined: this device's)
-  let added = new Map();         // id -> extra-stop record (plan 5.3), in the order added
+  let added = new Map();         // id -> extra-stop record (plan 5.3), in the order added; fillUp: false once skipped
   let answer = null;             // the results on screen: { results, departure }
-  let pending = null;            // a re-plan this file asked for: { list, focus }
+  let pending = null;            // a re-plan this file asked for: { list, focus, mode }
   let searches = 0;              // bumped by each press and each reset, so only the latest answer is drawn
   let plans = 0;                 // bumped by each plan and each reset, so a late switch check can't revive an old trip
   let many = false;              // the trip spans more than one calendar day, so times carry their weekday
@@ -142,37 +143,63 @@
     }));
   }
 
-  // ---------- add and remove: a re-plan with the new list of extra stops, at the departure on screen ----------
-  // While the re-plan runs, the trip stays on screen (app.js swaps it when ready); the pressed card and the stop's row say so,
-  // and their buttons take no second press. A trip app.js already has (removing the stop just added) is drawn during the
-  // dispatch, so there is nothing to wait for and nothing is marked busy.
-  function replan(list, focus, adding) {
+  // ---------- add, remove and the fill-up: a re-plan with the new list of extra stops, at the departure on screen ----------
+  // While the re-plan runs, the trip stays on screen (app.js swaps it when ready); the pressed control and the stop's row say
+  // so, and their buttons take no second press. A trip app.js already has (removing the stop just added, or undoing a skip) is
+  // drawn during the dispatch, so there is nothing to wait for and nothing is marked busy.
+  // A stop's fillUp is sent only when it is false: on is the planner's default, so a stop's trip with its fill-up is one input.
+  const BUSY = { add: ['.stopadd, .stopremove', 'Adding…'], remove: ['.stopadd, .stopremove', 'Removing…'], fill: ['.stopfill', 'Updating…'] };
+  function replan(list, focus, mode) {
     if (!trip || pending) return;
-    const mine = pending = { list, focus, adding };
-    const extraStops = list.map(s => Object.fromEntries(RECORD.map(k => [k, s[k]])));
+    const mine = pending = { list, focus, mode };
+    const extraStops = list.map(s => ({ ...Object.fromEntries(RECORD.map(k => [k, s[k]])), ...(s.fillUp === false && { fillUp: false }) }));
     document.dispatchEvent(new CustomEvent('fuelway:replan', { detail: { extraStops, departure: new Date(departure()).toISOString() } }));
     if (pending !== mine) return;
-    document.querySelectorAll('.stopadd, .stopremove').forEach(b => {
+    document.querySelectorAll(BUSY[mode][0]).forEach(b => {
       if (b.dataset.id !== focus) return;
-      b.disabled = true; b.textContent = adding ? 'Adding…' : 'Removing…';
+      b.disabled = true; b.textContent = BUSY[mode][1];
       b.closest('.stopcard, .stop').setAttribute('aria-busy', 'true');
     });
   }
   function add(p) {
     if (added.size >= MAX_STOPS) { say(`A trip can have at most ${MAX_STOPS} added stops.`); return; }
-    replan([...added.values(), p], p.id, true);
+    replan([...added.values(), p], p.id, 'add');
   }
-  function remove(id) { replan([...added.values()].filter(s => s.id !== id), id, false); }
+  function remove(id) { replan([...added.values()].filter(s => s.id !== id), id, 'remove'); }
+  function toggleFill(id) {
+    replan([...added.values()].map(s => {
+      if (s.id !== id) return s;
+      const { fillUp, ...rest } = s;
+      return fillUp === false ? rest : { ...rest, fillUp: false };
+    }), id, 'fill');
+  }
+  const fillText = id => (added.has(id) && added.get(id).fillUp === false ? 'Fill up here' : 'Skip the fill-up');
 
-  function addRemoveButtons() {
+  // Each extra-stop row gets Remove and, unless no station was found (then on and off plan the same trip), the fill-up toggle.
+  function addRowButtons() {
     for (const row of view.rows || []) {
       if (row.kind !== 'stop' || !row.el) continue;
-      const s = added.get(row.id);
+      const s = added.get(row.id), name = s ? s.name : 'this stop', actions = el('div', 'stopactions');
+      const stop = trip.stops.find(x => x.kind === 'stop' && x.id === row.id);
+      if (!(stop && stop.fillUp && stop.fillUp.status === 'none')) {
+        const f = el('button', 'stopfill', fillText(row.id));
+        f.type = 'button'; f.dataset.id = row.id; f.setAttribute('aria-label', `${fillText(row.id)} at ${name}`);
+        f.onclick = () => toggleFill(row.id);
+        actions.append(f);
+      }
       const b = el('button', 'stopremove', 'Remove');
-      b.type = 'button'; b.dataset.id = row.id; b.setAttribute('aria-label', `Remove ${s ? s.name : 'this stop'}`);
+      b.type = 'button'; b.dataset.id = row.id; b.setAttribute('aria-label', `Remove ${name}`);
       b.onclick = () => remove(row.id);
-      row.el.append(b);
+      actions.append(b);
+      row.el.append(actions);
     }
+  }
+  // After a re-plan: the keyboard goes back to the control pressed, or, when that is gone, the stop's other control, its card
+  // or the box.
+  function refocus(mine) {
+    const byId = sel => [...document.querySelectorAll(sel)].find(b => b.dataset.id === mine.focus);
+    const target = (mine.mode === 'fill' && (byId('#stops .stopfill') || byId('#stops .stopremove'))) || byId('#stopCards .stopadd');
+    (target || $('stopQuery')).focus();
   }
 
   // ---------- events ----------
@@ -187,12 +214,13 @@
     pending = null;
     document.querySelectorAll('[aria-busy="true"]').forEach(x => x.removeAttribute('aria-busy'));
     document.querySelectorAll('.stopremove').forEach(b => { b.disabled = false; b.textContent = 'Remove'; });
+    document.querySelectorAll('.stopfill').forEach(b => { b.disabled = false; b.textContent = fillText(b.dataset.id); });
     if (answer) drawCards();
     const p = (answer && answer.results.find(r => r.id === mine.focus)) || added.get(mine.focus);
     const name = p ? p.name : 'the stop';
-    say(`Couldn't ${mine.adding ? `add ${name} to` : `remove ${name} from`} your trip. ${(e.detail && e.detail.error) || ''}`.trim());
-    const card = [...$('stopCards').querySelectorAll('.stopadd')].find(b => b.dataset.id === mine.focus);
-    (card || $('stopQuery')).focus();
+    const what = { add: `add ${name} to your trip`, remove: `remove ${name} from your trip`, fill: `change the fill-up at ${name}` }[mine.mode];
+    say(`Couldn't ${what}. ${(e.detail && e.detail.error) || ''}`.trim());
+    refocus(mine);
   });
   document.addEventListener('fuelway:planned', async e => {
     const mine = pending;
@@ -205,14 +233,11 @@
     // The trip is the truth: keep the records of the extra stops it really has, in the order sent.
     const ids = new Set((t.stops || []).filter(s => s.kind === 'stop').map(s => s.id));
     if (mine) added = new Map(mine.list.filter(s => ids.has(s.id)).map(s => [s.id, s]));
-    addRemoveButtons();
+    addRowButtons();
     box.hidden = false;
     fillTimes();
     if (answer) drawCards();
-    if (mine) {
-      const card = [...$('stopCards').querySelectorAll('.stopadd')].find(b => b.dataset.id === mine.focus);
-      (card || $('stopQuery')).focus();
-    }
+    if (mine) refocus(mine);
   });
   // weather.js announces each draw, a departure change included. Results found for another departure no longer hold.
   document.addEventListener('fuelway:weather', e => {

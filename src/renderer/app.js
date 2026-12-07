@@ -98,20 +98,23 @@ const PRICE_NOTE = { station: 'Station price', nearby: 'No listed price — near
 
 function render(t, input) {
   // The planner's stops are fuel stops and, when the trip has them, extra stops (kind 'stop'), in trip order. Only fuel
-  // stops are counted, numbered and priced.
+  // stops are counted, numbered and priced. An extra stop may also be a fill-up (plan 5.6): its gallons and cost are in the
+  // trip's totals, and it lasts the longer of its own minutes and a fuel stop's.
   const fuel = t.stops.filter(s => s.kind !== 'stop'), extras = t.stops.filter(s => s.kind === 'stop');
+  const filled = s => !!(s.fillUp && s.fillUp.status === 'filled'), bought = fuel.length + extras.filter(filled).length;
+  const minutes = s => (filled(s) ? Math.max(s.minutes, t.stopMinutes) : s.minutes);
   $('distance').textContent = Math.round(t.miles).toLocaleString() + ' mi';
   $('duration').textContent = `${dur(t.drivingSeconds)} of driving`;
   $('totalTime').textContent = dur(t.totalSeconds);
   const parts = [];
   if (fuel.length) parts.push(`${fuel.length} × ${t.stopMinutes} min fuel stop${fuel.length === 1 ? '' : 's'}`);
-  if (extras.length === 1) parts.push(`a ${extras[0].minutes} min stop`);
-  else if (extras.length) parts.push(`${extras.length} other stops (${dur(extras.reduce((a, s) => a + s.minutes * 60, 0))})`);
+  if (extras.length === 1) parts.push(`a ${minutes(extras[0])} min stop`);
+  else if (extras.length) parts.push(`${extras.length} other stops (${dur(extras.reduce((a, s) => a + minutes(s) * 60, 0))})`);
   $('timeNote').textContent = parts.length ? 'Includes ' + parts.join(' and ') : 'No fuel stops needed';
   $('count').textContent = fuel.length;
   $('range').textContent = `Up to ${Math.floor(t.rangeMi - t.reserveMi)} mi between stops`;
   $('total').textContent = money(t.pumpCost);
-  $('gallons').textContent = fuel.length ? `${t.gallonsBought.toFixed(1)} gal bought${t.allPricesListed ? ' · all live prices' : ''}` : 'No fuel stops needed';
+  $('gallons').textContent = bought ? `${t.gallonsBought.toFixed(1)} gal bought${t.allPricesListed ? ' · all live prices' : ''}` : 'No fuel stops needed';
   $('maplabel').textContent = `${t.from.address} → ${t.to.address}`;
 
   // The stop rows feature files may add to (fuelway:planned's view.rows): index counts within each kind.
@@ -121,8 +124,13 @@ function render(t, input) {
     const time = `🕑 ${s.legEstimated ? '~' : ''}${dur(s.legSeconds)} ${i ? 'from last stop' : 'from start'} · ${dur(s.arriveAfterSeconds)} into the trip`;
     const links = [['Directions ↗', `https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lng}&travelmode=driving`]];
     if (s.kind === 'stop') {
-      const detail = `${s.minutes} min stop · adds ${Math.round(s.detourSeconds / 60)} min of driving${s.address ? '\n' + s.address : ''}`;
-      rows.push({ kind: 'stop', index: x++, id: s.id, el: row('+', s.name, detail, `${s.minutes} min`, 'Your stop', { links, time }) });
+      const detail = `${minutes(s)} min stop · adds ${Math.round(s.detourSeconds / 60)} min of driving${s.address ? '\n' + s.address : ''}`;
+      const body = row('+', s.name, detail, `${minutes(s)} min`, 'Your stop', { links, time });
+      const f = s.fillUp;
+      if (f) body.querySelector('.help').after(el('p', 'fillup', f.status === 'filled'
+        ? `Fill up at ${f.station.name} (${f.distanceMiles.toFixed(1)} mi) · ${money(f.price)}/gal · ${f.gallons.toFixed(1)} gal · ${money(f.cost)}`
+        : 'No gas within a mile of here'));
+      rows.push({ kind: 'stop', index: x++, id: s.id, el: body });
       return;
     }
     const live = s.priceSource === 'station';
@@ -134,7 +142,7 @@ function render(t, input) {
   });
   const lastTime = `🕑 ${dur(t.finalLegSeconds)} ${t.stops.length ? 'from last stop' : 'drive'} · ${dur(t.totalSeconds)} total trip time`;
   rows.push({ kind: 'destination', el: row('B', 'Arrive at ' + t.to.name, t.to.address, t.arrivalGallons.toFixed(1) + ' gal', `Left in tank (${Math.round(t.arrivalFraction * 100)}%)`, { time: lastTime }) });
-  $('purchase').textContent = fuel.length
+  $('purchase').textContent = bought
     ? `You'll spend about ${money(t.pumpCost)} on ${t.gallonsBought.toFixed(1)} gallons of ${FUEL_NAMES[input.fuel] || input.fuel} at the stops above. The trip burns ${t.gallonsUsed.toFixed(1)} gallons in all, including what you start with.`
     : `You can make it on what's in the tank. The trip burns about ${t.gallonsUsed.toFixed(1)} gallons.`;
 
@@ -146,7 +154,7 @@ function render(t, input) {
     fuel.forEach((s, i) => L.circleMarker([s.lat, s.lng], { radius: 10, color: '#fff', weight: 3, fillColor: '#d4893f', fillOpacity: 1 })
       .addTo(layer).bindTooltip(tip(`Stop ${i + 1}: ${s.name} · ${money(s.price)}/gal`)));
     extras.forEach(s => L.circleMarker([s.lat, s.lng], { radius: 9, color: '#fff', weight: 3, fillColor: '#216451', fillOpacity: 1 })
-      .addTo(layer).bindTooltip(tip(`Your stop: ${s.name}`)));
+      .addTo(layer).bindTooltip(tip(`Your stop: ${s.name}${filled(s) ? ` · fill up at ${s.fillUp.station.name}` : ''}`)));
   }
   return rows;
 }
@@ -198,7 +206,10 @@ function show(trip, input, keep) {
   planned.replan = keep;
   document.dispatchEvent(planned);
   const fuelCount = trip.stops.filter(s => s.kind !== 'stop').length;
-  say(`Trip ready: ${fuelCount} fuel stop${fuelCount === 1 ? '' : 's'}.`);
+  // With no fuel stops, a trip that still fills up at a food stop (plan 5.6) says where, by the food stop's name.
+  const fills = trip.stops.filter(s => s.kind === 'stop' && s.fillUp && s.fillUp.status === 'filled').map(s => s.name);
+  const names = n => (n.length < 3 ? n.join(' and ') : `${n.slice(0, -1).join(', ')} and ${n.at(-1)}`);
+  say(!fuelCount && fills.length ? `Trip ready: no fuel stops; you fill up at ${names(fills)}.` : `Trip ready: ${fuelCount} fuel stop${fuelCount === 1 ? '' : 's'}.`);
 }
 
 // A fresh plan clears the screen first. A re-plan (keep) shows a recent trip with the same input at once; otherwise it leaves
