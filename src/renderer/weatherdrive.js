@@ -60,13 +60,13 @@
 
   // ---------- where the car is at a trip time ----------
   // Trip time to route mile: drive between anchors, stand still between arriving at a stop and leaving it (the next leg's
-  // start), the same anchors core's timeline uses for the forecast points.
+  // start), the same anchors core's timeline uses for the forecast points: each stop at its route position (routeMile, #32).
   function anchorsOf(trip) {
     const stops = trip.stops || [], list = [{ mile: 0, seconds: 0 }];
     stops.forEach((s, i) => {
       const next = stops[i + 1];
-      list.push({ mile: s.mile, seconds: s.arriveAfterSeconds, stop: i });
-      list.push({ mile: s.mile, seconds: next ? next.arriveAfterSeconds - next.legSeconds : trip.totalSeconds - trip.finalLegSeconds, stop: i });
+      list.push({ mile: s.routeMile, seconds: s.arriveAfterSeconds, stop: i });
+      list.push({ mile: s.routeMile, seconds: next ? next.arriveAfterSeconds - next.legSeconds : trip.totalSeconds - trip.finalLegSeconds, stop: i });
     });
     list.push({ mile: trip.routeMiles, seconds: trip.totalSeconds });
     return list;

@@ -22,7 +22,8 @@ const ROUTE_MILES = 880, MPH = 63;
 // road's end is not returned. calls.stops records each stops search's body, field mask and reply.
 // `fillUpNear` ([lat, lng], a food stop, plan 5.6) adds the FILL_UP stations around it to any gas-station search that passes
 // within 3 miles of it; `fillUpOnly` keeps just the named ones. calls.stationLines holds each gas-station search's polyline.
-function fakeGoogle({ failLastLeg = false, updateTime, mph = MPH, nearFuel = null, earlier = false, failStops = null, timed = null, fillUpNear = null, fillUpOnly = null } = {}) {
+// `routeMiles` sets the whole route's length; CONSISTENT_MILES matches the fake's own legs, which total far less than 880 (#32).
+function fakeGoogle({ failLastLeg = false, updateTime, mph = MPH, nearFuel = null, earlier = false, failStops = null, timed = null, fillUpNear = null, fillUpOnly = null, routeMiles = ROUTE_MILES } = {}) {
   const calls = { geocode: [], route: [], routeTo: [], stations: 0, stationLines: [], urls: [], stops: [] };
   const fetchImpl = async (url, opts) => {
     calls.urls.push(String(url));
@@ -37,7 +38,7 @@ function fakeGoogle({ failLastLeg = false, updateTime, mph = MPH, nearFuel = nul
       // The whole trip is start to end; any other request (a stops search from the start, too) is a fake drive.
       const whole = fromStart && d.latitude === END.latitude && d.longitude === END.longitude;
       const { meters, seconds } = fakeDrive([o.latitude, o.longitude], [d.latitude, d.longitude], mph);
-      return jsonResponse(200, { routes: [{ distanceMeters: whole ? ROUTE_MILES * METERS_PER_MILE : meters, duration: (whole ? Math.round(ROUTE_MILES / mph * 3600) : seconds) + 's', polyline: { encodedPolyline: encode(PTS) } }] });
+      return jsonResponse(200, { routes: [{ distanceMeters: whole ? routeMiles * METERS_PER_MILE : meters, duration: (whole ? Math.round(routeMiles / mph * 3600) : seconds) + 's', polyline: { encodedPolyline: encode(PTS) } }] });
     }
     if (body.searchAlongRouteParameters && !body.includedType) {
       if (failStops) return jsonResponse(failStops, { error: { message: 'Fake stops failure ' + failStops } });
@@ -98,7 +99,8 @@ const STOP_PLACES = [
 ];
 const NEAR_FUEL = { id: 'nearfuel', name: 'Pump-side Tacos', rating: 4.5, n: 900, extra: 180, hours: daily(6, 23) };
 const EARLIER = { id: 'earlier', name: 'Early Bird Tacos', rating: 4.8, n: 1000, extra: 120, hours: daily(6, 23) };
-const AHEAD_MILES = 60, ROUTE_SCALE = ROUTE_MILES / PTS.slice(1).reduce((a, p, i) => a + haversineMiles(PTS[i], p), 0);
+const GEO_MILES = PTS.slice(1).reduce((a, p, i) => a + haversineMiles(PTS[i], p), 0);
+const AHEAD_MILES = 60, ROUTE_SCALE = ROUTE_MILES / GEO_MILES, CONSISTENT_MILES = GEO_MILES * 1.05;
 
 // The reply to a stops search: legs from the routing origin to each place and from the place to the polyline's end,
 // summing to the fake's own origin -> end drive plus the place's `extra`.
@@ -136,4 +138,4 @@ function stopsReply(body, { mph, nearFuel, earlier, timed }) {
 
 const INPUT = { origin: 'Provo, UT', destination: 'Albany, OR', tank: 21.4, mpg: 18, reserve: 0.25, fuel: 'regular', startFraction: 1, stopMinutes: 15 };
 
-module.exports = { START, END, PTS, ROUTE_MILES, MPH, INPUT, STOP_PLACES, fakeGoogle, fakeDrive };
+module.exports = { START, END, PTS, ROUTE_MILES, CONSISTENT_MILES, MPH, INPUT, STOP_PLACES, fakeGoogle, fakeDrive };

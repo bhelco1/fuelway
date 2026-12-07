@@ -15,21 +15,24 @@ function townOf(address) {
   return state && parts.length >= 2 && parts.at(-2) ? `${parts.at(-2)}, ${state[1]}` : null;
 }
 
-// Time anchors: arrive at each stop, leave it again (the next leg's start), arrive at the end.
+// Miles here are route miles: position along the polyline, 0 to trip.routeMiles, as the planner places stops (`routeMile`)
+// and the stops search projects places (#32). Not miles driven: a detour costs time on its leg without moving along the route.
+// Time anchors: arrive at each stop, leave it again (the next leg's start), arrive at the end. Anchor 2i+1 is arriving at
+// stop i and 2i+2 leaving it, so the stretch ending at an odd anchor is driven and one ending at an even anchor is stopped.
 function anchorsOf(trip) {
   const stops = trip.stops || [];
   const anchors = [{ mile: 0, seconds: 0 }];
   stops.forEach((s, i) => {
-    anchors.push({ mile: s.mile, seconds: s.arriveAfterSeconds });
+    anchors.push({ mile: s.routeMile, seconds: s.arriveAfterSeconds });
     const next = stops[i + 1];
-    anchors.push({ mile: s.mile, seconds: next ? next.arriveAfterSeconds - next.legSeconds : trip.totalSeconds - trip.finalLegSeconds });
+    anchors.push({ mile: s.routeMile, seconds: next ? next.arriveAfterSeconds - next.legSeconds : trip.totalSeconds - trip.finalLegSeconds });
   });
   anchors.push({ mile: trip.routeMiles, seconds: trip.totalSeconds });
   return anchors;
 }
 
 // Points: start, one about every 50 miles (wider on long routes so the total stays ≤ 30), every fuel stop, destination.
-// Each has kind, lat, lng, mile, secondsFromStart (driving plus time at earlier stops); named places also have name,
+// Each has kind, lat, lng, mile (route miles), secondsFromStart (driving plus time at earlier stops); named places also have name,
 // and town ("Boise, ID", or null when the address doesn't give one).
 // Extra stops (planner kind 'stop') are kind 'stop' here; their times flow through each stop's arriveAfterSeconds/legSeconds.
 function buildTimeline(trip, { spacingMiles = SAMPLE_MILES, maxPoints = MAX_POINTS } = {}) {
@@ -45,7 +48,7 @@ function buildTimeline(trip, { spacingMiles = SAMPLE_MILES, maxPoints = MAX_POIN
   const place = p => ({ ...(p.name && { name: p.name }), town: townOf(p.address) });
   const fixed = [
     { kind: 'start', lat: trip.from.lat, lng: trip.from.lng, mile: 0, secondsFromStart: 0, ...place(trip.from) },
-    ...stops.map(s => ({ kind: s.kind === 'stop' ? 'stop' : 'fuel', lat: s.lat, lng: s.lng, mile: s.mile, secondsFromStart: s.arriveAfterSeconds, ...place(s) })),
+    ...stops.map(s => ({ kind: s.kind === 'stop' ? 'stop' : 'fuel', lat: s.lat, lng: s.lng, mile: s.routeMile, secondsFromStart: s.arriveAfterSeconds, ...place(s) })),
     { kind: 'destination', lat: trip.to.lat, lng: trip.to.lng, mile: miles, secondsFromStart: trip.totalSeconds, ...place(trip.to) },
   ];
   const room = Math.max(0, maxPoints - fixed.length);
@@ -59,15 +62,16 @@ function buildTimeline(trip, { spacingMiles = SAMPLE_MILES, maxPoints = MAX_POIN
   return [...fixed, ...samples].sort((a, b) => order[a.kind] - order[b.kind] || a.mile - b.mile);
 }
 
-// Where the driver is `seconds` after leaving: { mile, lat, lng } while driving; null at or before the start, after the
-// arrival, or while stopped (fuel or extra: after arriving, until leaving). Same anchors as buildTimeline.
+// Where the driver is `seconds` after leaving: { mile (route miles), lat, lng } while driving; null at or before the start,
+// after the arrival, or while stopped (fuel or extra: after arriving, until leaving). Same anchors as buildTimeline.
+// A leg that does not advance along the route (a stop's detour only) keeps the driver at that mile while it is driven.
 function positionAt(trip, seconds) {
   if (!(seconds > 0) || !(seconds <= trip.totalSeconds)) return null;
   const anchors = anchorsOf(trip);
   for (let i = 1; i < anchors.length; i++) {
     const a = anchors[i - 1], b = anchors[i];
     if (seconds > b.seconds) continue;
-    if (b.mile === a.mile) return null;
+    if (i % 2 === 0) return null;
     const mile = a.mile + (b.mile - a.mile) * (seconds - a.seconds) / ((b.seconds - a.seconds) || 1);
     const [lat, lng] = pointAtMile(buildRoute(trip.points, trip.routeMiles * METERS_PER_MILE), mile);
     return { mile, lat, lng };
