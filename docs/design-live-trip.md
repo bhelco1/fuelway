@@ -188,6 +188,10 @@ Everything in B, plus 2.3 trigger 3 on a timer, 2.1 in the background and 2.7 as
 3. **C mostly duplicates Google Maps,** which is already running in front with live position, traffic and alerts. Against that it adds two dependencies, a persistent notification, a Play policy process, a drain on battery and quota, and a terms question. It fails the no-bloat test: it doesn't finish the fuel job any better than B.
 4. **Build A only after Phase 5:** the phone app has not been installed and tried yet (`docs/plan.md`). Live mode is untestable until it has been.
 
+## Decision (Bobby, 2026-12-07)
+
+**Saved for the future; no code now.** When it is taken up, build Option A first, then B. Bobby accepted every recommended answer in section 5: fuel from route miles plus the "I filled up" and "Tank is at…" buttons; re-plan by a button only, offered when off route; en-route weather on a re-plan; keep the stop you're heading to unless it can't be reached; arrival times at planned speed, labelled; start after Phase 5's first phone install and C4–C6.
+
 ## 5. Open questions for Bobby
 
 1. **Which option?** A first, then B (recommended), or A only, or C.
