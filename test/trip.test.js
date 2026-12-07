@@ -193,6 +193,8 @@ test('trip: a food stop fills up at the nearest priced station within a mile, wi
   assert.ok(Math.abs(t.gallonsBought - (first.gallons + stop.fillUp.gallons + later.gallons)) < 1e-9);
   assert.ok(Math.abs(t.pumpCost - (first.cost + stop.fillUp.cost + later.cost)) < 1e-9, 'the totals include the fill-up');
   assert.ok(Math.abs(t.totalSeconds - t.drivingSeconds - (2 * 15 + 30) * 60) < 1e-6, 'two fuel stops and the 30-minute meal, the fill-up inside it');
+  assert.ok(Math.abs(stop.legSeconds - (stop.legMiles - stop.detourMiles) * t.seconds / t.routeMiles - 120) < 1e-6, 'to the stop: estimated, plus its detour');
+  assert.equal(later.legSeconds, later.driveSeconds, 'from it: Google\'s time from the fill-up station');
   assert.equal(buildTimeline(t).filter(p => p.kind === 'stop' || p.kind === 'fuel').length, 3, 'one point for the meal and its fill-up');
   assert.deepEqual(new URL(t.routeLinks[0].url).searchParams.get('waypoints').split('|'), t.stops.map(s => `${s.lat.toFixed(5)},${s.lng.toFixed(5)}`), 'one waypoint for it');
 

@@ -226,4 +226,8 @@ test('planner: a stop with a fill-up fills to full there, later fuel stops follo
   assert.equal(onTheWay.stops[0].fillUp.status, 'filled');
   assert.ok(Math.abs(onTheWay.stops[1].gallons - onTheWay.stops[1].legMiles / 25) < 1e-9, 'the station tops up only what was burned since');
   assert.equal(onTheWay.stops[1].driveSeconds, null);
+  // With one before it too, the fuel stop is before the stop, even though the one just past it is cheaper.
+  const cheapPast = { ...stationAt(284, { lngPerMile, id: 'cheap-past', price: 2.9 }), driveMeters: 270 * M };
+  const first = await planTrip({ ...o, findStations: allStations([stationAt(260, { lngPerMile }), cheapPast]), extraStops: [{ ...extra(283, { lngPerMile }), fillUpAt: pump }] });
+  assert.deepEqual(first.stops.map(s => s.id), ['st260', 'x283']);
 });
