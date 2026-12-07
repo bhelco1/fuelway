@@ -210,7 +210,7 @@ test('trip: a food stop fills up at the nearest priced station within a mile, wi
   assert.equal(removed.fillSearches, 0);
 });
 
-test('trip: with no priced station within a mile the stop says so and the plan fuels as if the fill-up were off; with Stops off nothing is searched', async () => {
+test('trip: with no priced station within a mile the stop says so and the plan fuels as if the fill-up were off; a late fill-up times the last leg; with Stops off nothing is searched', async () => {
   for (const only of [['fill-out'], ['fill-unpriced'], []]) {
     const fake = { fillUpNear: PTS[FILL_AT], fillUpOnly: only };
     const { t, fillSearches } = await fillPlan([extraAt(FILL_AT)], fake);
@@ -223,6 +223,10 @@ test('trip: with no priced station within a mile the stop says so and the plan f
   const two = await fillPlan([extraAt(400), extraAt(FILL_AT)], { fillUpNear: PTS[FILL_AT] });
   assert.equal(two.fillSearches, 2, 'one search per stop that fills up');
   assert.deepEqual(two.t.stops.filter(s => s.kind === 'stop').map(s => s.fillUp.status), ['none', 'filled']);
+  // A fill-up after the last fuel stop: Google times the last leg from its station.
+  const late = await fillPlan([extraAt(1500)], { fillUpNear: PTS[1500] }), last = late.t.stops.at(-1);
+  assert.equal(last.fillUp.status, 'filled');
+  assert.equal(late.t.finalLegSeconds, Math.round(haversineMiles([last.fillUp.station.lat, last.fillUp.station.lng], PTS[1600]) * 1.05 / MPH * 3600));
   const offSwitch = await fillPlan([extraAt(FILL_AT)], { fillUpNear: PTS[FILL_AT] }, OFF_STOPS);
   assert.equal(offSwitch.fillSearches, 0);
   assert.equal(offSwitch.t.stops.length, 3);
