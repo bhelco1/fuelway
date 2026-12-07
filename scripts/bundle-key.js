@@ -18,5 +18,5 @@ if (key) {
   // A keyless build is legitimate (a friend brings their own key), so warn and carry on.
   // Remove any key left by an earlier build so it isn't bundled by mistake.
   fs.rmSync(bundled, { force: true });
-  console.warn('Warning: No fuelway-key.txt: the app will ask for a key in Settings');
+  console.warn('Warning: fuelway-key.txt is missing or empty: the app will ask for a key in Settings');
 }
