@@ -154,6 +154,19 @@ Follow the mockups (section 1). Real `<button>`, `<label>`, `<select>` and `<inp
 - Changing the departure keeps the car where it is and updates its bubble.
 - With `weatherDrive` off the controls are absent and everything above still works.
 
+### 5.6 Fill up at a food stop (Bobby, 2026-12-07)
+
+"If we are stopping for food, I am for sure going to fuel up there as well."
+
+- Each extra stop carries `fillUp` (default `true`). The stop row offers "Skip the fill-up" to turn it off and "Fill up here" to turn it back on; each toggle re-plans.
+- With `fillUp` on, `trip.js` makes one station search for that stop: the existing fuel search, along the route near the stop's mile. It picks the priced station nearest the place, within 1 mile in a straight line (the same radius as "one stop instead of two"). Call budget: at most one extra station search per filled stop.
+- The planner treats that station as a fuel stop at the extra stop's mile: fill to full there, at that station's price; then re-run the reserve rule for the rest of the trip, so later fuel stops move or drop. The fill-up's minutes overlap the meal: the stop lasts the longer of its own minutes and the fuel-stop minutes, not their sum. Its cost and gallons count in the totals, and fuel stops are numbered with it in place.
+- No priced station within 1 mile: the stop row says "No gas within a mile of here", and the plan fuels as if `fillUp` were off.
+- On screen the food stop's row shows the fill-up, e.g. "Fill up at Shell (0.3 mi) · $3.29/gal · 12.1 gal · $39.81". The stop's balloon, Send to phone and the printed sheet show one stop, not two.
+- With `stops` off, nothing changes.
+
+Acceptance: with `fillUp` on, the plan fills to full at the chosen station and later fuel stops follow from a full tank (an existing later fuel stop disappears when the tank now reaches); with it off, the plan is exactly C1's; no station within 1 mile falls back with the message; the stop's time is the longer of meal and fuel minutes; one extra station search per filled stop and none when off; removing the stop restores the previous plan exactly.
+
 ## 6. Rows
 
 Status: `todo`, `active`, `review`, `done`, `blocked (reason)`.
@@ -187,6 +200,8 @@ Status: `todo`, `active`, `review`, `done`, `blocked (reason)`.
 | C2 | `stops.js` (core) per 5.4, fake results added to `test/fake-google.js`, bridge method. | `src/core/stops.js`, bridge files, tests | Acceptance in 5.4 | done |
 | C3 | `src/renderer/stops.js`: the box, results, add/remove, stop row in the plan, inclusion in Send to phone and the printed sheet. | renderer files, UI tests | UI tests both sizes; removing a stop restores the previous plan exactly | done |
 | C4 | Real-key check with Bobby; README "Stops along the way (removable)". | README | Bobby's go-ahead | todo |
+| C5 | Fill up at a food stop, core, per 5.6: `fillUp`, the station search near the stop, the planner treating it as a fuel stop. | `trip.js`, `planner.js`, `google.js` if needed, tests | Acceptance in 5.6 (core parts) | todo |
+| C6 | Fill up at a food stop, screen: the row's fill-up line and Skip/Fill toggle, balloon, Send to phone and print. | renderer files, UI tests | Acceptance in 5.6 (screen parts); UI tests both sizes | todo |
 
 ### Phase D: ship
 
@@ -198,7 +213,7 @@ Rows B2 and C1 do not depend on each other and may run in parallel workers on se
 
 ## 7. Out of scope
 
-Radar, precipitation tiles or any weather map layer beyond 5.5's balloons and route colouring; a grid or calendar of departures; road closures and chain requirements; adjusting MPG or reserve for wind or cold; moving a fuel stop to suit a food stop; saved places; reading reviews; any service other than Google Weather, Google Places/Routes and the National Weather Service; iPhone.
+Radar, precipitation tiles or any weather map layer beyond 5.5's balloons and route colouring; a grid or calendar of departures; road closures and chain requirements; adjusting MPG or reserve for wind or cold; saved places; reading reviews; any service other than Google Weather, Google Places/Routes and the National Weather Service; iPhone.
 
 ## 8. Log
 
@@ -230,3 +245,4 @@ Radar, precipitation tiles or any weather map layer beyond 5.5's balloons and ro
 - 2026-12-06: UI test runs on the Mac stalled (up to 975 s) while its display slept; under `caffeinate -dims` they take about 22 s. Workers now run UI suites that way.
 - 2026-12-06: C3 done (PR #31): the Add a stop box, stop rows, balloons and Play-the-drive waits, Send to phone and print; suite at 101. Decided for Bobby: a re-plan for an added or removed stop keeps the departure chosen in the picker (the open question from B5); "Around" offers the mockup's four times (11:30 am, 12:30 pm, 1:30 pm, 6:30 pm) on each day of the trip, only those inside the trip (else every half hour on the road), default 12:30 pm; the mockup's food chips are left out because 5.4 makes the button the only way to search; stop length is fixed at 45 minutes (no control); pressing an added card's button again removes the stop; results stay through add and remove and clear on a fresh plan, a clear or a departure change; the box sits under the fuel plan and is hidden in print; a place with no rating reads "No rating yet". Found: issue #32 (an added stop can show an arrival before its search time; the timeline anchors on driven miles while the planner places stops by route position; to be measured in C4).
 - 2026-12-07: Bobby tried Add a stop on a real trip: he asked for "Around 6:30 pm" and the added stop arrived at 7:51 pm (after the search time, so issue #32's earlier-arrival case did not appear; the gap fits the 60-mile window). His decisions: search from 30 minutes before the requested time as well, and show each result's arrival time on its card. Ranking is unchanged (rating, reviews, added drive time).
+- 2026-12-07: Bobby: "if we are stopping for food, I am for sure going to fuel up there as well." New section 5.6 and rows C5 (core) and C6 (screen): fill up at every food stop by default, with "Skip the fill-up" on the row; removed "moving a fuel stop to suit a food stop" from Out of scope. Also approved: removing a stop is instant by reusing the plan from before it (an in-memory cache of recent plans, 30 minutes, keyed on the planner input without the departure), and a design write-up for a live trip mode before any building.
