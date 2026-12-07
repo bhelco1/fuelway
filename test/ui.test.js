@@ -435,7 +435,7 @@ test('ui: stops: typing never searches and each press makes one search at a time
       ]);
       // Each card leads with when you'd get there, in the place's own time; one line on a desktop.
       assert.deepEqual(await page.locator('.stopcard-when').allTextContents(), getThere);
-      assert.equal(getThere[0], 'Get there about 1:46 pm', 'searched at 1:30 pm, 16 min of road ahead');
+      assert.equal(getThere[0], 'Get there about 1:43 pm', 'searched at 1:30 pm: the drive counts from 1:00 pm, where the search starts, and takes 43 min');
       assert.equal(await page.locator('.stopcard-line').first().textContent(), `${getThere[0]} · 4.6 stars from 1,840 reviews · adds 4 min · open when you arrive`);
       if (!phone) assert.deepEqual(await page.locator('.stopcard-line').evaluateAll(ls => ls.map(l => Math.round(l.getBoundingClientRect().height / parseFloat(getComputedStyle(l).lineHeight)))), [1, 1, 1], 'one line each');
       assert.equal(await text(page, '#stopWhere'), `Around 1:30 pm you'll be ${stopsAhead.position.near}. Best matches for "tacos" on the road ahead of there:`);

@@ -16,10 +16,12 @@ What `src/core/stops.js` sends to Google and why, from Google's own documentatio
 |---|---|---|
 | `textQuery` | what the driver typed, trimmed, at most 100 characters | [searchText reference](https://developers.google.com/maps/documentation/places/web-service/reference/rest/v1/places/searchText) |
 | `pageSize` | 20, the maximum ("values above 20 will be set to 20"); one page only, so one request per press | [searchText reference](https://developers.google.com/maps/documentation/places/web-service/reference/rest/v1/places/searchText) |
-| `searchAlongRouteParameters.polyline.encodedPolyline` | the trip's route from the driver's position to 60 miles on (or the route's end, if nearer) | [searchText reference](https://developers.google.com/maps/documentation/places/web-service/reference/rest/v1/places/searchText) |
-| `routingParameters.origin` | the driver's position at the asked time. "An explicit routing origin that overrides the origin defined in the polyline." | [RoutingParameters](https://developers.google.com/maps/documentation/places/web-service/reference/rest/v1/RoutingParameters) |
+| `searchAlongRouteParameters.polyline.encodedPolyline` | the trip's route from the window's start (below) to 60 route miles past the driver's position at the asked time (or the route's end, if nearer) | [searchText reference](https://developers.google.com/maps/documentation/places/web-service/reference/rest/v1/places/searchText) |
+| `routingParameters.origin` | the window's start. "An explicit routing origin that overrides the origin defined in the polyline." | [RoutingParameters](https://developers.google.com/maps/documentation/places/web-service/reference/rest/v1/RoutingParameters) |
 | `routingParameters.travelMode` | `DRIVE` | [RoutingParameters](https://developers.google.com/maps/documentation/places/web-service/reference/rest/v1/RoutingParameters) |
 | `routingParameters.routingPreference` | `TRAFFIC_UNAWARE`, which is also the default; set so the legs are computed like the route call, which uses `TRAFFIC_UNAWARE` too | [RoutingParameters](https://developers.google.com/maps/documentation/places/web-service/reference/rest/v1/RoutingParameters) |
+
+The window's start (Bobby, 2026-12-07, plan 5.4) is where the driver is 30 minutes (`WEIGHTS.earlierMinutes`) before the asked time: the trip's start if that is at or before departure, or the stop itself if the driver is stopped at a fuel or extra stop then. A result's arrival is the time the driver sets off from the window's start (that moment; departure for the start; leaving the stop for a stop) plus its first leg. A place that projects onto the route behind the window's start is dropped. The where-line (`position.near`) still describes where the driver is at the asked time; the reply's `windowStart` carries the start's own position, time (`at`) and label (`near`).
 
 ## 2. Field mask
 
@@ -29,7 +31,7 @@ What `src/core/stops.js` sends to Google and why, from Google's own documentatio
 |---|---|---|
 | `places.id` | the stop's id | Essentials IDs Only |
 | `places.displayName`, `places.formattedAddress` | display | Pro |
-| `places.location` | "behind you" check, fuel-stop proximity, the planner's placement | Pro |
+| `places.location` | "behind the window's start" check, fuel-stop proximity, the planner's placement | Pro |
 | `places.businessStatus` | drop anything not `OPERATIONAL` | Pro |
 | `places.utcOffsetMinutes` | the place's local time at arrival | Pro |
 | `places.rating`, `places.userRatingCount` | score and display | Enterprise |
