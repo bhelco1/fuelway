@@ -7,6 +7,7 @@ const { decode } = require('./polyline');
 const { buildRoute } = require('./geo');
 const { planTrip, addTimes } = require('./planner');
 const { buildRouteLinks } = require('./routelink'); // Send to phone
+const { fillUpStation } = require('./stops'); // Fill up at a food stop (plan 5.6)
 const FEATURES = require('./features');
 
 // An ISO 8601 date-time such as 2026-12-06T09:00 or 2026-12-06T09:00:00-07:00; anything else is dropped.
@@ -23,6 +24,7 @@ function checkExtraStops(list) {
   list.forEach((e, i) => {
     for (const k of EXTRA_NUMBERS) if (!Number.isFinite(e && e[k])) throw new TypeError(`Extra stop ${i + 1}: "${k}" must be a finite number.`);
     for (const k of NOT_NEGATIVE) if (e[k] < 0) throw new TypeError(`Extra stop ${i + 1}: "${k}" must not be negative.`);
+    if (e.fillUp !== undefined && typeof e.fillUp !== 'boolean') throw new TypeError(`Extra stop ${i + 1}: "fillUp" must be true or false.`);
   });
   return list;
 }
@@ -46,19 +48,26 @@ async function planFullTrip(input, { apiKey, fetchImpl, progress = () => {}, sle
   const r = await computeRoute(client, from, to);
   const points = decode(r.encodedPolyline);
   const route = buildRoute(points, r.meters);
+  // Fill up at a food stop (plan 5.6): `fillUp` is on unless set to false; one station search per stop that fills up.
+  // fillUpAt is the station picked, or null when none with a price lies near enough (the plan then fuels as if it were off).
+  const findStations = (pts, origin) => searchStations(client, pts, origin);
+  const planned = await Promise.all(extraStops.map(async e => {
+    if (e.fillUp === false) return e;
+    return { ...e, fillUpAt: await fillUpStation(e, route, { findStations, fuel: input.fuel }) };
+  }));
   const plan = await planTrip({
     route, start: from,
     tankGal: Number(input.tank), mpg: Number(input.mpg), reserve: Number(input.reserve),
     startFraction: Number(input.startFraction ?? 1), fuel: input.fuel, backupPrice: Number(input.backupPrice) || 0,
-    findStations: (pts, origin) => searchStations(client, pts, origin),
-    progress, extraStops,
+    findStations, progress, extraStops: planned,
   });
-  // Real drive time for the last leg (last fuel stop -> destination); estimated if this call fails.
+  // Real drive time for the last leg (last fuel stop or fill-up at a stop -> destination); estimated if this call fails.
   let finalSeconds = null;
-  const last = plan.stops.filter(s => s.kind !== 'stop').at(-1);
+  const last = plan.stops.filter(s => s.kind !== 'stop' || (s.fillUp && s.fillUp.status === 'filled')).at(-1);
   if (last) {
+    const at = last.kind === 'stop' ? last.fillUp.station : last;
     progress('Timing the last leg…');
-    try { finalSeconds = (await computeRoute(client, { lat: last.lat, lng: last.lng }, to)).seconds; } catch { finalSeconds = null; }
+    try { finalSeconds = (await computeRoute(client, { lat: at.lat, lng: at.lng }, to)).seconds; } catch { finalSeconds = null; }
   }
   const stopMinutes = Number.isFinite(Number(input.stopMinutes)) && input.stopMinutes !== '' ? Number(input.stopMinutes) : 15;
   const timed = addTimes(plan, { routeSeconds: r.seconds, routeMiles: route.totalMiles, finalSeconds, stopMinutes });

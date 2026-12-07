@@ -18,7 +18,9 @@ const ROUTE_MILES = 880, MPH = 63;
 // Any other search along a route is a stops search (plan 5.4), answered with STOP_PLACES; `nearFuel` ([lat, lng], a planned
 // fuel stop) adds a place 0.3 mi from it; `earlier` adds one halfway along the part of the stretch before its last 60 miles,
 // which is the 30 minutes before the asked time. calls.stops records each stops search's body, field mask and reply.
-function fakeGoogle({ failLastLeg = false, updateTime, mph = MPH, nearFuel = null, earlier = false, failStops = null } = {}) {
+// `fillUpNear` ([lat, lng], a food stop, plan 5.6) adds the FILL_UP stations around it to any gas-station search that passes
+// within 3 miles of it; `fillUpOnly` keeps just the named ones.
+function fakeGoogle({ failLastLeg = false, updateTime, mph = MPH, nearFuel = null, earlier = false, failStops = null, fillUpNear = null, fillUpOnly = null } = {}) {
   const calls = { geocode: [], route: [], routeTo: [], stations: 0, urls: [], stops: [] };
   const fetchImpl = async (url, opts) => {
     calls.urls.push(String(url));
@@ -43,12 +45,15 @@ function fakeGoogle({ failLastLeg = false, updateTime, mph = MPH, nearFuel = nul
     }
     if (body.includedType === 'gas_station') {
       calls.stations++;
-      const seg = decode(body.searchAlongRouteParameters.polyline.encodedPolyline).filter((_, i) => i % 15 === 0);
-      const o = body.routingParameters.origin;
+      const line = decode(body.searchAlongRouteParameters.polyline.encodedPolyline), seg = line.filter((_, i) => i % 15 === 0);
+      const o = body.routingParameters.origin, at = updateTime || new Date().toISOString();
+      const fill = fillUpNear && line.some(p => haversineMiles(p, fillUpNear) <= 3)
+        ? FILL_UP.filter(f => !fillUpOnly || fillUpOnly.includes(f.id)).map(f => ({ ...f, point: [fillUpNear[0] + f.miles / 69, fillUpNear[1]] })) : [];
+      const gas = [...seg.map((p, i) => ({ id: 'st' + p.join(), name: 'Gas ' + i, point: p, type: 'REGULAR_UNLEADED', price: { units: '3', nanos: (i * 37 % 90) * 1e7 } })), ...fill];
       return jsonResponse(200, {
-        places: seg.map((p, i) => ({ id: 'st' + p.join(), displayName: { text: 'Gas ' + i }, location: { latitude: p[0], longitude: p[1] },
-          fuelOptions: { fuelPrices: [{ type: 'REGULAR_UNLEADED', price: { units: '3', nanos: (i * 37 % 90) * 1e7 }, updateTime: updateTime || new Date().toISOString() }] } })),
-        routingSummaries: seg.map(p => { const mi = haversineMiles([o.latitude, o.longitude], p) * 1.05; return { legs: [{ distanceMeters: mi * METERS_PER_MILE, duration: Math.round(mi / mph * 3600) + 's' }, { distanceMeters: 1000, duration: '60s' }] }; }),
+        places: gas.map(g => ({ id: g.id, displayName: { text: g.name }, location: { latitude: g.point[0], longitude: g.point[1] },
+          fuelOptions: { fuelPrices: [{ type: g.type, price: g.price, updateTime: at }] } })),
+        routingSummaries: gas.map(({ point: p }) => { const mi = haversineMiles([o.latitude, o.longitude], p) * 1.05; return { legs: [{ distanceMeters: mi * METERS_PER_MILE, duration: Math.round(mi / mph * 3600) + 's' }, { distanceMeters: 1000, duration: '60s' }] }; }),
       });
     }
     calls.geocode.push(body.textQuery);
@@ -56,6 +61,15 @@ function fakeGoogle({ failLastLeg = false, updateTime, mph = MPH, nearFuel = nul
   };
   return { calls, fetchImpl };
 }
+// Stations around a food stop, `miles` due north of it: the nearest priced one within a mile, a cheaper one farther in, a
+// cheaper one just outside the mile, and the nearest of all with no regular price (diesel only).
+const FILL_UP = [
+  { id: 'fill-near', name: 'Near Gas', miles: 0.6, type: 'REGULAR_UNLEADED', price: { units: '3', nanos: 490000000 } },
+  { id: 'fill-cheaper', name: 'Cheaper Gas', miles: 0.9, type: 'REGULAR_UNLEADED', price: { units: '3', nanos: 90000000 } },
+  { id: 'fill-out', name: 'Outside Gas', miles: 1.05, type: 'REGULAR_UNLEADED', price: { units: '2', nanos: 990000000 } },
+  { id: 'fill-unpriced', name: 'Diesel Only', miles: 0.2, type: 'DIESEL', price: { units: '3', nanos: 990000000 } },
+];
+
 // Google-style drive between two points: 1.05 × straight line, whole seconds.
 function fakeDrive(a, b, mph = MPH) {
   const miles = haversineMiles(a, b) * 1.05;

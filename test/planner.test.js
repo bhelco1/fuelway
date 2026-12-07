@@ -180,3 +180,50 @@ test('planner: extra stops fall in trip order before, between and after fuel sto
   assert.ok(Math.abs(plan.miles - plain.miles - 6) < 1e-9, 'six 1-mile detours');
   assert.ok(fuelMiles.every((m, i) => plan.stops.filter(s => s.kind !== 'stop')[i].mile > m), 'fuel stops are later in miles driven');
 });
+
+test('planner: a stop with a fill-up fills to full there, later fuel stops follow from a full tank, the totals count it, and it lasts the longer of meal and fuel minutes', async () => {
+  const { route, lngPerMile } = straightRoute(400);
+  const stations = Array.from({ length: 39 }, (_, i) => stationAt(10 + i * 10, { lngPerMile }));
+  const o = { route, start, tankGal: 15, mpg: 25, reserve: 0.25, findStations: allStations(stations) };
+  const times = { routeSeconds: 400 * 60, routeMiles: 400, stopMinutes: 15 };
+  const pump = { station: { id: 'pump', name: 'Pump', address: '', lat: 40.005, lng: -111 + 200 * lngPerMile }, distanceMiles: 0.35, price: 3.2 };
+  const meal = (more = {}) => extra(200, { lngPerMile, detourMi: 2, detourSeconds: 300, minutes: 45, ...more });
+  assert.deepEqual((await planTrip(o)).stops.map(s => s.id), ['st280'], 'without the fill-up: the latest safe station');
+  const off = addTimes(await planTrip({ ...o, extraStops: [meal()] }), times);
+  assert.deepEqual(off.stops.map(s => s.id), ['x200', 'st270'], 'off: the detour brings the fuel stop earlier');
+
+  const on = addTimes(await planTrip({ ...o, extraStops: [{ ...meal(), fillUpAt: pump }] }), times);
+  assert.deepEqual(on.stops.map(s => s.id), ['x200'], 'full at mile 200, the last 200 miles need no fuel stop');
+  const [x] = on.stops;
+  assert.ok(Math.abs(x.legMiles - 202) < 0.3, `road to the stop plus its detour: ${x.legMiles}`);
+  assert.deepEqual(Object.keys(x.fillUp), ['status', 'station', 'distanceMiles', 'price', 'gallons', 'cost']);
+  assert.deepEqual([x.fillUp.status, x.fillUp.station, x.fillUp.distanceMiles, x.fillUp.price], ['filled', pump.station, 0.35, 3.2]);
+  assert.ok(Math.abs(x.fillUp.gallons - x.legMiles / 25) < 1e-9, 'to full: every gallon burned getting there');
+  assert.ok(Math.abs(x.fillUp.cost - x.fillUp.gallons * 3.2) < 1e-9);
+  assert.ok(Math.abs(x.arrivalGallons - (15 - x.legMiles / 25)) < 1e-9, 'arrives with what is left, then fills');
+  assert.ok(Math.abs(on.miles - 402) < 1e-9, `400 road miles and the detour: ${on.miles}`);
+  assert.ok(Math.abs(on.arrivalGallons - (15 - (on.miles - x.mile) / 25)) < 1e-9, 'the rest of the trip runs on the full tank');
+  assert.deepEqual([on.gallonsBought, on.pumpCost], [x.fillUp.gallons, x.fillUp.cost], 'the totals include the fill-up');
+  assert.ok(Math.abs(on.totalSeconds - on.drivingSeconds - 45 * 60) < 1e-6, '45-minute meal: the fill-up adds no time');
+  const quick = addTimes(await planTrip({ ...o, extraStops: [{ ...meal({ minutes: 5 }), fillUpAt: pump }] }), times);
+  assert.ok(Math.abs(quick.totalSeconds - quick.drivingSeconds - 15 * 60) < 1e-6, '5-minute stop: the 15-minute fill-up sets its length');
+  assert.ok(Math.abs(on.drivingSeconds - (on.miles - 2) * 60 - 300) < 1e-6, 'estimated drive both sides of the fill-up, and the detour');
+
+  const none = addTimes(await planTrip({ ...o, extraStops: [{ ...meal(), fillUpAt: null }] }), times);
+  assert.deepEqual(none.stops[0].fillUp, { status: 'none' });
+  delete none.stops[0].fillUp;
+  assert.deepEqual(none, off, 'no station found: the plan fuels as if the fill-up were off');
+  // Past the first tank's reach the fuel stop comes first, before the stop, and the stop still fills up.
+  const late = await planTrip({ ...o, extraStops: [{ ...extra(330, { lngPerMile, detourMi: 2 }), fillUpAt: pump }] });
+  assert.deepEqual(late.stops.map(s => s.id), ['st280', 'x330']);
+  assert.ok(late.stops.every(s => s.arrivalFraction >= 0.25 - 1e-9) && late.arrivalFraction >= 0.25 - 1e-9);
+  assert.ok(Math.abs(late.stops[1].fillUp.gallons - late.stops[1].legMiles / 25) < 1e-9);
+  // Only a station past the stop is in reach (Google's road is shorter): the stop fills up on the way, and that leg's time
+  // is estimated, since Google timed it from the start, not from the fill-up.
+  const past = { ...stationAt(285, { lngPerMile, id: 'past' }), driveMeters: 270 * M, driveSeconds: 4 * 3600 };
+  const onTheWay = await planTrip({ ...o, findStations: allStations([past]), extraStops: [{ ...extra(279, { lngPerMile, detourMi: 5 }), fillUpAt: pump }] });
+  assert.deepEqual(onTheWay.stops.map(s => s.id), ['x279', 'past']);
+  assert.equal(onTheWay.stops[0].fillUp.status, 'filled');
+  assert.ok(Math.abs(onTheWay.stops[1].gallons - onTheWay.stops[1].legMiles / 25) < 1e-9, 'the station tops up only what was burned since');
+  assert.equal(onTheWay.stops[1].driveSeconds, null);
+});
