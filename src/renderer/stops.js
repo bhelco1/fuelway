@@ -31,6 +31,7 @@
   let pending = null;            // a re-plan this file asked for: { list, focus }
   let searches = 0;              // bumped by each press and each reset, so only the latest answer is drawn
   let plans = 0;                 // bumped by each plan and each reset, so a late switch check can't revive an old trip
+  let many = false;              // the trip spans more than one calendar day, so times carry their weekday
 
   const el = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; };
 
@@ -60,7 +61,7 @@
     const onRoad = t => t > dep && t < arr;
     let list = days.flatMap(([y, m, d]) => MEALS.map(([h, min]) => instant(y, m, d, h, min, zone))).filter(onRoad);
     if (!list.length) for (let t = Math.ceil((dep + 1) / 1800000) * 1800000; onRoad(t) && list.length < 48; t += 1800000) list.push(t);
-    const many = days.length > 1;
+    many = days.length > 1;
     return list.map(t => ({ at: t, label: many ? `${parts(t, zone).weekday} ${clock(t, zone)}` : clock(t, zone) }));
   }
   function fillTimes() {
@@ -111,6 +112,12 @@
     $('stopResults').hidden = false;
   };
 
+  // When you'd get there, in the place's own time (its UTC offset from Google; else the zone the "Around" times use), with the
+  // weekday when the "Around" times have one, so it reads against them and against the stop's row once added.
+  function arrives(p) {
+    const local = p.utcOffsetMinutes == null ? [p.arrival, zone] : [p.arrival + p.utcOffsetMinutes * 60000, 'UTC'];
+    return `Get there about ${many ? `${parts(...local).weekday} ` : ''}${clock(...local)}`;
+  }
   function facts(p) {
     const rating = p.rating == null ? 'No rating yet' : `${p.rating.toFixed(1)} stars from ${p.reviews.toLocaleString('en-US')} review${p.reviews === 1 ? '' : 's'}`;
     return `${rating} · adds ${p.addedMinutes} min · ${p.openAtArrival ? 'open when you arrive' : 'hours not listed'}`;
@@ -122,7 +129,9 @@
       name.id = `stopName${i}`;
       head.append(name);
       if (p.best) head.append(el('span', 'stopbest', 'Best pick'));
-      card.append(head, el('p', 'stopcard-facts', facts(p)));
+      const line = el('p', 'stopcard-line');
+      line.append(el('span', 'stopcard-when', arrives(p)), ' · ', el('span', 'stopcard-facts', facts(p)));
+      card.append(head, line);
       if (p.nearFuelStop) card.append(el('p', 'stopcard-combo', `Within a mile of your ${p.nearFuelStop.name} fill-up: one stop instead of two.`));
       const on = added.has(p.id), button = el('button', 'stopadd', on ? 'Added to your trip' : 'Add to trip');
       button.type = 'button'; button.dataset.id = p.id;

@@ -402,8 +402,12 @@ const planOnScreen = page => page.evaluate(() => ({
 test('ui: stops: typing never searches and each press makes one search at a time on the road; up to three cards with the mockup\'s text, Best pick, hours not listed and one stop instead of two; keyboard reachable; fits a phone', async () => {
   await stopFixtures();
   assert.deepEqual(stopsAhead.results.map(r => r.id), ['popular', 'nearfuel', 'mystery']);
+  // The last place is over the Oregon line, in Pacific time, so its time is its own and not the device's (Mountain).
+  const ahead = { ...stopsAhead, results: stopsAhead.results.map((r, i) => (i === 2 ? { ...r, utcOffsetMinutes: -480 } : r)) };
+  const getThere = ahead.results.map(r => `Get there about ${formatTime(r.arrival, `Etc/GMT+${-r.utcOffsetMinutes / 60}`)}`);
+  assert.deepEqual(stopsAhead.results.map(r => r.utcOffsetMinutes), [-420, -420, -420]);
   for (const [viewport, phone] of [[DESKTOP, false], [PHONE, true]]) {
-    const { page, context, errors } = await open({ phone, features: STOPS_ON, timezoneId: MT, fixedNow: SIX, results: [{ result: sample }], stops: [{ result: stopsAhead }] }, viewport);
+    const { page, context, errors } = await open({ phone, features: STOPS_ON, timezoneId: MT, fixedNow: SIX, results: [{ result: sample }], stops: [{ result: ahead }] }, viewport);
     try {
       await planStops(page);
       assert.equal(await text(page, '#addStopTitle'), 'Add a stop');
@@ -429,6 +433,11 @@ test('ui: stops: typing never searches and each press makes one search at a time
         { name: 'Pump-side Tacos', best: null, facts: '4.5 stars from 900 reviews · adds 3 min · open when you arrive', combo: 'Within a mile of your Gas 8 fill-up: one stop instead of two.', button: 'Add to trip' },
         { name: 'Mystery Tacos', best: null, facts: '4.4 stars from 600 reviews · adds 1 min · hours not listed', combo: null, button: 'Add to trip' },
       ]);
+      // Each card leads with when you'd get there, in the place's own time; one line on a desktop.
+      assert.deepEqual(await page.locator('.stopcard-when').allTextContents(), getThere);
+      assert.equal(getThere[0], 'Get there about 1:46 pm', 'searched at 1:30 pm, 16 min of road ahead');
+      assert.equal(await page.locator('.stopcard-line').first().textContent(), `${getThere[0]} · 4.6 stars from 1,840 reviews · adds 4 min · open when you arrive`);
+      if (!phone) assert.deepEqual(await page.locator('.stopcard-line').evaluateAll(ls => ls.map(l => Math.round(l.getBoundingClientRect().height / parseFloat(getComputedStyle(l).lineHeight)))), [1, 1, 1], 'one line each');
       assert.equal(await text(page, '#stopWhere'), `Around 1:30 pm you'll be ${stopsAhead.position.near}. Best matches for "tacos" on the road ahead of there:`);
       assert.equal(stopsAhead.position.near, '217 mi past Gas 8');
       assert.equal(await text(page, '#stopResults .stopfoot'), 'Ranked by rating, number of reviews and added drive time. Nothing behind you is shown.');
