@@ -179,18 +179,19 @@
   function addRowButtons() {
     for (const row of view.rows || []) {
       if (row.kind !== 'stop' || !row.el) continue;
-      const s = added.get(row.id), name = s ? s.name : 'this stop';
+      const s = added.get(row.id), name = s ? s.name : 'this stop', actions = el('div', 'stopactions');
       const stop = trip.stops.find(x => x.kind === 'stop' && x.id === row.id);
       if (!(stop && stop.fillUp && stop.fillUp.status === 'none')) {
         const f = el('button', 'stopfill', fillText(row.id));
         f.type = 'button'; f.dataset.id = row.id; f.setAttribute('aria-label', `${fillText(row.id)} at ${name}`);
         f.onclick = () => toggleFill(row.id);
-        row.el.append(f);
+        actions.append(f);
       }
       const b = el('button', 'stopremove', 'Remove');
       b.type = 'button'; b.dataset.id = row.id; b.setAttribute('aria-label', `Remove ${name}`);
       b.onclick = () => remove(row.id);
-      row.el.append(b);
+      actions.append(b);
+      row.el.append(actions);
     }
   }
   // After a re-plan: the keyboard goes back to the control pressed, or, when that is gone, the stop's other control, its card
