@@ -19,10 +19,14 @@ const KM_PER_MILE = 1.609344;
 const NWS_URL = 'https://api.weather.gov/alerts/active';
 const NWS_HEADERS = Object.freeze({ 'User-Agent': 'Fuelway (github.com/bhelco1/fuelway)', Accept: 'application/geo+json' });
 const NWS_TIMEOUT_MS = 15000, NWS_RETRY_MS = 5000, MAX_ALERTS = 100;
+// Google resets per-day quotas at midnight Pacific time (https://docs.cloud.google.com/docs/quotas/overview).
+const DAILY_LIMIT = 'Weather is not available today: the daily limit of weather requests for this app has been reached. It comes back after midnight Pacific time.';
 
 const floorHour = ms => Math.floor(ms / HOUR) * HOUR;
-// The API counts hours from the start of the current hour; this many reach the hour holding `until`.
-const hoursUntil = (until, now) => Math.min(MAX_HOURS, Math.max(1, Math.floor((until - floorHour(now)) / HOUR) + 1));
+// The API counts hours from the start of the current hour; this many reach the hour holding `until`, rounded up to whole
+// pages: the pages cost the same, and a re-plan that makes the trip a little longer can reuse the forecast (#52).
+const hoursUntil = (until, now) => Math.min(MAX_HOURS,
+  Math.ceil(Math.max(1, Math.floor((until - floorHour(now)) / HOUR) + 1) / PAGE_SIZE) * PAGE_SIZE);
 const lastDeparture = (timeZone, now) => candidateDepartures([{ forecast: { timeZone } }], now).departures.at(-1);
 
 // A value in the units the API says it used, in imperial; a value with no unit is in the units asked for (IMPERIAL);
@@ -59,6 +63,16 @@ async function lookup(client, params) {
       const detail = /\(([^]*)\)$/.exec(e.message);
       throw new ApiError('Google refused the weather request. Make sure the Weather API is enabled for your key and billing is turned on.'
         + (detail ? ` (${detail[1]})` : ''), { status: 403 });
+    }
+    // A 429 never shows Google's text: it names the Cloud project number (#54). The limit's period is read from that text
+    // ("... Usage per day'"), because docs/weather-api-notes.md doesn't document the structured error details.
+    if (e instanceof ApiError && e.status === 429) {
+      if (/ per day'/.test(e.message)) {
+        const err = new ApiError(DAILY_LIMIT, { status: 429 });
+        err.daily = true;
+        throw err;
+      }
+      throw new ApiError('Google says the request limit was reached. Wait a minute and try again.', { status: 429 });
     }
     throw e;
   }
@@ -167,7 +181,7 @@ async function weatherFor(trip, { apiKey, fetchImpl, sleep, now = Date.now(), fe
   const points = buildTimeline(trip);
   const failed = error => {
     const window = weatherWindow(points.map(p => ({ ...p, forecast: null })), { now: nowMs });
-    return { ...window, message: `${window.message} ${error.message}`, points: points.map(p => ({ ...p, forecast: null })), alertsMissing: [], alertsNote: null };
+    return { ...window, message: error.daily ? error.message : `${window.message} ${error.message}`, points: points.map(p => ({ ...p, forecast: null })), alertsMissing: [], alertsNote: null };
   };
   let client;
   try { client = createClient({ apiKey, fetchImpl, sleep }); } catch (e) { return failed(e); }
@@ -177,7 +191,8 @@ async function weatherFor(trip, { apiKey, fetchImpl, sleep, now = Date.now(), fe
   const forecastAt = (p, until) => {
     const lat = roundTo(p.lat), lng = roundTo(p.lng), key = `${lat},${lng}`;
     const hit = cache.get(key, nowMs);
-    if (hit && hit.until > until) return hit.forecast;
+    // Past the API's 240 hours nothing more can be fetched, so a forecast reaching that far is long enough.
+    if (hit && hit.until > Math.min(until, floorHour(nowMs) + MAX_HOURS * HOUR - 1)) return hit.forecast;
     const hours = hoursUntil(until, nowMs);
     const entry = { at: nowMs, until: floorHour(nowMs) + hours * HOUR, forecast: fetchForecast(client, { lat, lng }, { hours }) };
     cache.set(key, entry);
