@@ -144,17 +144,19 @@
 
   // ---------- add and remove: a re-plan with the new list of extra stops, at the departure on screen ----------
   // While the re-plan runs, the trip stays on screen (app.js swaps it when ready); the pressed card and the stop's row say so,
-  // and their buttons take no second press.
+  // and their buttons take no second press. A trip app.js already has (removing the stop just added) is drawn during the
+  // dispatch, so there is nothing to wait for and nothing is marked busy.
   function replan(list, focus, adding) {
     if (!trip || pending) return;
-    pending = { list, focus, adding };
+    const mine = pending = { list, focus, adding };
+    const extraStops = list.map(s => Object.fromEntries(RECORD.map(k => [k, s[k]])));
+    document.dispatchEvent(new CustomEvent('fuelway:replan', { detail: { extraStops, departure: new Date(departure()).toISOString() } }));
+    if (pending !== mine) return;
     document.querySelectorAll('.stopadd, .stopremove').forEach(b => {
       if (b.dataset.id !== focus) return;
       b.disabled = true; b.textContent = adding ? 'Adding…' : 'Removing…';
       b.closest('.stopcard, .stop').setAttribute('aria-busy', 'true');
     });
-    const extraStops = list.map(s => Object.fromEntries(RECORD.map(k => [k, s[k]])));
-    document.dispatchEvent(new CustomEvent('fuelway:replan', { detail: { extraStops, departure: new Date(departure()).toISOString() } }));
   }
   function add(p) {
     if (added.size >= MAX_STOPS) { say(`A trip can have at most ${MAX_STOPS} added stops.`); return; }

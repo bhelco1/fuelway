@@ -42,8 +42,8 @@ Fuelway (`bhelco1/fuelway`, public) is a new project of Bobby's: a road-trip fue
 ## How to verify
 
 - `projects/fuelway.yaml` is synced; the Fuelway page exists on Testament (empty until the first report).
-- Layer-rule tests pass against the captured fixtures: 65 unit, 10 integration, 28 component.
-- After Bobby sets the key, a `workflow_dispatch` run of Fuelway's CI shows under **All branches** with three reports (`test/core/node`, `test/trip/node`, `ui/ui/chrome`), 103 tests, that pyramid, coverage on `core` drawn against its 97% floor, the declared API suite listed separately, and no testpulse warnings in the job logs.
+- Layer-rule tests pass against the captured fixtures: 65 unit, 10 integration, 29 component.
+- After Bobby sets the key, a `workflow_dispatch` run of Fuelway's CI shows under **All branches** with three reports (`test/core/node`, `test/trip/node`, `ui/ui/chrome`), 104 tests, that pyramid, coverage on `core` drawn against its 97% floor, the declared API suite listed separately, and no testpulse warnings in the job logs.
 
 ## Report back
 
