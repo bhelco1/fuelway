@@ -13,7 +13,7 @@ Fuelway (`bhelco1/fuelway`, public) is a new project of Bobby's: a road-trip fue
   | `test` | `trip` | `node` | junit | `test-results/trip.xml` | none | 12 | integration |
   | `ui` | `ui` | `chrome` | junit | `test-results/ui.xml` | none | 30 | component |
 
-- JUnit producer: Node 24 `node --test --test-reporter=junit`. Checked locally: `testsuites` root with `testcase` children and no nested `testsuite`, `time` plain decimal seconds, and **every testcase has `classname="test"`**. Suite globs therefore can't separate layers; the rules below match on `module`. `(module, suite, name)` is unique within each report (67, 12 and 30 distinct names). The `core` report's 67 are 62 logic tests and the 5 tests of `test/conformance.test.js` (engineering standard rule 9.2), which reads the workflow and test config. A deliberately failing test still writes its file, with a `failure` element.
+- JUnit producer: Node 24 `node --test --test-reporter=junit`. Checked locally: `testsuites` root with `testcase` children and no nested `testsuite`, `time` plain decimal seconds, and **every testcase has `classname="test"`**. Suite globs therefore can't separate layers; the rules below match on `module`. `(module, suite, name)` is unique within each report (68, 12 and 30 distinct names). The `core` report's 68 are 63 logic tests and the 5 tests of `test/conformance.test.js` (engineering standard rule 9.2), which reads the workflow and test config. A deliberately failing test still writes its file, with a `failure` element.
 - The `ui` suite drives the real renderer (`src/renderer`) in Google Chrome through `playwright-core` 1.65 with a fake `window.fuelway` backend, at desktop and phone viewport sizes inside one test file; it is one platform (`chrome`), not several Playwright projects.
 - Coverage floors are enforced in CI on `core`: `test:ci:core` runs c8 with `--check-coverage --lines 97 --branches 84`, so the step fails below 97% lines or 84% branches (measured 2026-12-05: 99.23% lines, 86.73% branches). testpulse's `coverage_floors` holds lines only; the branch floor is enforced in CI but has no place there.
 - Not in CI: `check-key.sh`, a live check of the Google key against Places API (New), Routes API and Map Tiles API (3 checks, real billed calls), run by hand before a build is shared.
@@ -43,7 +43,7 @@ Fuelway (`bhelco1/fuelway`, public) is a new project of Bobby's: a road-trip fue
 
 - `projects/fuelway.yaml` is synced; the Fuelway page exists on Testament (empty until the first report).
 - Layer-rule tests pass against the captured fixtures: 67 unit, 12 integration, 30 component.
-- After Bobby sets the key, a `workflow_dispatch` run of Fuelway's CI shows under **All branches** with three reports (`test/core/node`, `test/trip/node`, `ui/ui/chrome`), 109 tests, that pyramid, coverage on `core` drawn against its 97% floor, the declared API suite listed separately, and no testpulse warnings in the job logs.
+- After Bobby sets the key, a `workflow_dispatch` run of Fuelway's CI shows under **All branches** with three reports (`test/core/node`, `test/trip/node`, `ui/ui/chrome`), 110 tests, that pyramid, coverage on `core` drawn against its 97% floor, the declared API suite listed separately, and no testpulse warnings in the job logs.
 
 ## Report back
 
