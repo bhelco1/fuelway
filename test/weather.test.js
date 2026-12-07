@@ -92,10 +92,11 @@ test('weather: call budget: ≤ 30 points, one chain per point, ≤ 6 at a time,
   const replan = async (input, google = {}) => {
     const next = await planFullTrip(input, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime: '2026-12-07T00:00:00Z', ...google }).fetchImpl });
     const step = fakeWeather({ now: NOW }), had = new Set(seen);
-    assert.equal((await run(next, step, { cache })).status, 'ok');
+    const result = await run(next, step, { cache });
+    assert.equal(result.status, 'ok');
     const asked = locations(step.calls);
     seen.push(...asked);
-    return { trip: next, calls: step.calls.urls.length, refetched: asked.filter(k => had.has(k)), asked };
+    return { trip: next, result, pages: step.calls.pages, calls: step.calls.urls.length, refetched: asked.filter(k => had.has(k)), asked };
   };
   const meal = { id: 'meal', name: 'Diner', address: '', lat: PTS[200][0], lng: PTS[200][1], minutes: 45,
     driveMeters: 1000, driveSeconds: 60, backMeters: 1000, backSeconds: 60, detourMeters: 1609.344, detourSeconds: 120 };
@@ -111,6 +112,12 @@ test('weather: call budget: ≤ 30 points, one chain per point, ≤ 6 at a time,
   const placesBut = (t, start) => new Set(buildTimeline(t).map(p => `${Math.round(p.lat * 100) / 100},${Math.round(p.lng * 100) / 100}`).filter(k => k !== start));
   assert.deepEqual(new Set(slow.refetched), placesBut(slow.trip, chains[0]), 'every place but the start (its forecast is not tied to the trip) is fetched again');
   assert.equal(slow.calls, 7 * slow.asked.length);
+  // A trip whose last hour is past the API's 240 (docs/weather-api-notes.md) asks for 240 hours, 10 pages, and no more.
+  const crawl = await replan(INPUT, { mph: 5 });
+  assert.ok(LAST_DEPARTURE + crawl.trip.totalSeconds * 1000 > Date.parse('2026-12-07T12:00:00Z') + 240 * HOUR);
+  assert.ok(crawl.result.points.every(p => p.forecast), 'every place still has its forecast');
+  assert.ok(crawl.pages.every(p => p.hours === 240), `asked ${[...new Set(crawl.pages.map(p => p.hours))]} hours`);
+  assert.equal(crawl.calls, 10 * crawl.asked.length);
   // NWS alerts: one request per point, beside its forecast, ≤ 6 at a time; the Google key never goes to NWS.
   assert.deepEqual(nwsPoints(fake.calls).sort(), [...chains].sort(), 'one alerts request per point');
   assert.ok(fake.calls.nwsMaxInFlight <= 6, `${fake.calls.nwsMaxInFlight} alerts requests at once`);

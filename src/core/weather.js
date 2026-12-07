@@ -191,7 +191,8 @@ async function weatherFor(trip, { apiKey, fetchImpl, sleep, now = Date.now(), fe
   const forecastAt = (p, until) => {
     const lat = roundTo(p.lat), lng = roundTo(p.lng), key = `${lat},${lng}`;
     const hit = cache.get(key, nowMs);
-    if (hit && hit.until > until) return hit.forecast;
+    // Past the API's 240 hours nothing more can be fetched, so a forecast reaching that far is long enough.
+    if (hit && hit.until > Math.min(until, floorHour(nowMs) + MAX_HOURS * HOUR - 1)) return hit.forecast;
     const hours = hoursUntil(until, nowMs);
     const entry = { at: nowMs, until: floorHour(nowMs) + hours * HOUR, forecast: fetchForecast(client, { lat, lng }, { hours }) };
     cache.set(key, entry);
