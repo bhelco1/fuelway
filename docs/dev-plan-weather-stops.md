@@ -200,8 +200,8 @@ Status: `todo`, `active`, `review`, `done`, `blocked (reason)`.
 | C2 | `stops.js` (core) per 5.4, fake results added to `test/fake-google.js`, bridge method. | `src/core/stops.js`, bridge files, tests | Acceptance in 5.4 | done |
 | C3 | `src/renderer/stops.js`: the box, results, add/remove, stop row in the plan, inclusion in Send to phone and the printed sheet. | renderer files, UI tests | UI tests both sizes; removing a stop restores the previous plan exactly | done |
 | C4 | Real-key check with Bobby; README "Stops along the way (removable)". | README | Bobby's go-ahead | todo |
-| C5 | Fill up at a food stop, core, per 5.6: `fillUp`, the station search near the stop, the planner treating it as a fuel stop. | `trip.js`, `planner.js`, `google.js` if needed, tests | Acceptance in 5.6 (core parts) | todo |
-| C6 | Fill up at a food stop, screen: the row's fill-up line and Skip/Fill toggle, balloon, Send to phone and print. | renderer files, UI tests | Acceptance in 5.6 (screen parts); UI tests both sizes | todo |
+| C5 | Fill up at a food stop, core, per 5.6: `fillUp`, the station search near the stop, the planner treating it as a fuel stop. | `trip.js`, `planner.js`, `google.js` if needed, tests | Acceptance in 5.6 (core parts) | done |
+| C6 | Fill up at a food stop, screen: the row's fill-up line and Skip/Fill toggle, balloon, Send to phone and print. | renderer files, UI tests | Acceptance in 5.6 (screen parts); UI tests both sizes | done |
 
 ### Phase D: ship
 
@@ -247,3 +247,4 @@ Radar, precipitation tiles or any weather map layer beyond 5.5's balloons and ro
 - 2026-12-07: Bobby tried Add a stop on a real trip: he asked for "Around 6:30 pm" and the added stop arrived at 7:51 pm (after the search time, so issue #32's earlier-arrival case did not appear; the gap fits the 60-mile window). His decisions: search from 30 minutes before the requested time as well, and show each result's arrival time on its card. Ranking is unchanged (rating, reviews, added drive time).
 - 2026-12-07: Bobby: "if we are stopping for food, I am for sure going to fuel up there as well." New section 5.6 and rows C5 (core) and C6 (screen): fill up at every food stop by default, with "Skip the fill-up" on the row; removed "moving a fuel stop to suit a food stop" from Out of scope. Also approved: removing a stop is instant by reusing the plan from before it (an in-memory cache of recent plans, 30 minutes, keyed on the planner input without the departure), and a design write-up for a live trip mode before any building.
 - 2026-12-07: Bobby, after trying the new build (issue #44): asked for breakfast "Around Wed 12:30 pm", he was offered places at 1:05, 1:47 and 2:01 pm. Decision: offer only places reached within 30 minutes either side of the requested time (5.4).
+- 2026-12-07: C5 and C6 done and merged together (PR #41, 7f6602e; C6 was built as #43 and folded in). Bobby's wording: a trip with no fuel stops says "Trip ready: no fuel stops; you fill up at …".

@@ -1,8 +1,8 @@
 {
   "name": "Fuelway",
   "tagline": "Road-trip fuel planner: where to stop, each station's live price, drive times, route sent to your phone",
-  "updated": "2026-12-05",
-  "state": "waiting",
+  "updated": "2026-12-07",
+  "state": "active",
   "planDoc": "docs/plan.md",
   "phases": [
     {
@@ -38,20 +38,20 @@
     {
       "id": "7",
       "name": "Weather on the trip map",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "8",
       "name": "Stops along the way",
-      "status": "todo"
+      "status": "active"
     }
   ],
-  "now": "Weather and Stops along the way are built (101 tests). Builds made overnight; next: C4 real-key stops check and trying the apps, with Bobby.",
+  "now": "Stops along the way built, with fill-up at food stops (108 tests). Bobby is trying it on a real key; fixing the food time window (#44).",
   "next": [
-    "B5-B6: the sentence, balloons and route colouring, play the drive, real-key check",
-    "Then stops along the way (Phase C)",
-    "testpulse: registration handoff in progress",
-    "Android: first build and on-phone test"
+    "Fix #44: offer only places within 30 minutes of the chosen time",
+    "Finish C4 with Bobby, then D1r: share the builds",
+    "Android: first build and on-phone test",
+    "Later: live trip mode (designed, saved)"
   ],
   "waitingOnBobby": [
     "Run mobile/push-android.sh with the phone plugged in"
