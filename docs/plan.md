@@ -10,16 +10,16 @@ Phases as worked through with Bobby. Status here is mirrored by `STATUS.json`.
 | 4 | Project setup: GitHub repo, CI, Testament reporting, Pi dashboard | active |
 | 5 | Android app (Capacitor): first build and on-phone test | todo (project built; first build is Bobby's) |
 | 6 | iPhone app | not started; needs an Apple Developer membership ($99/yr), Bobby's call |
-| 7 | Weather on the trip map (go-or-wait sentence, balloons at each stop, play the drive) | planned: new design chosen 2026-12-05 (dev plan, Phase B) |
-| 8 | Stops along the way (food by craving and time) | planned: `docs/dev-plan-weather-stops.md`, Phase C |
+| 7 | Weather on the trip map (go-or-wait sentence, balloons at each stop, play the drive) | done (dev plan, Phase B) |
+| 8 | Stops along the way (food by craving and time, fill up where you eat) | active: built; Bobby trying it with a real key (C4); fixing #44 (time window) |
 
 ## Phase 4: project setup
 
 - [x] CI workflow (`.github/workflows/ci.yml`) with weekly schedule; reports `test/core/node`, `test/trip/node`, `ui/ui/chrome`
 - [x] `CLAUDE.md` with testpulse conformance statement; `STATUS.json`; Pi dashboard registry entry
 - [x] Bobby: create and push `bhelco1/fuelway` (public); first CI run green
-- [ ] testpulse side: `projects/fuelway.yaml`, fixtures, layer-rule tests (`handoff-testpulse-1.md`)
-- [ ] Bobby: `project:add fuelway`, set `TESTPULSE_TOKEN` secret and `TESTPULSE_URL` variable
+- [x] testpulse side: `projects/fuelway.yaml`, fixtures, layer-rule tests (`handoff-testpulse-1.md`)
+- [x] Bobby: `project:add fuelway`, set `TESTPULSE_TOKEN` secret and `TESTPULSE_URL` variable
 - [ ] Verify: `workflow_dispatch` run shows on Testament with 3 reports; deliberate red run records as failed
 
 ## Phase 5: Android
