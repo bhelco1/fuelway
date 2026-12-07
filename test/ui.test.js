@@ -1238,18 +1238,22 @@ test('ui: stops: removing the stop just added brings back the trip from before i
       assert.equal(await planCalls(), 3, 'a different set of stops re-plans');
       // Half an hour on, prices may have moved: removing re-plans, back to the trip with one stop, then none.
       await page.clock.fastForward('31:00');
-      await press('Edge BBQ'); await page.waitForFunction(() => window.__calls.plan.length === 4 && document.querySelectorAll('.stopremove').length === 1);
-      await press('Popular Tacos'); await page.waitForFunction(() => window.__calls.plan.length === 5 && !document.querySelector('.stopremove'));
+      await press('Edge BBQ'); await page.waitForFunction(() => document.querySelectorAll('.stopremove').length === 1);
+      assert.equal(await planCalls(), 4, 'after 30 minutes the trip with one stop is planned again');
+      await press('Popular Tacos'); await page.waitForFunction(() => !document.querySelector('.stopremove'));
+      assert.equal(await planCalls(), 5, 'after 30 minutes the trip from the form is planned again');
       assert.deepEqual(await planOnScreen(page), before);
       // Another fuel type is another trip, even with everything else the same.
       await page.evaluate(() => document.dispatchEvent(new CustomEvent('fuelway:replan', { detail: { fuel: 'premium' } })));
-      await page.waitForFunction(() => window.__calls.plan.length === 6);
+      await page.waitForFunction(() => !document.getElementById('submit').disabled); await idle(page);
+      assert.equal(await planCalls(), 6, 'another fuel type re-plans');
       assert.equal((await page.evaluate(() => window.__calls.plan))[5].fuel, 'premium');
       // A plan from the form starts afresh: the premium trip just made is not reused after it.
       await page.click('#submit'); await page.waitForFunction(() => window.__calls.plan.length === 7);
       await page.waitForSelector('#addStop:not([hidden])');
       await page.evaluate(() => document.dispatchEvent(new CustomEvent('fuelway:replan', { detail: { fuel: 'premium', extraStops: [] } })));
-      await page.waitForFunction(() => window.__calls.plan.length === 8);
+      await page.waitForFunction(() => !document.getElementById('submit').disabled); await idle(page);
+      assert.equal(await planCalls(), 8, 'a plan from the form empties the recent trips');
       assert.deepEqual(errors, [], 'no script errors');
     } finally { await context.close(); }
   }
