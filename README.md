@@ -50,32 +50,32 @@ src/renderer/        The Fuelway UI (Leaflet map, bundled)
   weather.js         Weather on the map: sentence, balloons, tags
   weatherdrive.js    Play the drive
   stops.js           Stops along the way: the Add a stop box, results, add and remove
-test/                109 tests (node:test, no network): 74 logic + 5 conformance + 30 screen tests
+test/                110 tests (node:test, no network): 75 logic + 5 conformance + 30 screen tests
 ```
 
 ## Commands
 
 ```
 npm install          # once: needed for the screen tests and to run/build the app
-npm test             # all 109 tests (screen tests use your installed Google Chrome)
-npm run test:unit    # the 74 logic and 5 conformance tests (no install needed)
+npm test             # all 110 tests (screen tests use your installed Google Chrome)
+npm run test:unit    # the 75 logic and 5 conformance tests (no install needed)
 npm run test:ui      # just the 30 screen tests
 npm run lint         # ESLint
 npm start            # run in development
-npm run dist:mac     # build dist/mac-arm64/Fuelway.app
-npm run dist:win     # build dist/Fuelway-1.0.0-win.zip
+npm run dist:mac     # build dist/mac-arm64/Fuelway.app (copies in the built-in key first)
+npm run dist:win     # build dist/Fuelway-1.0.0-win.zip (copies in the built-in key first)
 ```
 
 ## Tests
 
-- **Logic (69):** route math, price handling, Google request/response formats, retries, the fuel planner, whole trips against a fake Google (fuel, money and time all add up; API-call budget; with the feature switches off, the same plan and no other service asked), map tile sessions, weather forecasts against a fake Weather API (paging, units, call budget, cache, failures), US Weather Service warnings against a fake NWS (which alerts count, when, degrading when they can't be checked), stops along the way against a fake Places search (position at a time, drop rules, added drive time, ranking, call budget), and the phone bridge (keys, GPS permissions, weather, stops).
-- **Screens (27):** the real UI in Chrome with fake data, at desktop and phone sizes: results, errors, first-run Settings, phone-only controls, map retry, re-planning on a feature's request, weather on the trip map (departure picker, sentence and switch button, balloons, bad stretch, stop tags, failures), Play the drive (play, pause, speeds, slider, the car's bubble, stops, fading, switch off), and stops along the way (the Add a stop box, results, each message, adding and removing a stop, its row, balloon and place in Send to phone and the printed sheets).
+- **Logic (75):** route math, price handling, Google request/response formats, retries, the fuel planner, whole trips against a fake Google (fuel, money and time all add up; API-call budget; with the feature switches off, the same plan and no other service asked), map tile sessions, weather forecasts against a fake Weather API (paging, units, call budget, cache, failures), US Weather Service warnings against a fake NWS (which alerts count, when, degrading when they can't be checked), stops along the way against a fake Places search (position at a time, drop rules, added drive time, ranking, call budget), the phone bridge (keys, GPS permissions, weather, stops), and the desktop build's key step.
+- **Screens (30):** the real UI in Chrome with fake data, at desktop and phone sizes: results, errors, first-run Settings, phone-only controls, map retry, re-planning on a feature's request, weather on the trip map (departure picker, sentence and switch button, balloons, bad stretch, stop tags, failures), Play the drive (play, pause, speeds, slider, the car's bubble, stops, fading, switch off), and stops along the way (the Add a stop box, results, each message, adding and removing a stop, its row, balloon and place in Send to phone and the printed sheets).
 - **CI:** GitHub Actions (`.github/workflows/ci.yml`) runs all three groups on every push, pull request and weekly, and reports them to [Testament](https://testament.helcolabs.com) as `core` (unit), `trip` (integration) and `ui` (component).
 - **Live check:** `./check-key.sh` makes real Google calls, one to each of the four APIs (costs a few requests; the Weather API check asks for one hour at one place). Run it before handing out a new build.
 
 ## Built-in key (so friends don't need one)
 
-Put your key, alone on one line, in `fuelway-key.txt` in this folder before building. The build copies it into the app as `src/bundled-key.txt`. Both files are git-ignored. A key saved in Settings always takes priority over the built-in one; clearing it in Settings falls back to the built-in key.
+Put your key, alone on one line, in `fuelway-key.txt` in this folder before building. `npm run dist:mac` and `npm run dist:win` first run `scripts/bundle-key.js` (as `predist:mac` and `predist:win`), which writes the key, without surrounding spaces or blank lines, to `src/bundled-key.txt`; electron-builder then packs it into the app with the rest of `src/`. The script never prints the key. If `fuelway-key.txt` is missing or empty, it warns "fuelway-key.txt is missing or empty: the app will ask for a key in Settings", deletes any `src/bundled-key.txt` left from an earlier build, and the build carries on without a built-in key, for a friend who brings their own. Running `electron-builder` directly skips this step. Both files are git-ignored. A key saved in Settings always takes priority over the built-in one; clearing it in Settings falls back to the built-in key.
 
 Anyone with a copy of the app can extract a built-in key, and everything it's used for is billed to your account. Restrict the key to Places API (New), Routes API, Map Tiles API and Weather API, and cap usage in the Cloud console.
 
@@ -137,7 +137,7 @@ To remove the weather entirely (Play the drive included):
 12. Docs: take the Weather API out of "Get a Google API key", "What it costs", "Built-in key", "Project layout" and "Tests" above, delete this section, and update the test counts here and in `CLAUDE.md`. `docs/weather-api-notes.md`, the `docs/mockup-weather-*.dc.html` mockups and the dev plan are planning records and can stay. Removing tests changes what CI reports to testpulse (see `CLAUDE.md`).
 13. Leftovers that stay on purpose: the `fuelway:planned` view (map and rows), `fuelway:replan` and `fuelway:replan-failed` in `app.js`, `departure` in `trip.js`, and `getFeatures` / `features:get` in the bridges. Stops along the way uses them too. `src/renderer/stops.js` keeps its listeners for `fuelway:weather` and `fuelway:weather-cleared`; with nothing sending them, it uses the trip's departure or the moment the trip was planned.
 
-Removal leaves 79 tests (63 logic and conformance, 16 screen).
+Removal leaves 80 tests (64 logic and conformance, 16 screen).
 
 To remove only Play the drive:
 1. Delete `src/renderer/weatherdrive.js`.
@@ -149,7 +149,7 @@ To remove only Play the drive:
 7. In `test/flags-off.test.js`, delete the `weatherDrive` comment line, `weatherDrive: false,` from `OFF`, the `weatherDrive: 0` check, and ", Play the drive included" from the message.
 8. Optional leftovers (harmless): the `fuelway:weather` and `fuelway:weather-cleared` events `weather.js` sends (Stops along the way still reads them), and Play the drive in this README's Tests line and section.
 
-Removal leaves 101 tests (79 logic and conformance, 22 screen).
+Removal leaves 102 tests (80 logic and conformance, 22 screen).
 
 ## Stops along the way (removable)
 
@@ -181,4 +181,4 @@ To remove the feature entirely:
 12. Docs: take Stops out of "Project layout" and "Tests" above, delete this section, and update the test counts here, in `CLAUDE.md` and in `handoff-testpulse-1.md`. `docs/stops-api-notes.md`, the mockup and the dev plan are planning records and can stay. Removing tests changes what CI reports to testpulse (see `CLAUDE.md`).
 13. Leftovers that stay on purpose: the kept re-plan (`fuelway:replan` keeps the trip on screen, `fuelway:replan-failed`) in `app.js`, the recent-trips cache in `app.js` (it serves any re-plan back to a trip made in the last 30 minutes), the kept forecast in `weather.js`, and `holdReplans` in `test/ui.test.js`'s `open`; extra stops in the planner (`extraStops` in `planner.js` and `trip.js`, still behind the `stops` switch, with the planner's fill-ups at them, the `fillUp` check in `trip.js` and the last leg timed from a fill-up), in `routelink.js` and `timeline.js`; the extra-stop rows in `app.js` (with their fill-up line, and fill-ups counted in the cost and gallons lines); extra stops in `weather.js`, `weatherdrive.js` and `sendtophone.js`; the stops search and the fill-up stations in `test/fake-google.js`. Each does nothing when a trip has no extra stops.
 
-Removal leaves 92 tests (70 logic and conformance, 22 screen).
+Removal leaves 93 tests (71 logic and conformance, 22 screen).
