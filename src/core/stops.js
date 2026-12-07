@@ -25,6 +25,7 @@ const WEIGHTS = Object.freeze({
   // 10 miles. A place past the window is still dropped by its arrival; the room only costs a few of the 20 results.
   endMarginMiles: 10,
   nearFuelMiles: 1,      // this close to a planned fuel stop: "one stop instead of two"; also how near a food stop its fill-up must be (5.6)
+  reserveGraceMiles: 15, // a food stop that fills up this many miles of fuel past the reserve point is the fuel stop (Bobby, #61)
   maxResults: 3,
 });
 const DEFAULT_MINUTES = 45; // the mockup's stop length

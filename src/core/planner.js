@@ -3,6 +3,7 @@
 
 const { METERS_PER_MILE, sliceRoute, projectMile } = require('./geo');
 const { stationPrice, median } = require('./prices');
+const { WEIGHTS } = require('./stops');
 
 class PlanError extends Error {}
 
@@ -75,15 +76,18 @@ async function planTrip(o) {
   };
   const fillUps = () => stops.filter(s => s.fillUp && s.fillUp.status === 'filled').map(s => s.fillUp);
 
+  // A stop with a fill-up is the fuel stop if the tank reaches it no more than reserveGraceMiles of fuel past the reserve
+  // point (Bobby, #61), and never past empty: the driver arrives a little under the reserve instead of stopping twice.
+  const graceMi = Math.min(WEIGHTS.reserveGraceMiles, reserveMi);
   for (;;) {
-    // The next stop with a fill-up comes first if the tank reaches it above the reserve; else, as without one: done if the
+    // The next stop with a fill-up comes first if the tank reaches it within that grace; else, as without one: done if the
     // destination is in reach, otherwise a fuel stop.
     const k = extras.findIndex((e, j) => j >= next && e.fillUpAt);
     if (k >= 0) {
       const e = extras[k], roadMi = e.mile - pos + lastOff;
       let need = roadMi;
       for (let j = next; j <= k; j++) need += extras[j].detourMi;
-      if (need <= fuelMi - reserveMi + 1e-9) {
+      if (need <= fuelMi - reserveMi + graceMi + 1e-9) {
         visitExtras(roadMi, e.mile, false, k);
         pos = e.mile; loc = { lat: e.fillUpAt.station.lat, lng: e.fillUpAt.station.lng }; lastOff = 0;
         continue;

@@ -65,6 +65,7 @@ $('settingsForm').onsubmit = async e => {
 // ---------- results ----------
 function clearResults() {
   ['distance', 'count', 'total', 'totalTime'].forEach(id => $(id).textContent = '—');
+  $('countNote').hidden = true;
   $('timeNote').textContent = 'Driving plus fuel stops';
   $('duration').textContent = 'Your route, by road'; $('range').textContent = 'With a reserve built in';
   $('gallons').textContent = "Using each station's price";
@@ -98,10 +99,10 @@ const PRICE_NOTE = { station: 'Station price', nearby: 'No listed price — near
 
 function render(t, input) {
   // The planner's stops are fuel stops and, when the trip has them, extra stops (kind 'stop'), in trip order. Only fuel
-  // stops are counted, numbered and priced. An extra stop may also be a fill-up (plan 5.6): its gallons and cost are in the
-  // trip's totals, and it lasts the longer of its own minutes and a fuel stop's.
+  // stops are numbered and priced. An extra stop may also be a fill-up (plan 5.6): its gallons and cost are in the trip's
+  // totals, the FUEL STOPS card counts it (#60), and it lasts the longer of its own minutes and a fuel stop's.
   const fuel = t.stops.filter(s => s.kind !== 'stop'), extras = t.stops.filter(s => s.kind === 'stop');
-  const filled = s => !!(s.fillUp && s.fillUp.status === 'filled'), bought = fuel.length + extras.filter(filled).length;
+  const filled = s => !!(s.fillUp && s.fillUp.status === 'filled'), fills = extras.filter(filled), bought = fuel.length + fills.length;
   const minutes = s => (filled(s) ? Math.max(s.minutes, t.stopMinutes) : s.minutes);
   $('distance').textContent = Math.round(t.miles).toLocaleString() + ' mi';
   $('duration').textContent = `${dur(t.drivingSeconds)} of driving`;
@@ -111,8 +112,14 @@ function render(t, input) {
   if (extras.length === 1) parts.push(`a ${minutes(extras[0])} min stop`);
   else if (extras.length) parts.push(`${extras.length} other stops (${dur(extras.reduce((a, s) => a + minutes(s) * 60, 0))})`);
   $('timeNote').textContent = parts.length ? 'Includes ' + parts.join(' and ') : 'No fuel stops needed';
-  $('count').textContent = fuel.length;
-  $('range').textContent = `Up to ${Math.floor(t.rangeMi - t.reserveMi)} mi between stops`;
+  $('count').textContent = bought;
+  $('countNote').textContent = `including ${fills.length} at ${fills.length === 1 ? 'a food stop' : 'food stops'}`;
+  $('countNote').hidden = !fills.length;
+  // The tank's range above the reserve, or the longest stretch between fills when a food stop just past the reserve point
+  // fills up (#61) and makes one longer.
+  const fillMiles = [0, ...t.stops.filter(s => s.kind !== 'stop' || filled(s)).map(s => s.mile)];
+  const longest = Math.max(t.rangeMi - t.reserveMi, ...fillMiles.slice(1).map((m, i) => m - fillMiles[i]));
+  $('range').textContent = `Up to ${Math.floor(longest)} mi between stops`;
   $('total').textContent = money(t.pumpCost);
   $('gallons').textContent = bought ? `${t.gallonsBought.toFixed(1)} gal bought${t.allPricesListed ? ' · all live prices' : ''}` : 'No fuel stops needed';
   $('maplabel').textContent = `${t.from.address} → ${t.to.address}`;
@@ -124,7 +131,10 @@ function render(t, input) {
     const time = `🕑 ${s.legEstimated ? '~' : ''}${dur(s.legSeconds)} ${i ? 'from last stop' : 'from start'} · ${dur(s.arriveAfterSeconds)} into the trip`;
     const links = [['Directions ↗', `https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lng}&travelmode=driving`]];
     if (s.kind === 'stop') {
-      const detail = `${minutes(s)} min stop · adds ${Math.round(s.detourSeconds / 60)} min of driving${s.address ? '\n' + s.address : ''}`;
+      // A food stop that fills up just past the reserve point is the fuel stop (#61): the driver arrives a little under it.
+      const under = s.arrivalFraction < t.reserveMi / t.rangeMi - 1e-9
+        ? ` · arrive with ${s.arrivalGallons.toFixed(1)} gal (${Math.round(s.arrivalFraction * 100)}%, just under your reserve)` : '';
+      const detail = `${minutes(s)} min stop · adds ${Math.round(s.detourSeconds / 60)} min of driving${under}${s.address ? '\n' + s.address : ''}`;
       const body = row('+', s.name, detail, `${minutes(s)} min`, 'Your stop', { links, time });
       const f = s.fillUp;
       if (f) body.querySelector('.help').after(el('p', 'fillup', f.status === 'filled'
@@ -205,11 +215,13 @@ function show(trip, input, keep) {
   planned.view = { map, rows };
   planned.replan = keep;
   document.dispatchEvent(planned);
-  const fuelCount = trip.stops.filter(s => s.kind !== 'stop').length;
-  // With no fuel stops, a trip that still fills up at a food stop (plan 5.6) says where, by the food stop's name.
+  // Fill-ups at food stops count as fuel stops (#60) and are named by the food stop: "3 fuel stops (1 at Pizza Place)", or
+  // "(at Pizza Place)" when every fill is at a food stop.
   const fills = trip.stops.filter(s => s.kind === 'stop' && s.fillUp && s.fillUp.status === 'filled').map(s => s.name);
+  const count = trip.stops.filter(s => s.kind !== 'stop').length + fills.length;
   const names = n => (n.length < 3 ? n.join(' and ') : `${n.slice(0, -1).join(', ')} and ${n.at(-1)}`);
-  say(!fuelCount && fills.length ? `Trip ready: no fuel stops; you fill up at ${names(fills)}.` : `Trip ready: ${fuelCount} fuel stop${fuelCount === 1 ? '' : 's'}.`);
+  const where = !fills.length ? '' : ` (${fills.length === count ? '' : fills.length + ' '}at ${names(fills)})`;
+  say(`Trip ready: ${count} fuel stop${count === 1 ? '' : 's'}${where}.`);
 }
 
 // A fresh plan clears the screen first. A re-plan (keep) shows a recent trip with the same input at once; otherwise it leaves

@@ -41,6 +41,7 @@ button.ghost{background:none;color:var(--green);border:1px solid var(--line)}
 .stat{border:1px solid var(--line);border-radius:13px;padding:20px;background:#fffefa}
 .stat strong{display:block;font-size:29px;letter-spacing:-1px;margin:9px 0 3px}
 .stat small{color:var(--muted);font-size:11px}
+.stat #countNote{display:block;margin-bottom:2px}.stat #countNote[hidden]{display:none}
 .stat.primary{background:var(--ink);color:#fff}
 .stat.primary small{color:#c0d4c4}
 #map{height:350px;border-radius:15px;background:#e5eade;z-index:0}
