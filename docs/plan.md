@@ -8,7 +8,7 @@ Phases as worked through with Bobby. Status here is mirrored by `STATUS.json`.
 | 2 | Desktop apps: Mac and Windows, built-in key, sharing with friends | done |
 | 3 | Trip times, fuel type, Send to phone (on trial, removable) | done |
 | 4 | Project setup: GitHub repo, CI, Testament reporting, Pi dashboard | active |
-| 5 | Android app (Capacitor): first build and on-phone test | todo (project built; first build is Bobby's) |
+| 5 | Android app (Capacitor): first build and on-phone test | done (2026-12-07) |
 | 6 | iPhone app | not started; needs an Apple Developer membership ($99/yr), Bobby's call |
 | 7 | Weather on the trip map (go-or-wait sentence, balloons at each stop, play the drive) | done (dev plan, Phase B) |
 | 8 | Stops along the way (food by craving and time, fill up where you eat) | active: built; Bobby trying it with a real key (C4) |
@@ -25,7 +25,7 @@ Phases as worked through with Bobby. Status here is mirrored by `STATUS.json`.
 ## Phase 5: Android
 
 - [x] Capacitor project in `mobile/`, shared UI, GPS start, native HTTP
-- [ ] Bobby: first `mobile/push-android.sh` build and install; test trip, map, location, Send to phone
+- [x] Bobby: install and test on his phone: trip from current location, map, a food stop with its fill-up, Send to phone (2026-12-07, build e154d77)
 
 ## Phases 7 and 8
 
@@ -62,3 +62,4 @@ Until then, in this order: run the app on a phone (Phase 5); put a daily quota c
 - 2026-12-05: Repo on GitHub; decisions D1–D3, D5, D6 made (see dev plan log); test cap raised to 100.
 - 2026-12-05: Weather window and stops investigated; clickable mockup approved for planning; dev plan written (`docs/dev-plan-weather-stops.md`).
 - 2026-12-07: Live trip mode designed (`docs/design-live-trip.md`); Bobby chose Option A then B with the recommended answers, saved for the future with no code now.
+- 2026-12-07: Phase 5 done: Bobby installed the Android build (e154d77) on his phone; a trip from his current location, the map, a food stop with its fill-up and Send to phone all worked.
