@@ -1171,7 +1171,7 @@ test('ui: stops: while a stop is added or removed the trip stays on screen, noth
 
       // A re-plan that fails: the trip stays exactly as it was, the stop is not added, and one plain message says why.
       await whilePending(() => page.click(bestButton), bestButton, plain, bestButton, 'adding (fails)');
-      await page.waitForFunction(() => !document.getElementById('stopMessage').hidden);
+      await page.waitForFunction(() => !document.getElementById('submit').disabled); await idle(page); // the re-plan is over
       assert.deepEqual(await tripOnScreen(page), plain, 'a failed re-plan keeps the trip on screen');
       assert.equal(await text(page, '#stopMessage'), 'Couldn\'t add Popular Tacos to your trip. Route failed');
       assert.equal(await page.locator('#status.error, #wxMessage.error').count(), 0, 'one message, by the stops box');
