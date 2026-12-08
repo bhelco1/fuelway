@@ -214,12 +214,11 @@ test('stops: one mile scale (#32) with the fake\'s route as long as its legs: af
   await addedRow(await look(t, fake(), { query: 'tacos', at: atSeconds(200 * 60) }), fake(), [first, second]);
 });
 
-test('stops: not on the road before leaving, after arriving or during a stop: say so and ask nothing', async () => {
+test('stops: not on the road before leaving or after arriving: say so and ask nothing; a time while stopped at a fuel or added stop is searched from that stop (#71)', async () => {
   const t = await trip(), s = t.stops[0];
   const urls = [];
   const fake = { fetchImpl: async url => { urls.push(url); throw new Error('no network in tests'); } };
-  const cases = [[0, 'before-departure'], [-3600, 'before-departure'], [t.totalSeconds + 60, 'after-arrival'],
-    [s.arriveAfterSeconds + 60, 'at-stop'], [s.arriveAfterSeconds + t.stopMinutes * 60, 'at-stop']];
+  const cases = [[0, 'before-departure'], [-3600, 'before-departure'], [t.totalSeconds + 60, 'after-arrival']];
   for (const [sec, reason] of cases) {
     const r = await look(t, fake, { query: 'tacos', at: atSeconds(sec) });
     assert.deepEqual(r, { status: 'off-road', reason, message: "You're not on the road at that time with this departure. Pick another time." }, `${sec} s`);
@@ -232,6 +231,34 @@ test('stops: not on the road before leaving, after arriving or during a stop: sa
   const moving = fakeGoogle();
   assert.equal((await look(t, moving, { query: 'tacos', at: atSeconds(60) })).status, 'ok');
   assert.equal((await look(t, moving, { query: 'tacos', at: atSeconds(s.arriveAfterSeconds + t.stopMinutes * 60 + 60) })).status, 'ok');
+
+  // 5 minutes into the first fuel stop: where you'll be is the stop, at its route mile; the window is the hour around the
+  // time, from where you are 30 minutes before (25 minutes' drive before the stop). A place past the stop is reached after
+  // the stop's 15 minutes; one before it is not; one reached 31 minutes after the time is dropped.
+  const place = (id, after, rating) => ({ id, name: id, after, rating, n: 500, extra: 60, hours: null });
+  const inStop = s.arriveAfterSeconds + 300, at = atSeconds(inStop);
+  const held = fakeGoogle({ timed: [place('late31', 2760, 4.9), place('past', 1800, 4.7), place('before', 600, 4.5)] });
+  const r = await look(t, held, { query: 'tacos', at });
+  assert.equal(r.status, 'ok');
+  assert.deepEqual(r.position, { lat: s.lat, lng: s.lng, mile: s.routeMile, secondsFromStart: inStop, near: 'at Gas 8' });
+  assert.equal(s.name, 'Gas 8');
+  assert.deepEqual(r.windowStart, { ...positionAt(t, inStop - 1800), secondsFromStart: inStop - 1800, at: at - 1800e3, near: r.windowStart.near });
+  assert.ok(r.windowStart.mile < s.routeMile);
+  assert.deepEqual(r.window, { from: at - 1800e3, to: at + 1800e3 });
+  assert.ok(Math.abs(r.searchedMiles.to - positionAt(t, inStop + 1800).mile - 10) < 1e-9, '10 miles past where you are 30 minutes after it');
+  assert.ok(held.calls.stops[0].reply.places.some(q => q.id === 'late31'), 'Google returns it');
+  assert.deepEqual(r.results.map(p => [p.id, (p.arrival - at) / 60e3]), [['past', 15], ['before', -20]]);
+  assert.deepEqual([held.calls.stops.length, held.calls.route.length, held.calls.urls.length], [1, 1, 2], 'one search, one route request');
+  // At the moment of leaving the stop it is still the stop.
+  const leaving = await look(t, fakeGoogle(), { query: 'tacos', at: atSeconds(s.arriveAfterSeconds + t.stopMinutes * 60) });
+  assert.deepEqual([leaving.status, leaving.position.mile, leaving.position.near], ['ok', s.routeMile, 'at Gas 8']);
+
+  // An added food stop is searched from too, named with its town.
+  const pick = (await look(t, fakeGoogle(), { query: 'tacos', at: atSeconds(2 * 3600) })).results[0];
+  const withStop = await planFullTrip({ ...INPUT, extraStops: [{ ...Object.fromEntries(RECORD.map(k => [k, pick[k]])), fillUp: false }], departure: DEPART }, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime }).fetchImpl });
+  const x = withStop.stops.find(q => q.kind === 'stop'), xr = await look(withStop, fakeGoogle(), { query: 'pie', at: atSeconds(x.arriveAfterSeconds + 600) });
+  assert.deepEqual([xr.status, xr.position.lat, xr.position.lng, xr.position.mile], ['ok', x.lat, x.lng, x.routeMile]);
+  assert.equal(xr.position.near, `at ${pick.name}, Town ${pick.id}, ID`);
 });
 
 test('stops: a failed search or route request gives a plain message, never a throw; nothing found asks for no route; the phone bridge keeps the key', async () => {

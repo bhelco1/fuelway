@@ -142,8 +142,9 @@
   // Nothing in the hour. A reply could later carry the nearest places outside it; this is where they would be offered.
   const nothing = (r, at) => `Nothing for "${r.query}" between ${span(r.window, at)}. Try another time.`;
 
-  // "near Boise, ID" and "40 mi past Boise, ID" read as they are; "mile 240" becomes "at mile 240".
-  const where = near => (/^near |mi past /.test(near) ? near : /^mile /.test(near) ? `at ${near}` : `near ${near}`);
+  // "near Boise, ID", "40 mi past Boise, ID" and, while stopped at a stop, "at Maverik, Cedar City, UT" (#71) read as they
+  // are; "mile 240" becomes "at mile 240".
+  const where = near => (/^(near|at) |mi past /.test(near) ? near : /^mile /.test(near) ? `at ${near}` : `near ${near}`);
 
   $('stopFind').onclick = async () => {
     if (!trip || pending) return;

@@ -254,6 +254,13 @@ test('planner: a food stop that fills up up to 15 miles past the reserve point r
   // Miles of fuel, not of road: a 10-mile detour puts the same place 18.75 miles of fuel past the reserve point.
   assert.deepEqual(ids(await at(290, { detourMi: 10 })), ['st280', 'x290']);
   assert.deepEqual(ids(await at(290, {}, 'off')), ['st280', 'x290'], 'fill-up skipped: the fuel stop stays');
+  // A food stop at the fuel stop's own mile (#71: found while stopped there): filling up, it is that one stop, not a second
+  // fuel stop at the same place minutes later; it lasts the meal, which covers the fill-up. Skipped, both stops stay.
+  const times = { routeSeconds: 400 * 60, routeMiles: 400, stopMinutes: 15 };
+  const same = addTimes(await at(280), times), [y] = same.stops;
+  assert.deepEqual([ids(same), y.fillUp.status, y.arrivalFraction >= 0.25 - 1e-9], [['x280'], 'filled', true], 'one stop, at the reserve');
+  assert.ok(Math.abs(same.totalSeconds - same.drivingSeconds - 45 * 60) < 1e-6, 'the 45-minute meal is the only stop time');
+  assert.deepEqual(ids(await at(280, {}, 'off')).sort(), ['st280', 'x280'], 'skipped: the fuel stop stays beside it');
   const none = await at(290, {}, null);
   assert.deepEqual([ids(none), none.stops[1].fillUp], [['st280', 'x290'], { status: 'none' }], 'no station near it: the fuel stop stays');
   // A 2% reserve is 7.5 miles of fuel: the grace never takes the tank below empty.

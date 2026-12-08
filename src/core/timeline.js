@@ -63,20 +63,33 @@ function buildTimeline(trip, { spacingMiles = SAMPLE_MILES, maxPoints = MAX_POIN
 }
 
 // Where the driver is `seconds` after leaving: { mile (route miles), lat, lng } while driving; null at or before the start,
-// after the arrival, or while stopped (fuel or extra: after arriving, until leaving). Same anchors as buildTimeline.
+// after the arrival, or while stopped (fuel or extra: after arriving, until leaving; stoppedAt gives the stop then). Same
+// anchors as buildTimeline.
 // A leg that does not advance along the route (a stop's detour only) keeps the driver at that mile while it is driven.
 function positionAt(trip, seconds) {
-  if (!(seconds > 0) || !(seconds <= trip.totalSeconds)) return null;
-  const anchors = anchorsOf(trip);
-  for (let i = 1; i < anchors.length; i++) {
-    const a = anchors[i - 1], b = anchors[i];
-    if (seconds > b.seconds) continue;
-    if (i % 2 === 0) return null;
-    const mile = a.mile + (b.mile - a.mile) * (seconds - a.seconds) / ((b.seconds - a.seconds) || 1);
-    const [lat, lng] = pointAtMile(buildRoute(trip.points, trip.routeMiles * METERS_PER_MILE), mile);
-    return { mile, lat, lng };
-  }
-  return null;
+  const anchors = anchorsOf(trip), i = stretchAt(trip, anchors, seconds);
+  if (i < 0 || i % 2 === 0) return null;
+  const a = anchors[i - 1], b = anchors[i];
+  const mile = a.mile + (b.mile - a.mile) * (seconds - a.seconds) / ((b.seconds - a.seconds) || 1);
+  const [lat, lng] = pointAtMile(buildRoute(trip.points, trip.routeMiles * METERS_PER_MILE), mile);
+  return { mile, lat, lng };
+}
+
+// Where the driver is stopped `seconds` after leaving, exactly when positionAt is null between leaving and arriving: the
+// stop (fuel or extra) they have arrived at and not yet left, as { mile (its route mile), lat, lng (the stop's own), stop
+// (its index in trip.stops), leaves (seconds from start) }; null while driving, at or before the start, or after arriving.
+function stoppedAt(trip, seconds) {
+  const anchors = anchorsOf(trip), i = stretchAt(trip, anchors, seconds);
+  if (i < 0 || i % 2 === 1) return null;
+  const k = i / 2 - 1, s = trip.stops[k];
+  return { mile: s.routeMile, lat: s.lat, lng: s.lng, stop: k, leaves: anchors[i].seconds };
+}
+
+// The anchor ending the stretch the driver is on `seconds` after leaving (odd: driving, even: stopped); -1 at or before
+// the start or after arriving.
+function stretchAt(trip, anchors, seconds) {
+  if (!(seconds > 0) || !(seconds <= trip.totalSeconds)) return -1;
+  return anchors.findIndex((b, i) => i > 0 && seconds <= b.seconds);
 }
 
 // What to call point i on screen. A fuel stop goes by its town ("near Boise, ID"), not the station's brand; other named
@@ -174,4 +187,4 @@ function zoneLabel(instant, timeZone) {
 // else null (a trip in one zone shows no labels).
 const zoneTag = (instant, timeZone, startZone) => (zoneOffset(instant, timeZone) === zoneOffset(instant, startZone) ? null : zoneLabel(instant, timeZone));
 
-module.exports = { buildTimeline, anchorsOf, positionAt, placeLabel, townOf, atDeparture, isDark, solarZenith, formatTime, zoneOffset, zoneAt, zoneLabel, zoneTag };
+module.exports = { buildTimeline, anchorsOf, positionAt, stoppedAt, placeLabel, townOf, atDeparture, isDark, solarZenith, formatTime, zoneOffset, zoneAt, zoneLabel, zoneTag };
