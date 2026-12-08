@@ -1,6 +1,6 @@
 'use strict';
 // Play the drive (plan 5.5): a car follows the route by trip time, waits at each stop (fuel or extra) for its minutes, and
-// carries a bubble with the local time, the nearest named place, the condition, the temperature and "after dark".
+// carries a bubble with the local time (labelled with its zone where that differs from the start's, plan 5.7), the nearest named place, the condition, the temperature and "after dark".
 // A play/pause button, 1x/2x/4x (the whole trip in about 16, 8 and 4 seconds) and a slider over the trip's time.
 // Self-contained: it makes no requests and only listens to weather.js's 'fuelway:weather' (detail: { trip, chosen, view })
 // and 'fuelway:weather-cleared', and to app.js's 'fuelway:cleared'. It fades the balloons with the 'wx-faded' class on
@@ -42,6 +42,15 @@
     const days = Math.round((Date.parse(dayKey(arrival, toZone)) - Date.parse(dayKey(departure, fromZone))) / 864e5);
     return days === 0 ? time : days === 1 ? `${time} next day` : `${fmt(arrival, toZone, { weekday: 'short' })} ${time}`;
   };
+  // A time's zone label, as core timeline.js's zoneTag gives it (a copy, so this file stays removable on its own): the zone's
+  // short name, after a space, when its offset at that instant differs from the start zone's; else nothing.
+  const offset = (ms, timeZone) => {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' })
+      .formatToParts(ms).map(x => [x.type, Number(x.value)]));
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - Math.floor(ms / 60000) * 60000;
+  };
+  const tag = (ms, timeZone, startZone) => (offset(ms, timeZone) === offset(ms, startZone) ? ''
+    : ` ${new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'short' }).formatToParts(ms).find(x => x.type === 'timeZoneName').value}`);
   const shortName = p => String(p.town || p.name || p.place || '').split(',')[0];
   const capital = s => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -143,9 +152,9 @@
   // Start and end clocks under the slider, and the strip of weather levels over trip time.
   function labels() {
     const { chosen } = drive, first = chosen.points[0], last = chosen.points.at(-1);
-    const fromZone = first.timeZone, toZone = last.timeZone || fromZone, arrive = chosen.departure + drive.total * 1000;
+    const fromZone = first.localZone, toZone = last.localZone || fromZone, arrive = chosen.departure + drive.total * 1000;
     $('wxDriveFrom').textContent = `${clock(chosen.departure, fromZone)} · ${shortName(first)}`;
-    $('wxDriveTo').textContent = `${arrivingAt(clock(arrive, toZone), arrive, toZone, chosen.departure, fromZone)} · ${shortName(last)}`;
+    $('wxDriveTo').textContent = `${arrivingAt(clock(arrive, toZone) + tag(arrive, toZone, fromZone), arrive, toZone, chosen.departure, fromZone)} · ${shortName(last)}`;
     const pts = chosen.points, strip = $('wxStrip');
     strip.replaceChildren(...pts.map((p, i) => {
       const from = i ? (pts[i - 1].secondsFromStart + p.secondsFromStart) / 2 : 0;
@@ -166,8 +175,8 @@
     const stop = stoppedAt(t), stops = drive.trip.stops || [], s = stop != null ? stops[stop] : null, stopKind = s && s.kind === 'stop' ? 'stop' : 'fuel';
     const k = s ? stops.slice(0, stop).filter(q => (q.kind === 'stop' ? 'stop' : 'fuel') === stopKind).length : -1;
     const p = s ? chosen.points.filter(q => q.kind === stopKind)[k] || nearest(t) : nearest(t);
-    const zone = p.timeZone || chosen.points[0].timeZone, at = chosen.departure + t * 1000;
-    const when = `${fmt(at, zone, { weekday: 'short' })} ${clock(at, zone)}`;
+    const start = chosen.points[0].localZone, zone = p.localZone || start, at = chosen.departure + t * 1000;
+    const when = `${fmt(at, zone, { weekday: 'short' })} ${clock(at, zone)}${tag(at, zone, start)}`;
     const where = !s ? capital(p.place) : stopKind === 'stop' ? `Your stop · ${s.minutes} min · ${capital(p.place)}`
       : `Fuel stop ${k + 1} · ${drive.trip.stopMinutes} min · ${capital(p.place)}`;
     bubble.className = `wxbub lvl-${p.level}`;

@@ -71,7 +71,7 @@ test('weatherscore: worst moment is the worst hour, first along the route, named
   assert.equal(d.level, 'postpone');
   assert.deepEqual(d.points.map(p => p.level), ['clear', 'some', 'clear', 'postpone', 'postpone', 'clear']);
   assert.deepEqual({ ...d.worst }, { level: 'postpone', condition: 'Wind gusts 55 mph', place: '60 mi past Boise, ID', where: '60 mi past Boise, ID', mile: 400,
-    arrival: dep + 6.5 * H, timeZone: DEN, localTime: '1:30 pm', dark: false });
+    arrival: dep + 6.5 * H, timeZone: DEN, localTime: '1:30 pm', zoneLabel: null, dark: false });
   assert.deepEqual([d.points[3].tempF, d.points[3].conditionWord, d.points[0].tempF, d.points[0].conditionWord], [28, 'Windy', 40, 'Clear'], 'display only');
 
   // The sentence (plan 5.5, mockup wording). Mon 7 Dec 2026; `now` is the departure unless testing distance ahead.
@@ -79,7 +79,7 @@ test('weatherscore: worst moment is the worst hour, first along the route, named
   const offer = (hours, level) => ({ candidate: { departure: dep + hours * H, level }, offsetMs: hours * H });
   assert.equal(say(d, offer(3, 'clear')), 'Wind gusts 55 mph 60 mi past Boise, ID around 1:30 pm. Leaving 3 hours later misses it.');
   const late = scoreDeparture(points(p => forecast(p.mile >= 700 ? LA : DEN, '2026-12-07T00:00:00Z', 120, () => p.mile === 700 ? cond[700] : {})), dep);
-  assert.equal(say(late, offer(-3, 'clear')), 'Snow 360 mi past Boise, ID around 5:30 pm, after dark. Leaving 3 hours earlier misses it.');
+  assert.equal(say(late, offer(-3, 'clear')), 'Snow 360 mi past Boise, ID around 5:30 pm PST, after dark. Leaving 3 hours earlier misses it.');
   const atStop = scoreDeparture(points(p => forecast(DEN, '2026-12-07T00:00:00Z', 120, () => p.mile === 340 ? { gustMph: 60 } : {})), dep);
   assert.equal(atStop.worst.place, 'near Boise, ID', 'a fuel stop is named by its town, not the station brand');
   assert.equal(say(atStop, offer(119, 'some')), 'Wind gusts 60 mph near Boise, ID around 12:30 pm. Leaving Sat at 6:00 am avoids the worst of it.');
@@ -136,6 +136,16 @@ test('weatherscore: crossing from Mountain to Pacific time, each place keeps its
   assert.deepEqual([first.worst.timeZone, first.worst.localTime], [LA, '4:30 pm'], 'Pacific clock for an Oregon point (5:30 pm Mountain)');
   const local = first.points.map(p => p.localTime);
   assert.deepEqual(local, ['6:00 am', '7:30 am', '11:30 am', '11:30 am', '4:30 pm', '5:30 pm']);
+  // Plan 5.7: a time is labelled with its zone only where that differs from the start's.
+  assert.deepEqual(first.points.map(p => p.zoneLabel), [null, null, null, 'PST', 'PST', 'PST']);
+  assert.equal(first.sentence, 'Rain 360 mi past Boise, ID around 4:30 pm PST, after dark. No clear time in the next five days.');
+  // Los Angeles to New York shape, a zone per point: each labelled by its own zone, the start's unlabelled. A point whose
+  // forecast failed shows its clock in the nearest point's zone.
+  const zones = [LA, LA, 'America/Denver', 'America/Chicago', 'America/New_York', 'America/New_York'];
+  const three = weatherWindow(points((p, i) => (i === 4 ? null : forecast(zones[i], '2026-12-07T00:00:00Z'))), { now: Date.parse('2026-12-07T14:00:00Z') }).candidates[0];
+  assert.deepEqual(three.points.map(p => [p.localZone, p.zoneLabel]), [[LA, null], [LA, null], [DEN, 'MST'], ['America/Chicago', 'CST'],
+    ['America/New_York', 'EST'], ['America/New_York', 'EST']]);
+  assert.equal(three.points[4].localTime, null, 'no forecast there: no time of its own');
 });
 
 test('weatherscore: better departure is the nearest clear (earlier on a tie), else the nearest some only when postponing; never unknown', () => {

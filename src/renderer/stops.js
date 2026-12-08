@@ -7,8 +7,11 @@
 // Self-contained like sendtophone.js: it listens to app.js's 'fuelway:planned' (the trip, plus event.view with the stop rows)
 // and 'fuelway:cleared', asks for re-plans with 'fuelway:replan' (detail: { extraStops, departure }) and hears of a failed
 // one from 'fuelway:replan-failed' (detail: { error }), and reads the
-// departure the driver chose from weather.js's 'fuelway:departure' (detail: { trip, departure, zone }, with or without a
-// forecast). With weather off it uses the trip's departure, or else the moment the trip was planned.
+// departure the driver chose from weather.js's 'fuelway:departure' (detail: { trip, departure, zone, zones, loading }, with
+// or without a forecast). With weather off it uses the trip's departure, or else the moment the trip was planned.
+// Times (plan 5.7, the airline-ticket rule): each "Around" time is the clock where you'll be then, from the forecast's zones
+// (the nearest point in trip time), and a place's arrival is its own local time; each is labelled with its zone when that
+// differs from the start's. Without a forecast, times are in this device's zone and the box says so once.
 // A stop re-plan carries that departure, so the weather picker keeps the driver's choice (weather.js honours trip.departure).
 // It draws only in #addStop and the Remove and fill-up buttons it adds to extra-stop rows, so removing the feature removes all of it.
 // With the stops switch off nothing is asked for and #addStop stays hidden.
@@ -16,17 +19,20 @@
   const api = window.fuelway;
   const $ = id => document.getElementById(id);
   const box = $('addStop');
-  const switchedOn = Promise.resolve().then(() => api.getFeatures()).then(f => !!f && f.stops === true, () => false);
+  let weatherOn = false;          // a forecast may come (weather.js is on), so no "this phone's time zone" note until it fails
+  const switchedOn = Promise.resolve().then(() => api.getFeatures()).then(f => { weatherOn = !!f && f.weather === true; return !!f && f.stops === true; }, () => false);
 
   const MEALS = [[11, 30], [12, 30], [13, 30], [18, 30]]; // the mockup's "Around" times, on each day the trip spans
   const DEFAULT_TIME = '12:30 pm';                         // the mockup's default
   const MINUTES = 45;                                      // stop length (C2: the mockup's row)
   const MAX_STOPS = 20;                                    // the planner's limit (C1)
+  const NO_ZONES = `Times are in this ${api.platform === 'phone' ? 'phone' : 'computer'}'s time zone; weather isn't available to work out local times.`;
   const RECORD = ['id', 'name', 'address', 'lat', 'lng', 'minutes', 'driveMeters', 'driveSeconds', 'backMeters', 'backSeconds', 'detourMeters', 'detourSeconds'];
 
   let trip = null, view = null;
   let plannedAt = null;          // fallback departure (ms) when neither weather nor the trip gives one
   let chosen = null, zone;       // weather.js's chosen departure (ms) and the start's IANA zone (undefined: this device's)
+  let zones = null, loading = false; // the forecast's points' { secondsFromStart, mile, timeZone } (null: none); still loading
   let announced = null;          // weather.js's latest 'fuelway:departure', which can come before its trip is set here
   let added = new Map();         // id -> extra-stop record (plan 5.3), in the order added; fillUp: false once skipped
   let answer = null;             // the results on screen: { results, departure }
@@ -49,11 +55,35 @@
   };
   const departure = () => chosen ?? (trip && trip.departure ? Date.parse(trip.departure) : plannedAt);
 
-  // The mockup's times on each calendar day from leaving to arriving (in the start's zone), only those while on the road.
-  // If none falls in the trip, every half hour on the road instead, so a short trip still has times to pick.
+  // ---------- zones (plan 5.7) ----------
+  // The zone where you'll be at an instant: the forecast point nearest in trip time (as core timeline.js's zoneAt; a copy,
+  // so this file stays removable on its own); without a forecast, the start's (this device's).
+  function here(ms) {
+    const s = (ms - departure()) / 1000;
+    let best = null;
+    for (const p of zones || []) if (p.timeZone && (!best || Math.abs(p.secondsFromStart - s) < Math.abs(best.secondsFromStart - s))) best = p;
+    return best ? best.timeZone : zone;
+  }
+  const zoneName = (ms, timeZone) => new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'short' }).formatToParts(ms).find(x => x.type === 'timeZoneName').value;
+  // " PST" when the zone's offset at that instant differs from the start's, else "" (as core timeline.js's zoneTag).
+  const tag = (ms, timeZone) => (offsetAt(ms, timeZone) === offsetAt(ms, zone) ? '' : ` ${zoneName(ms, timeZone)}`);
+  // A place's own UTC offset (minutes) by name: the trip's zone nearest it in time with that offset then, else "GMT-8".
+  function offsetName(ms, minutes) {
+    const s = (ms - departure()) / 1000;
+    const near = [...(zones || [])].filter(p => p.timeZone).sort((a, b) => Math.abs(a.secondsFromStart - s) - Math.abs(b.secondsFromStart - s))
+      .find(p => offsetAt(ms, p.timeZone) === minutes * 60000);
+    if (near) return zoneName(ms, near.timeZone);
+    const h = Math.floor(Math.abs(minutes) / 60), m = Math.abs(minutes) % 60;
+    return minutes ? `GMT${minutes < 0 ? '-' : '+'}${h}${m ? `:${String(m).padStart(2, '0')}` : ''}` : 'GMT';
+  }
+
+  // The mockup's times on each calendar day from leaving to arriving, only those while on the road. Each is when the clock
+  // where you'll be reads it: at a zone line, a time the clock reads twice is its first moment, and a time the clock skips
+  // is left out (the next listed time follows). If none falls in the trip, every half hour on the road instead, so a short
+  // trip still has times to pick. Each carries the zone it is read in and its label.
   function times() {
     const dep = departure(), arr = dep + trip.totalSeconds * 1000;
-    const p = parts(dep, zone), last = parts(arr, zone);
+    const p = parts(dep, zone), last = parts(arr, here(arr));
     const days = [];
     for (let k = 0; k < 8; k++) {
       const date = new Date(Date.UTC(+p.year, p.month - 1, +p.day + k));
@@ -61,17 +91,28 @@
       if (date.getUTCFullYear() === +last.year && date.getUTCMonth() === last.month - 1 && date.getUTCDate() === +last.day) break;
     }
     const onRoad = t => t > dep && t < arr;
-    let list = days.flatMap(([y, m, d]) => MEALS.map(([h, min]) => instant(y, m, d, h, min, zone))).filter(onRoad);
+    const clocks = [...new Set((zones || []).map(z => z.timeZone).filter(Boolean))];
+    if (!clocks.length) clocks.push(zone);
+    const reads = (y, m, d, h, min) => clocks.map(z => instant(y, m, d, h, min, z))
+      .filter(t => onRoad(t) && instant(y, m, d, h, min, here(t)) === t).sort((a, b) => a - b)[0];
+    let list = [...new Set(days.flatMap(([y, m, d]) => MEALS.map(([h, min]) => reads(y, m, d, h, min))).filter(t => t != null))].sort((a, b) => a - b);
     if (!list.length) for (let t = Math.ceil((dep + 1) / 1800000) * 1800000; onRoad(t) && list.length < 48; t += 1800000) list.push(t);
     many = days.length > 1;
-    return list.map(t => ({ at: t, label: many ? `${parts(t, zone).weekday} ${clock(t, zone)}` : clock(t, zone) }));
+    return list.map(t => {
+      const z = here(t), time = clock(t, z);
+      return { at: t, time, label: `${many ? `${parts(t, z).weekday} ` : ''}${time}${tag(t, z)}` };
+    });
   }
   function fillTimes() {
     const select = $('stopTime'), was = select.selectedIndex >= 0 ? select.options[select.selectedIndex].textContent : null;
     const list = times();
     select.replaceChildren(...list.map(o => { const x = el('option', null, o.label); x.value = String(o.at); return x; }));
-    const keep = list.findIndex(o => o.label === was), lunch = list.findIndex(o => o.label.endsWith(DEFAULT_TIME));
+    const keep = list.findIndex(o => o.label === was), lunch = list.findIndex(o => o.time === DEFAULT_TIME);
     select.selectedIndex = keep >= 0 ? keep : lunch >= 0 ? lunch : 0;
+    // Without a forecast (weather off, or it failed) the times are this device's: said once, under the fields.
+    const note = !zones && !(weatherOn && loading);
+    $('stopZone').textContent = note ? NO_ZONES : '';
+    $('stopZone').hidden = !note;
   }
 
   // ---------- the box ----------
@@ -84,21 +125,22 @@
 
   function reset() {
     searches++; plans++;
-    trip = null; view = null; plannedAt = null; chosen = null; zone = undefined;
+    trip = null; view = null; plannedAt = null; chosen = null; zone = undefined; zones = null; loading = false;
     added = new Map(); pending = null;
     clearResults(); say('');
     box.hidden = true;
   }
 
-  // The hour the results are reached in, in the "Around" times' zone and with their weekday when they have one:
-  // "12:00 and 1:00 pm", "11:45 am and 12:45 pm", "Wed 12:00 and 1:00 pm", "Tue 11:45 pm and Wed 12:45 am".
-  function span({ from, to }) {
-    const day = ms => (many ? `${parts(ms, zone).weekday} ` : ''), a = clock(from, zone), b = clock(to, zone);
+  // The hour the results are reached in, on the clock of the "Around" time asked for (`at`: where you'll be then, with its
+  // label) and with their weekday when they have one: "12:00 and 1:00 pm", "11:45 am and 12:45 pm", "Wed 12:00 and 1:00 pm",
+  // "Tue 11:45 pm and Wed 12:45 am", "11:00 am and 12:00 pm PST".
+  function span({ from, to }, at) {
+    const z = here(at), day = ms => (many ? `${parts(ms, z).weekday} ` : ''), a = clock(from, z), b = clock(to, z);
     const sameDay = day(from) === day(to), samePart = sameDay && a.slice(-2) === b.slice(-2);
-    return `${day(from)}${samePart ? a.slice(0, -3) : a} and ${sameDay ? '' : day(to)}${b}`;
+    return `${day(from)}${samePart ? a.slice(0, -3) : a} and ${sameDay ? '' : day(to)}${b}${tag(at, z)}`;
   }
   // Nothing in the hour. A reply could later carry the nearest places outside it; this is where they would be offered.
-  const nothing = r => `Nothing for "${r.query}" between ${span(r.window)}. Try another time.`;
+  const nothing = (r, at) => `Nothing for "${r.query}" between ${span(r.window, at)}. Try another time.`;
 
   // "near Boise, ID" and "40 mi past Boise, ID" read as they are; "mile 240" becomes "at mile 240".
   const where = near => (/^near |mi past /.test(near) ? near : /^mile /.test(near) ? `at ${near}` : `near ${near}`);
@@ -116,21 +158,27 @@
     if (r && r.status === 'off') { reset(); return; }
     clearResults();
     if (!r) { say(`Couldn't search for places right now. ${(res && res.error) || ''}`.trim()); return; }
-    if (r.status === 'none') { say(nothing(r)); return; }
+    if (r.status === 'none') { say(nothing(r, at)); return; }
     if (r.status !== 'ok') { say(r.message, r.status === 'off-road'); return; }
     say('');
     answer = { results: r.results, departure: dep };
     $('stopWhere').textContent = `Around ${label} you'll be ${where(r.position.near)}. Best matches for "${r.query}" on the road ahead of there:`;
-    $('stopFoot').textContent = `Places you'd reach between ${span(r.window)}, ranked by rating, reviews and added drive time.`;
+    $('stopFoot').textContent = `Places you'd reach between ${span(r.window, at)}, ranked by rating, reviews and added drive time.`;
     drawCards();
     $('stopResults').hidden = false;
   };
 
-  // When you'd get there, in the place's own time (its UTC offset from Google; else the zone the "Around" times use), with the
-  // weekday when the "Around" times have one, so it reads against them and against the stop's row once added.
+  // When you'd get there, in the place's own time (its UTC offset from Google; else the clock where you'll be then), with the
+  // weekday when the "Around" times have one and the zone's label when it differs from the start's, so it reads against them
+  // and against the stop's row once added.
   function arrives(p) {
-    const local = p.utcOffsetMinutes == null ? [p.arrival, zone] : [p.arrival + p.utcOffsetMinutes * 60000, 'UTC'];
-    return `Get there about ${many ? `${parts(...local).weekday} ` : ''}${clock(...local)}`;
+    let local, label;
+    if (p.utcOffsetMinutes == null) { const z = here(p.arrival); local = [p.arrival, z]; label = tag(p.arrival, z); }
+    else {
+      local = [p.arrival + p.utcOffsetMinutes * 60000, 'UTC'];
+      label = p.utcOffsetMinutes * 60000 === offsetAt(p.arrival, zone) ? '' : ` ${offsetName(p.arrival, p.utcOffsetMinutes)}`;
+    }
+    return `Get there about ${many ? `${parts(...local).weekday} ` : ''}${clock(...local)}${label}`;
   }
   function facts(p) {
     const rating = p.rating == null ? 'No rating yet' : `${p.rating.toFixed(1)} stars from ${p.reviews.toLocaleString('en-US')} review${p.reviews === 1 ? '' : 's'}`;
@@ -242,7 +290,9 @@
     const n = ++plans, t = e.detail;
     if (!(await switchedOn) || n !== plans) return;
     trip = t; view = e.view || {};
-    if (announced && announced.trip === t) { chosen = announced.departure; zone = announced.zone || zone; }
+    // Until weather.js announces this trip's departure: a fresh plan may still get a forecast; a re-plan keeps the last zones.
+    if (announced && announced.trip === t) take(announced);
+    else if (!mine) loading = weatherOn;
     if (!mine) plannedAt = Date.now();
     // The trip is the truth: keep the records of the extra stops it really has, in the order sent.
     const ids = new Set((t.stops || []).filter(s => s.kind === 'stop').map(s => s.id));
@@ -254,16 +304,17 @@
     if (mine) refocus(mine);
   });
   // weather.js announces each draw, a departure change included. Results found for another departure no longer hold.
+  // A departure from weather.js: its time, the start's zone and the forecast's zones (none without a forecast).
+  function take(d) { chosen = d.departure; zone = d.zone; zones = d.zones || null; loading = !!d.loading; }
   document.addEventListener('fuelway:departure', e => {
     const d = e.detail;
     if (!d) return;
     announced = d;
     if (d.trip !== trip) return;
-    chosen = d.departure;
-    zone = d.zone || zone;
+    take(d);
     if (box.hidden) return;
     fillTimes();
     if (answer && answer.departure !== chosen) { clearResults(); say(''); }
   });
-  document.addEventListener('fuelway:weather-cleared', () => { chosen = null; announced = null; });
+  document.addEventListener('fuelway:weather-cleared', () => { chosen = null; announced = null; zones = null; loading = false; });
 })();
