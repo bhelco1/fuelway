@@ -133,6 +133,8 @@ Acceptance: fuel never drops below reserve with a detour added; totals (miles, g
 
 Acceptance: ranking order on fixed fixtures (many-review 4.6 beats few-review 4.9); each drop rule; off-road message; added-time arithmetic; fuel-stop proximity note; call budget (one search and at most one route request per lookup); nothing fetched with the switch off.
 
+- A time when you'd be stopped at a fuel stop is searched from that stop (Bobby, 2026-12-08, issue #71): every listed "Around" time can be searched, and while stopped, "where you'll be" is the fuel stop, with places near it and the road just past it. "You're not on the road at that time" is left only for times before leaving or after arriving, which the list never offers.
+
 ### 5.5 Screens
 
 Follow the mockups (section 1). Real `<button>`, `<label>`, `<select>` and `<input>` elements; levels are distinguished by lightness, line weight and a word, not hue alone; nothing overflows at phone width (390 px). UI tests run at desktop and phone sizes with a fake bridge, as `test/ui.test.js` does today.
@@ -266,3 +268,4 @@ Radar, precipitation tiles or any weather map layer beyond 5.5's balloons and ro
 - 2026-12-07: #61 and #60 fixed (branch `fix/fill-up-stops`; suite at 113). The 15 miles are miles of fuel, detours included (`WEIGHTS.reserveGraceMiles`), and never more than the reserve itself, so the tank cannot go below empty. Decided by the same rule: with every fill at food stops the status line says "Trip ready: 1 fuel stop (at Pizza Place)." (it said "no fuel stops; you fill up at …"); "Up to … mi between stops" is the tank's range above the reserve, or the longest stretch between fills when a food stop just past the reserve point makes one longer; any stop row that arrives under the reserve says so.
 - 2026-12-08: Bobby's phone test found the Add a stop box mixing time zones (#67: "Around" in Mountain, "Get there about" in Pacific, unlabelled). Decision: the airline-ticket rule (5.7), with zones from the weather forecast and the device's zone, stated on screen, when there is none. Play the drive stays tied to weather.
 - 2026-12-08: 5.7 built (#69). Zone labels are the short names, PST/MST/CST/EST (PDT and so on in summer), not PT/MT (Bobby).
+- 2026-12-08: Bobby found "Around" offering a time the search refused, because he'd be stopped at a fuel stop then (#71), and the picker cutting off the time on a phone (#72). Decision: search from the fuel stop you're at (5.4); the picker shows its whole text.
