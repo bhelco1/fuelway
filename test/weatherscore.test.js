@@ -148,7 +148,7 @@ test('weatherscore: crossing from Mountain to Pacific time, each place keeps its
   assert.equal(three.points[4].localTime, null, 'no forecast there: no time of its own');
 });
 
-test('weatherscore: better departure is the nearest clear (earlier on a tie), else the nearest some only when postponing; never unknown', () => {
+test('weatherscore: better departure is the nearest clear (earlier on a tie), else the nearest some only when postponing; never unknown; a chosen departure off the candidates is scored against them (#79)', () => {
   const c = (h, level) => ({ departure: h * H, level });
   const pick = (cands, i) => { const r = betterDeparture(cands, cands[i]); return r && [r.candidate.departure / H, r.offsetMs / H]; };
   const a = [c(0, 'clear'), c(3, 'some'), c(6, 'postpone'), c(9, 'unknown'), c(12, 'clear')];
@@ -166,6 +166,20 @@ test('weatherscore: better departure is the nearest clear (earlier on a tie), el
   assert.equal(first.sentence, 'Wind gusts 60 mph near Provo, UT around 6:00 am, after dark. Leaving 6 hours later misses it.');
   assert.equal(first.switchLabel, 'Leave Mon noon instead');
   assert.deepEqual([w.candidates[2].better, w.candidates[2].switchLabel], [null, null]);
+
+  // A chosen departure off the candidates (#79: "Now" or any half hour) is scored too; its better departure is still a
+  // candidate, and minutes away reads as minutes. A candidate chosen is that candidate; none chosen, no `chosen`.
+  assert.equal(w.chosen, undefined);
+  const atNoon = weatherWindow(pts, { now, departure: now + 6 * H });
+  assert.equal(atNoon.chosen, atNoon.candidates[2]);
+  const gustsTill = end => points(() => forecast(DEN, '2026-12-07T00:00:00Z', 120, (i, t) => t < Date.parse(end) ? { gustMph: 60 } : {}));
+  const at1045 = weatherWindow(pts, { now, departure: Date.parse('2026-12-07T17:45:00Z') }).chosen;
+  assert.deepEqual([at1045.departure, at1045.level, at1045.better], [Date.parse('2026-12-07T17:45:00Z'), 'postpone', { departure: now + 6 * H, level: 'clear', offsetMs: 75 * 60000 }]);
+  assert.equal(at1045.sentence, 'Wind gusts 60 mph near Provo, UT around 10:45 am. Leaving 1 hour 15 minutes later misses it.');
+  assert.equal(at1045.switchLabel, 'Leave Mon noon instead');
+  const at1115 = weatherWindow(gustsTill('2026-12-07T19:00:00Z'), { now, departure: Date.parse('2026-12-07T18:15:00Z') }).chosen;
+  assert.equal(at1115.sentence, 'Wind gusts 60 mph near Provo, UT around 11:15 am. Leaving 45 minutes later misses it.');
+  assert.equal(weatherWindow(pts, { now, departure: Date.parse('2026-12-07T18:30:00Z') }).chosen.sentence, 'Good to go. Dry roads the whole way.');
 });
 
 test('weatherscore: partial failure scores the rest and names the missing stretches; total failure says so plainly', () => {

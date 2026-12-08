@@ -29,10 +29,11 @@ const STORMY = ({ lng }, i) => (between(lng, -118.2, -117.3) && (i === 7 || i ==
   : between(lng, -119.7, -118.8) && i >= 8 && i <= 10 ? { precipType: 'RAIN', precipPercent: 80, tempF: 38, condition: 'Rain' } : {});
 const PACIFIC = 'America/Los_Angeles', BOISE = 'America/Boise', zoneAt = lng => (lng < -119 ? PACIFIC : lng < -117 ? BOISE : ZONE);
 // zoneOf: the forecast's zone by a point's longitude (one fake Weather API per zone); NWS requests go to the start's fake.
-const weatherOver = (trip, opts, { twoZones = false, zoneOf = twoZones ? zoneAt : () => ZONE } = {}) => {
+// cache: a forecast cache to share between calls; requests: a list that gets every request's URL, forecast and alerts.
+const weatherOver = (trip, opts, { twoZones = false, zoneOf = twoZones ? zoneAt : () => ZONE, cache = createForecastCache(), requests = [] } = {}) => {
   const fakes = new Map(), fake = z => fakes.get(z) || fakes.set(z, fakeWeather({ now: WX_NOW, ...opts, timeZone: z })).get(z);
-  const fetchImpl = (url, o) => fake(zoneOf(Number(new URL(url).searchParams.get('location.longitude')))).fetchImpl(url, o);
-  return weatherFor(trip, { apiKey: 'k', fetchImpl, now: WX_NOW, sleep: async () => {}, cache: createForecastCache() });
+  const fetchImpl = (url, o) => { requests.push(url); return fake(zoneOf(Number(new URL(url).searchParams.get('location.longitude')))).fetchImpl(url, o); };
+  return weatherFor(trip, { apiKey: 'k', fetchImpl, now: WX_NOW, sleep: async () => {}, cache });
 };
 // Plan 5.7: a time is labelled with its zone's short name where that differs from the start's (December: standard time).
 const LABEL = { [PACIFIC]: 'PST', 'America/Chicago': 'CST', 'America/New_York': 'EST' };
@@ -112,12 +113,14 @@ const stopFixtures = () => (stopsBuilt = stopsBuilt || (async () => {
 })());
 
 // Opens the UI with a fake window.fuelway. `cfg` controls what the fake returns; calls are recorded in window.__calls.
-// `realStops` (trip, request) => findStops's result answers every stops search from Node, through the real core.
-async function open(cfg, viewport = DESKTOP, { realStops } = {}) {
+// `realStops` (trip, request) => findStops's result answers every stops search from Node, through the real core; `realWeather`
+// trip => weatherFor's result does the same for the weather.
+async function open(cfg, viewport = DESKTOP, { realStops, realWeather } = {}) {
   const context = await browser.newContext({ viewport, bypassCSP: true, ...(cfg.timezoneId && { timezoneId: cfg.timezoneId }) });
   await context.route('https://tile.googleapis.com/**', r => r.fulfill({ status: 204 })); // no real map traffic
   const page = await context.newPage();
   if (realStops) await page.exposeFunction('__findStops', realStops);
+  if (realWeather) await page.exposeFunction('__weatherFor', realWeather);
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(c => {
@@ -143,6 +146,7 @@ async function open(cfg, viewport = DESKTOP, { realStops } = {}) {
         const n = weatherCount++;
         if (c.weatherDelayMs) await new Promise(res => setTimeout(res, c.weatherDelayMs));
         if (c.holdReplans && n > 0) await new Promise(res => { window.__releaseWeather = res; });
+        if (window.__weatherFor) return { ok: true, result: await window.__weatherFor(trip) };
         const w = (c.weather || [])[n] || (c.weather || []).at(-1);
         return !w || w.error ? { ok: false, error: w ? w.error : 'No weather in this test.' } : { ok: true, result: w.result };
       },
@@ -652,7 +656,7 @@ test('ui: weather: rows show each place\'s arrival time from the first load; the
   const [first, better] = wxStormy.candidates;
   assert.equal(first.level, 'postpone'); assert.equal(first.better.departure, better.departure);
   for (const [viewport, phone] of [[DESKTOP, false], [PHONE, true]]) {
-    const { page, context, errors } = await open({ phone, features: WEATHER_ON, results: [{ result: sample }], weather: [{ result: wxStormy }] }, viewport);
+    const { page, context, errors } = await open({ phone, features: WEATHER_ON, fixedNow: SIX, results: [{ result: sample }], weather: [{ result: wxStormy }] }, viewport);
     try {
       await planWithWeather(page);
       assert.equal(await text(page, '#wxSentence'), first.sentence);
@@ -676,15 +680,31 @@ test('ui: weather: rows show each place\'s arrival time from the first load; the
   }
 });
 
-test('ui: weather: picking a day and time changes the departure on screen, with no re-plan and no new weather request; an arrival the next day says so, judged by the calendar where it arrives', async () => {
-  const { page, context, errors } = await open({ features: { ...WEATHER_ON, weatherDrive: true }, results: [{ result: sample }], weather: [{ result: wxStormy }] });
+// The picker's half hours from `from` to `to` (ms), as it labels them in `zone`.
+const halfHours = (from, to, zone = ZONE) => {
+  const out = [];
+  for (let t = from; t <= to; t += 30 * 60000) out.push(formatTime(t, zone).replace(/^12:00 pm$/, 'Noon'));
+  return out;
+};
+
+test('ui: weather: picking a day and time changes the departure on screen, with no re-plan; a candidate asks nothing, any other half hour or Now asks the forecasts already fetched (#79); "Now" is first, the planning moment, the moment of choosing it again, and a stop re-plan keeps it; an arrival the next day says so, judged by the calendar where it arrives', async () => {
+  await stopFixtures();
+  // The real core over the stormy fake, with one forecast cache, so every Google request is counted.
+  const requests = [], cache = createForecastCache();
+  const realWeather = trip => weatherOver(trip, { weather: STORMY }, { twoZones: true, cache, requests });
+  // The fake planner returns its fixture as it is; the real one copies the departure asked for (6:07 am, below) onto the trip.
+  const { page, context, errors } = await open({ features: { ...WEATHER_ON, weatherDrive: true }, fixedNow: SIX, results: [{ result: sample }, { result: { ...withStop, departure: new Date(SIX + 7 * 60000).toISOString() } }], stops: [{ result: stopsLunch }] }, DESKTOP, { realWeather });
   try {
     await planWithWeather(page);
+    const fetched = requests.length;
+    assert.ok(fetched > 0, 'the forecasts are fetched once');
     assert.equal(await page.locator('label[for="wxDay"]').textContent(), 'Leave on');
     assert.equal(await page.locator('label[for="wxTime"]').textContent(), 'At');
     assert.deepEqual(await page.locator('#wxDay option').allTextContents(), ['Mon Dec 7', 'Tue Dec 8', 'Wed Dec 9', 'Thu Dec 10', 'Fri Dec 11']);
-    assert.deepEqual(await page.locator('#wxTime option').allTextContents(), ['6:00 am', '9:00 am', 'Noon', '3:00 pm', '6:00 pm']);
-    assert.equal(Number(await page.inputValue('#wxTime')), wxStormy.defaultDeparture, 'the default departure is chosen');
+    assert.deepEqual(await page.locator('#wxTime option').allTextContents(), ['Now', ...halfHours(SIX + 30 * 60000, mountain(23, 30))], 'Now, then every half hour still ahead today');
+    assert.equal(Number(await page.inputValue('#wxTime')), SIX, 'Now is the default: the moment the trip was planned');
+    assert.equal(await page.evaluate(() => window.__calls.weather[0]), new Date(SIX).toISOString(), 'and the weather is asked for it');
+    assert.equal(SIX, wxStormy.defaultDeparture, 'the fixture: planned at the forecast\'s first candidate');
     const wed6 = Date.parse('2026-12-09T13:00:00Z'), wed3 = Date.parse('2026-12-09T22:00:00Z');
     const at = d => wxStormy.candidates.find(c => c.departure === d);
     await page.selectOption('#wxDay', { label: 'Wed Dec 9' });
@@ -710,7 +730,45 @@ test('ui: weather: picking a day and time changes the departure on screen, with 
     assert.equal(await page.locator('#wxDay option:checked').textContent(), 'Wed Dec 9', 'the picker keeps the chosen day');
     assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.id), 'wxTime', 'focus stays on the control that was used');
     await idle(page);
-    assert.deepEqual(await calls(page), { plan: 1, weather: 1 }, 'no re-plan and no new weather request');
+    assert.deepEqual(await calls(page), { plan: 1, weather: 1 }, 'no re-plan and no new weather request for a candidate');
+
+    // #79: every half hour of a later day, to 6 pm on the fifth, where the candidates end.
+    const fri = Date.parse('2026-12-11T07:00:00Z'), fri6 = Date.parse('2026-12-12T01:00:00Z');
+    await page.selectOption('#wxDay', { label: 'Wed Dec 9' });
+    assert.deepEqual(await page.locator('#wxTime option').allTextContents(), halfHours(Date.parse('2026-12-09T07:00:00Z'), Date.parse('2026-12-10T06:30:00Z')), 'all day');
+    await page.selectOption('#wxDay', { label: 'Fri Dec 11' });
+    assert.deepEqual(await page.locator('#wxTime option').allTextContents(), halfHours(fri, fri6), 'the last day ends at 6:00 pm');
+    assert.equal(fri6, wxStormy.candidates.at(-1).departure);
+    // A half hour off the candidates: one weatherFor call, answered from the forecasts already fetched, with its own sentence.
+    const mon730 = mountain(7, 30), want = (await realWeather({ ...sample, departure: new Date(mon730).toISOString() })).chosen;
+    assert.ok(!wxStormy.candidates.some(c => c.departure === mon730), 'not a candidate');
+    const fetchedNow = requests.length;
+    await page.selectOption('#wxDay', { label: 'Mon Dec 7' });
+    await page.selectOption('#wxTime', { label: '7:30 am' });
+    await page.waitForFunction(s => document.getElementById('wxSentence').textContent === s, want.sentence);
+    assert.match(want.sentence, /^Snow .* Leaving 1 hour 30 minutes later misses it\.$/);
+    assert.equal(await text(page, '#wxSwitch'), 'Leave Mon 9:00 am instead', 'the better time is still a candidate');
+    assert.deepEqual(await page.locator('.stop .wxclock').allTextContents(), rowClocks(mon730));
+    assert.equal(await text(page, '#wxWhen'), `LEAVING MON DEC 7 7:30 AM · ARRIVING ${formatTime(mon730 + sample.totalSeconds * 1000, PACIFIC).toUpperCase()} PST`);
+    // Now again, 7 minutes later: leaving at that moment.
+    const later = SIX + 7 * 60000;
+    await page.clock.setFixedTime(later);
+    await page.selectOption('#wxTime', { label: 'Now' });
+    await page.waitForFunction(v => document.getElementById('wxTime').value === v && document.querySelector('.stop .wxclock').textContent === 'Mon 6:07 am', String(later));
+    assert.equal(await page.locator('#wxTime option:checked').textContent(), 'Now');
+    assert.equal(await text(page, '#wxSentence'), (await realWeather({ ...sample, departure: new Date(later).toISOString() })).chosen.sentence);
+    assert.deepEqual(await page.locator('.stop .wxclock').allTextContents(), rowClocks(later));
+    assert.deepEqual(await calls(page), { plan: 1, weather: 3 }, 'one weatherFor for each departure off the candidates');
+    assert.deepEqual([requests.length, fetchedNow], [fetched, fetched], 'and not one request to Google, forecast or alerts, since the first');
+
+    // A stop re-plan 20 minutes on keeps that Now: it is not now again.
+    await page.clock.setFixedTime(SIX + 20 * 60000);
+    await page.fill('#stopQuery', 'tacos'); await page.click('#stopFind'); await page.waitForSelector('#stopResults:not([hidden])');
+    await page.click(bestButton);
+    await page.waitForFunction(() => window.__calls.weather.length === 4 && document.querySelector('.stopremove') && document.querySelector('#weather[data-state="ready"]'));
+    assert.equal((await page.evaluate(() => window.__calls.plan))[1].departure, new Date(later).toISOString(), 'the re-plan carries it');
+    assert.deepEqual([await page.inputValue('#wxTime'), await page.locator('#wxTime option:checked').textContent()], [String(later), 'Now']);
+    assert.equal(await page.locator('.stop .wxclock').first().textContent(), 'Mon 6:07 am');
     assert.deepEqual(errors, [], 'no script errors');
   } finally { await context.close(); }
 });
@@ -718,7 +776,7 @@ test('ui: weather: picking a day and time changes the departure on screen, with 
 test('ui: weather: balloons over the start, each fuel stop, the destination and the worst moment; apart, on the map, icon and temperature only on a phone', async () => {
   const pts = wxStormy.candidates[0].points;
   for (const [viewport, phone] of [[DESKTOP, false], [PHONE, true]]) {
-    const { page, context, errors } = await open({ phone, features: WEATHER_ON, results: [{ result: sample }], weather: [{ result: wxStormy }] }, viewport);
+    const { page, context, errors } = await open({ phone, features: WEATHER_ON, fixedNow: SIX, results: [{ result: sample }], weather: [{ result: wxStormy }] }, viewport);
     try {
       await planWithWeather(page); await settled(page);
       const balloons = page.locator('.wxb');
@@ -761,7 +819,7 @@ test('ui: weather: balloons over the start, each fuel stop, the destination and 
 
 test('ui: weather: the bad stretch is drawn thick in its level\'s colour, each stop row gains one tag, Google\'s source line shows, keyboard reaches it all, nothing overflows a phone', async () => {
   for (const [viewport, phone] of [[DESKTOP, false], [PHONE, true]]) {
-    const { page, context, errors } = await open({ phone, features: WEATHER_ON, results: [{ result: sample }], weather: [{ result: wxStormy }] }, viewport);
+    const { page, context, errors } = await open({ phone, features: WEATHER_ON, fixedNow: SIX, results: [{ result: sample }], weather: [{ result: wxStormy }] }, viewport);
     try {
       await planWithWeather(page);
       const base = await page.locator('path.leaflet-interactive[stroke="#216451"]').getAttribute('stroke-width');
@@ -793,7 +851,7 @@ test('ui: weather: the bad stretch is drawn thick in its level\'s colour, each s
 
 test('ui: weather: no forecast shows "No forecast yet", a partial failure names the gap, a total failure says so plainly; the fuel plan always shows first, and clearing removes it all', async () => {
   const { page, context, errors } = await open({
-    features: WEATHER_ON, weatherDelayMs: 400,
+    features: WEATHER_ON, fixedNow: SIX, weatherDelayMs: 400,
     results: [{ result: sample }, { result: sample }, { result: sample }, { error: 'Route failed' }],
     weather: [{ result: wxPartial }, { result: wxTotal }, { error: 'The weather service did not answer.' }],
   });
@@ -843,19 +901,21 @@ test('ui: weather: with the daily weather limit reached, Leave on and At stay, f
   // Without a forecast the times are in this device's zone, here the start's own.
   const clocks = (trip, departure) => [0, ...trip.stops.map(s => s.arriveAfterSeconds), trip.totalSeconds]
     .map(seconds => formatTime(departure + seconds * 1000, ZONE, { weekday: 'short', hour: 'numeric', minute: '2-digit' }));
-  // Planned Mon 10:30 am: today's 6:00 and 9:00 am have gone.
-  const NOON = mountain(12, 0), MON3 = mountain(15, 0), wed3 = Date.parse('2026-12-09T22:00:00Z'), WED3_ISO = new Date(wed3).toISOString();
+  // Planned Mon 10:30 am: Now, then today's half hours from 11:00 am.
+  const PLANNED = mountain(10, 30), NOON = mountain(12, 0), MON3 = mountain(15, 0), wed3 = Date.parse('2026-12-09T22:00:00Z'), WED3_ISO = new Date(wed3).toISOString();
   // The planner copies the asked departure onto the trip (trip.js); the fake planner returns its fixture as it is.
-  const { page, context, errors } = await open({ phone: true, features: WEATHER_ON, timezoneId: ZONE, fixedNow: mountain(10, 30), weatherDelayMs: 2000, results: [{ result: sample }, { result: { ...withStop, departure: WED3_ISO } }], weather: [{ result: wxDaily }], stops: [{ result: stopsLunch }] }, PHONE);
+  const { page, context, errors } = await open({ phone: true, features: WEATHER_ON, timezoneId: ZONE, fixedNow: PLANNED, weatherDelayMs: 2000, results: [{ result: sample }, { result: { ...withStop, departure: WED3_ISO } }], weather: [{ result: wxDaily }], stops: [{ result: stopsLunch }] }, PHONE);
   try {
     await fill(page); await page.click('#submit');
     await page.waitForSelector('.stop .legtime');
     assert.equal(await page.getAttribute('#weather', 'data-state'), 'loading');
     assert.equal(await page.isVisible('#wxPicker'), true, 'the departure is there while the weather loads');
     assert.deepEqual(await page.locator('#wxDay option').allTextContents(), ['Mon Dec 7', 'Tue Dec 8', 'Wed Dec 9', 'Thu Dec 10', 'Fri Dec 11']);
-    assert.deepEqual(await page.locator('#wxTime option').allTextContents(), ['Noon', '3:00 pm', '6:00 pm'], 'today\'s past times are not offered');
-    assert.equal(Number(await page.inputValue('#wxTime')), NOON, 'the first departure still ahead');
-    assert.deepEqual(await page.locator('.stop .wxclock').allTextContents(), clocks(sample, NOON), 'each row\'s time from the trip itself');
+    assert.deepEqual(await page.locator('#wxTime option').allTextContents(), ['Now', ...halfHours(mountain(11, 0), mountain(23, 30))], 'today\'s past times are not offered');
+    assert.equal(Number(await page.inputValue('#wxTime')), PLANNED, 'Now: the moment the trip was planned');
+    assert.deepEqual(await page.locator('.stop .wxclock').allTextContents(), clocks(sample, PLANNED), 'each row\'s time from the trip itself');
+    await page.selectOption('#wxTime', { label: 'Noon' });
+    assert.deepEqual(await page.locator('.stop .wxclock').allTextContents(), clocks(sample, NOON), 'another time moves them');
     const search = async n => { await page.click('#stopFind'); await page.waitForFunction(k => window.__calls.stops.length === k, n); return (await stopRequests(page)).at(-1); };
     await page.waitForSelector('#addStop:not([hidden])');
     assert.equal(await page.isVisible('#stopZone'), false, 'while the forecast may still come, no note about this phone\'s zone');
@@ -878,7 +938,7 @@ test('ui: weather: with the daily weather limit reached, Leave on and At stay, f
 
     await page.selectOption('#wxDay', { label: 'Wed Dec 9' });
     await page.waitForFunction(v => document.getElementById('wxTime').value === v, String(wed3));
-    assert.deepEqual(await page.locator('#wxTime option').allTextContents(), ['6:00 am', '9:00 am', 'Noon', '3:00 pm', '6:00 pm'], 'every time on a later day');
+    assert.deepEqual(await page.locator('#wxTime option').allTextContents(), halfHours(Date.parse('2026-12-09T00:00:00-07:00'), Date.parse('2026-12-09T23:30:00-07:00')), 'every half hour on a later day');
     assert.deepEqual(await page.locator('.stop .wxclock').allTextContents(), clocks(sample, wed3), 'a new day keeps the time of day and moves the rows\' times');
     assert.equal(await text(page, '#wxMessage'), wxDaily.message, 'the message stays under the picker');
 
@@ -892,7 +952,7 @@ test('ui: weather: with the daily weather limit reached, Leave on and At stay, f
     await page.waitForSelector('.stopadd'); await page.locator('.stopadd').first().click();
     await page.waitForFunction(() => window.__calls.weather.length === 2 && document.querySelector('.stopremove') && !document.querySelector('.wxhold') && document.querySelector('#weather[data-state="failed"]'));
     assert.equal((await page.evaluate(() => window.__calls.plan))[1].departure, WED3_ISO, 'the re-plan carries the departure');
-    assert.deepEqual(await page.evaluate(() => window.__calls.weather), [null, WED3_ISO]);
+    assert.deepEqual(await page.evaluate(() => window.__calls.weather), [new Date(PLANNED).toISOString(), WED3_ISO]);
     assert.equal(Number(await page.inputValue('#wxTime')), wed3, 'the picker keeps Wed 3:00 pm after the re-plan');
     assert.deepEqual(await page.locator('.stop .wxclock').allTextContents(), clocks(withStop, wed3), 'the new trip\'s rows at that departure, the stop\'s row included');
     assert.deepEqual(errors, [], 'no script errors');
@@ -905,7 +965,7 @@ test('ui: stops: with the weather on, the "Around" times and the search follow t
   const wed9 = Date.parse('2026-12-09T16:00:00Z'); // a new day keeps the time of day
   for (const [viewport, phone] of [[DESKTOP, false], [PHONE, true]]) {
     // A device far from the trip, so only the forecast's zone can give Mountain times.
-    const { page, context, errors } = await open({ phone, features: WEATHER_ON, timezoneId: 'Asia/Tokyo', results: [{ result: sample }, { result: withStop }], weather: [{ result: wxStormy }, { result: wxWithStop }], stops: [{ result: stopsLunch }] }, viewport);
+    const { page, context, errors } = await open({ phone, features: WEATHER_ON, timezoneId: 'Asia/Tokyo', fixedNow: SIX, results: [{ result: sample }, { result: withStop }], weather: [{ result: wxStormy }, { result: wxWithStop }], stops: [{ result: stopsLunch }] }, viewport);
     try {
       await planWithWeather(page); await page.waitForSelector('#addStop:not([hidden])');
       // The clock where you'll be (5.7). Leaving 6:00 am, the zone line is about 1:31 pm Mountain, 12:31 pm Pacific: 1:30 pm is
@@ -926,7 +986,7 @@ test('ui: stops: with the weather on, the "Around" times and the search follow t
       await page.waitForFunction(() => window.__calls.weather.length === 2 && document.querySelector('.stopremove') && document.querySelector('#weather[data-state="ready"]'));
       await settled(page);
       assert.equal((await page.evaluate(() => window.__calls.plan))[1].departure, NINE_ISO, 'the re-plan carries the departure');
-      assert.deepEqual(await page.evaluate(() => window.__calls.weather), [null, NINE_ISO]);
+      assert.deepEqual(await page.evaluate(() => window.__calls.weather), [new Date(SIX).toISOString(), NINE_ISO], 'the first asks for Now, the moment the trip was planned');
       assert.equal(await page.inputValue('#wxTime'), String(NINE), 'the picker keeps Mon 9:00 am after the re-plan');
       assert.match(await text(page, '#wxWhen'), /^LEAVING MON DEC 7 9:00 AM · /);
       const chosen = wxWithStop.candidates.find(c => c.departure === NINE), sp = chosen.points.find(p => p.kind === 'stop');
@@ -1031,7 +1091,7 @@ test('ui: stops: the "Around" picker shows its whole time, weekday and zone labe
     return { text: o.textContent, need, has: sel.getBoundingClientRect().width };
   }));
   for (const [viewport, phone] of [[PHONE, true], [DESKTOP, false]]) {
-    const { page, context, errors } = await open({ phone, features: WEATHER_ON, timezoneId: ZONE, results: [{ result: slow }], weather: [{ result: wx }] }, viewport);
+    const { page, context, errors } = await open({ phone, features: WEATHER_ON, timezoneId: ZONE, fixedNow: wx.defaultDeparture, results: [{ result: slow }], weather: [{ result: wx }] }, viewport);
     try {
       await planWithWeather(page); await page.waitForSelector('#addStop:not([hidden])');
       await page.waitForFunction(() => [...document.querySelectorAll('#stopTime option')].some(o => / [A-Z]{3}$/.test(o.textContent)));
@@ -1062,7 +1122,7 @@ test('ui: stops: times: a trip across three zones shows each time in its own pla
   const zones = rows.map(([, lng]) => threeZones(lng));
   assert.deepEqual(zones, [PACIFIC, ZONE, CHICAGO, NEW_YORK, NEW_YORK], 'the start, the three fuel stops and the end');
   const want = rows.map(([seconds], i) => formatTime(dep + seconds * 1000, zones[i], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) + (i ? ` ${['', 'MST', 'CST', 'EST', 'EST'][i]}` : ''));
-  const { page, context, errors } = await open({ features: WEATHER_ON, timezoneId: 'Asia/Tokyo', results: [{ result: sample }], weather: [{ result: wx }] });
+  const { page, context, errors } = await open({ features: WEATHER_ON, timezoneId: 'Asia/Tokyo', fixedNow: dep, results: [{ result: sample }], weather: [{ result: wx }] });
   try {
     await planWithWeather(page); await settled(page);
     assert.deepEqual(await page.locator('.stop .wxclock').allTextContents(), want, 'rows: each in its own zone, labelled; the start\'s zone unlabelled');
@@ -1093,7 +1153,7 @@ test('ui: stops: times: Bobby\'s case (#67), Mountain to Pacific: "Around", the 
   assert.ok(pacific.results.every(r => r.utcOffsetMinutes === -480), 'every place is in Pacific time');
   const getThere = pacific.results.map(r => `Get there about ${formatTime(r.arrival, PACIFIC)} PST`);
   for (const r of pacific.results) assert.ok(r.arrival >= at - 30 * 60000 && r.arrival <= at + 30 * 60000, `${r.name} arrives inside the window`);
-  const { page, context, errors } = await open({ phone: true, features: WEATHER_ON, timezoneId: ZONE, results: [{ result: sample }], weather: [{ result: wxStormy }], stops: [{ result: pacific }] }, PHONE);
+  const { page, context, errors } = await open({ phone: true, features: WEATHER_ON, timezoneId: ZONE, fixedNow: SIX, results: [{ result: sample }], weather: [{ result: wxStormy }], stops: [{ result: pacific }] }, PHONE);
   try {
     await planWithWeather(page); await page.waitForSelector('#addStop:not([hidden])');
     await page.click('#wxSwitch'); // Mon 9:00 am
@@ -1114,7 +1174,7 @@ test('ui: stops: times: Bobby\'s case (#67), Mountain to Pacific: "Around", the 
 const DRIVE_ON = { weather: true, weatherDrive: true, stops: true };
 // Opens with Playwright's fake clock, plans the stormy trip and stops the clock once the balloons have settled.
 async function openDrive(viewport = DESKTOP, extra = {}) {
-  const opened = await open({ features: DRIVE_ON, results: [{ result: sample }], weather: [{ result: wxStormy }], clock: true, ...extra }, viewport);
+  const opened = await open({ features: DRIVE_ON, results: [{ result: sample }], weather: [{ result: wxStormy }], clock: SIX, ...extra }, viewport);
   try {
     await planWithWeather(opened.page); await settled(opened.page);
     await opened.page.waitForSelector('#wxDrive:not([hidden])'); await opened.page.waitForSelector('.wxcar');
@@ -1284,7 +1344,7 @@ test('ui: play the drive: a departure change keeps the car\'s trip time and upda
 
 test('ui: play the drive: off by its switch (or with weather off) there are no controls and no car, and the weather still works; on a phone it fits and works by keyboard, and a two-day trip gives the arrival\'s weekday', async () => {
   for (const features of [{ weather: true, weatherDrive: false, stops: true }, { weather: false, weatherDrive: true, stops: true }]) {
-    const { page, context, errors } = await open({ features, results: [{ result: sample }], weather: [{ result: wxStormy }] });
+    const { page, context, errors } = await open({ features, fixedNow: SIX, results: [{ result: sample }], weather: [{ result: wxStormy }] });
     try {
       await fill(page); await page.click('#submit'); await page.waitForSelector('.stop .legtime'); await idle(page);
       assert.equal(await page.isVisible('#wxDrive'), false, 'no controls');
@@ -1327,7 +1387,7 @@ test('ui: play the drive: off by its switch (or with weather off) there are no c
 test('ui: stops: play the drive waits at an added stop for its minutes and names it in the bubble; the fuel stops after it keep their numbers', async () => {
   await stopFixtures();
   const wxWithStop = await weatherOver(withStop, { weather: STORMY }, { twoZones: true });
-  const { page, context, errors } = await open({ features: DRIVE_ON, results: [{ result: sample }, { result: withStop }], weather: [{ result: wxStormy }, { result: wxWithStop }], stops: [{ result: stopsLunch }] });
+  const { page, context, errors } = await open({ features: DRIVE_ON, fixedNow: SIX, results: [{ result: sample }, { result: withStop }], weather: [{ result: wxStormy }, { result: wxWithStop }], stops: [{ result: stopsLunch }] });
   try {
     await planWithWeather(page);
     await page.waitForSelector('#addStop:not([hidden])');
@@ -1381,8 +1441,9 @@ test('ui: stops: while a stop is added or removed the trip stays on screen, noth
   const wxWithStop = await weatherOver(withStop, { weather: STORMY }, { twoZones: true });
   for (const [viewport, phone] of [[DESKTOP, false], [PHONE, true]]) {
     const { page, context, errors } = await open({
-      // The page's clock starts 35 minutes early, so the two half-hour jumps below leave the prices "updated under an hour ago".
-      phone, features: DRIVE_ON, holdReplans: true, clock: Date.now() - 35 * 60000, stops: [{ result: stopsLunch }],
+      // The page's clock starts at Mon 6:00 am, the forecast's first departure. The fixture's prices carry the time it was
+      // built, later than that, so they stay "updated under an hour ago" through the two half-hour jumps below.
+      phone, features: DRIVE_ON, holdReplans: true, clock: SIX, stops: [{ result: stopsLunch }],
       results: [{ result: sample }, { result: withStop }, { result: restored }, { result: withStop }, { result: restored }, { error: 'Route failed' }],
       weather: [{ result: wxStormy }, { result: wxWithStop }, { result: wxStormy }, { result: wxWithStop }, { result: wxStormy }],
     }, viewport);

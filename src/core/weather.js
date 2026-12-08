@@ -175,10 +175,13 @@ async function mapLimit(items, limit, fn) {
 // `alertsMissing` (mile stretches whose alerts failed though their forecast came) and `alertsNote` (a sentence naming
 // them, or null). Never throws for a weather failure: when no forecast arrives, status 'no-forecasts' with a plain
 // message. With the weather switch off it asks nothing and returns { status: 'off' }.
+// trip.departure (ISO), when set, is the departure the driver chose (#79): the result's `chosen` is it, scored. Any half hour
+// up to the last candidate needs no more forecast than the candidates do, so choosing one asks nothing the cache holds.
 async function weatherFor(trip, { apiKey, fetchImpl, sleep, now = Date.now(), features = FEATURES, cache = sharedCache } = {}) {
   if (features.weather !== true) return { status: 'off' };
   const nowMs = now instanceof Date ? now.getTime() : Number(now);
   const points = buildTimeline(trip);
+  const departure = trip.departure ? Date.parse(trip.departure) : NaN;
   const failed = error => {
     const window = weatherWindow(points.map(p => ({ ...p, forecast: null })), { now: nowMs });
     return { ...window, message: error.daily ? error.message : `${window.message} ${error.message}`, points: points.map(p => ({ ...p, forecast: null })), alertsMissing: [], alertsNote: null };
@@ -223,10 +226,11 @@ async function weatherFor(trip, { apiKey, fetchImpl, sleep, now = Date.now(), fe
   const start = await pointWeather(points[0], nowMs + lastDeparture('UTC', midnight) - midnight);
   // No start forecast: no departure can be scored, so the other points are not asked for.
   if (!start.forecast) return failed(start.error);
-  const until = lastDeparture(start.forecast.timeZone, nowMs) + trip.totalSeconds * 1000;
+  // A chosen departure past the last candidate (none is offered) would need its own hours.
+  const until = Math.max(lastDeparture(start.forecast.timeZone, nowMs), departure || 0) + trip.totalSeconds * 1000;
   const rest = await mapLimit(points.slice(1), CONCURRENCY, p => pointWeather(p, until));
   const withForecasts = [start, ...rest].map((r, i) => ({ ...points[i], forecast: r.forecast }));
-  const window = weatherWindow(withForecasts, { now: nowMs });
+  const window = weatherWindow(withForecasts, { now: nowMs, departure });
   const alertsMissing = missingStretches(withForecasts, p => !p.forecast || p.forecast.alerts !== null);
   const alertsNote = alertsMissing.length ? `Weather Service warnings couldn't be checked ${stretchText(alertsMissing)}.` : null;
   return { ...window, points: withForecasts, alertsMissing, alertsNote };
