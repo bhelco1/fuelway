@@ -3,7 +3,8 @@
 // roughly when; one press of "Find a place on my route" makes one findStops call (typing never searches). Up to three
 // results; "Add to trip" re-plans the trip with that place as an extra stop, and the stop's row in the plan gets a
 // "Remove" button that re-plans without it. Each stop is a fill-up unless the driver skips it (plan 5.6): the row's
-// "Skip the fill-up" re-plans with the stop's fillUp false, and "Fill up here" re-plans without it, back to the default.
+// "Skip the fill-up" re-plans with the stop's fillUp false, and "Fill up here" re-plans without it, back to the default. A stop
+// the tank reaches above half full gets no fill-up (#77); its "Fill up anyway" re-plans with fillUp 'always'.
 // Self-contained like sendtophone.js: it listens to app.js's 'fuelway:planned' (the trip, plus event.view with the stop rows)
 // and 'fuelway:cleared', asks for re-plans with 'fuelway:replan' (detail: { extraStops, departure }) and hears of a failed
 // one from 'fuelway:replan-failed' (detail: { error }), and reads the
@@ -34,7 +35,7 @@
   let chosen = null, zone;       // weather.js's chosen departure (ms) and the start's IANA zone (undefined: this device's)
   let zones = null, loading = false; // the forecast's points' { secondsFromStart, mile, timeZone } (null: none); still loading
   let announced = null;          // weather.js's latest 'fuelway:departure', which can come before its trip is set here
-  let added = new Map();         // id -> extra-stop record (plan 5.3), in the order added; fillUp: false once skipped
+  let added = new Map();         // id -> extra-stop record (plan 5.3), in the order added; fillUp: false once skipped, 'always' after Fill up anyway
   let answer = null;             // the results on screen: { results, departure }
   let pending = null;            // a re-plan this file asked for: { list, focus, mode }
   let searches = 0;              // bumped by each press and each reset, so only the latest answer is drawn
@@ -209,12 +210,13 @@
   // While the re-plan runs, the trip stays on screen (app.js swaps it when ready); the pressed control and the stop's row say
   // so, and their buttons take no second press. A trip app.js already has (removing the stop just added, or undoing a skip) is
   // drawn during the dispatch, so there is nothing to wait for and nothing is marked busy.
-  // A stop's fillUp is sent only when it is false: on is the planner's default, so a stop's trip with its fill-up is one input.
+  // A stop's fillUp is sent only when it is false or 'always': on is the planner's default, so a stop's trip with its fill-up is
+  // one input.
   const BUSY = { add: ['.stopadd, .stopremove', 'Adding…'], remove: ['.stopadd, .stopremove', 'Removing…'], fill: ['.stopfill', 'Updating…'] };
   function replan(list, focus, mode) {
     if (!trip || pending) return;
     const mine = pending = { list, focus, mode };
-    const extraStops = list.map(s => ({ ...Object.fromEntries(RECORD.map(k => [k, s[k]])), ...(s.fillUp === false && { fillUp: false }) }));
+    const extraStops = list.map(s => ({ ...Object.fromEntries(RECORD.map(k => [k, s[k]])), ...((s.fillUp === false || s.fillUp === 'always') && { fillUp: s.fillUp }) }));
     document.dispatchEvent(new CustomEvent('fuelway:replan', { detail: { extraStops, departure: new Date(departure()).toISOString() } }));
     if (pending !== mine) return;
     document.querySelectorAll(BUSY[mode][0]).forEach(b => {
@@ -228,22 +230,24 @@
     replan([...added.values(), p], p.id, 'add');
   }
   function remove(id) { replan([...added.values()].filter(s => s.id !== id), id, 'remove'); }
+  // The stop's fill-up in the trip on screen: 'filled', 'none', 'over-half' (#77), or null.
+  const fillStatus = id => { const x = trip && trip.stops.find(s => s.kind === 'stop' && s.id === id); return x && x.fillUp ? x.fillUp.status : null; };
   function toggleFill(id) {
+    const overHalf = fillStatus(id) === 'over-half';
     replan([...added.values()].map(s => {
       if (s.id !== id) return s;
       const { fillUp, ...rest } = s;
-      return fillUp === false ? rest : { ...rest, fillUp: false };
+      return overHalf ? { ...rest, fillUp: 'always' } : fillUp === false ? rest : { ...rest, fillUp: false };
     }), id, 'fill');
   }
-  const fillText = id => (added.has(id) && added.get(id).fillUp === false ? 'Fill up here' : 'Skip the fill-up');
+  const fillText = id => (fillStatus(id) === 'over-half' ? 'Fill up anyway' : added.has(id) && added.get(id).fillUp === false ? 'Fill up here' : 'Skip the fill-up');
 
   // Each extra-stop row gets Remove and, unless no station was found (then on and off plan the same trip), the fill-up toggle.
   function addRowButtons() {
     for (const row of view.rows || []) {
       if (row.kind !== 'stop' || !row.el) continue;
       const s = added.get(row.id), name = s ? s.name : 'this stop', actions = el('div', 'stopactions');
-      const stop = trip.stops.find(x => x.kind === 'stop' && x.id === row.id);
-      if (!(stop && stop.fillUp && stop.fillUp.status === 'none')) {
+      if (fillStatus(row.id) !== 'none') {
         const f = el('button', 'stopfill', fillText(row.id));
         f.type = 'button'; f.dataset.id = row.id; f.setAttribute('aria-label', `${fillText(row.id)} at ${name}`);
         f.onclick = () => toggleFill(row.id);

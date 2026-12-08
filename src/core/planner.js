@@ -28,7 +28,9 @@ function choose(candidates) {
  * @param {(points, origin) => Promise<Array>} o.findStations
  * @param {Array} [o.extraStops]  places to visit on the way (plan 5.3); only detourMeters/detourSeconds count for fuel and time.
  *   A stop's fillUpAt (plan 5.6) is the station to fill to full at while there, { station, distanceMiles, price }, or null when
- *   none was found (the stop's row then says so and the plan fuels as if there were no fill-up).
+ *   none was found (the stop's row then says so and the plan fuels as if there were no fill-up). It fills only when the tank
+ *   arrives at half or less (#77), unless the stop's fillUp is 'always' (the driver's "Fill up anyway") or it is the fuel stop
+ *   under the reserve grace (#61); otherwise its fillUp is { status: 'over-half' } and the plan fuels as if it were off.
  */
 // Each stop has two miles (#32): `mile`, miles driven to it (road plus detours, for fuel), and `routeMile`, where it projects onto
 // the route polyline (the scale the trip timeline, the stops search and the map use). A detour adds to `mile`, not `routeMile`.
@@ -66,6 +68,7 @@ async function planTrip(o) {
         arrivalGallons: fuelMi / mpg, arrivalFraction: fuelMi / rangeMi,
       });
       if (e.fillUpAt === null) stops.at(-1).fillUp = { status: 'none' };
+      else if (e.overHalf) stops.at(-1).fillUp = { status: 'over-half' };
       else if (e.fillUpAt) {
         const { station, distanceMiles, price } = e.fillUpAt, gallons = (rangeMi - fuelMi) / mpg;
         stops.at(-1).fillUp = { status: 'filled', station, distanceMiles, price, gallons, cost: gallons * price };
@@ -75,6 +78,8 @@ async function planTrip(o) {
     return done;
   };
   const fillUps = () => stops.filter(s => s.fillUp && s.fillUp.status === 'filled').map(s => s.fillUp);
+  // A fill-up at a food stop only at half a tank or less (Bobby, #77), unless the driver asked for it anyway.
+  const halfMi = rangeMi / 2, fillsAnyway = e => e.fillUp === 'always';
 
   // A stop with a fill-up is the fuel stop if the tank reaches it no more than reserveGraceMiles of fuel past the reserve
   // point (Bobby, #61), and never past empty: the driver arrives a little under the reserve instead of stopping twice.
@@ -82,11 +87,14 @@ async function planTrip(o) {
   for (;;) {
     // The next stop with a fill-up comes first if the tank reaches it within that grace; else, as without one: done if the
     // destination is in reach, otherwise a fuel stop.
-    const k = extras.findIndex((e, j) => j >= next && e.fillUpAt);
+    // One the tank reaches above half full gets no fill-up (it is then passed like a stop without one); one reached only
+    // under the grace is at or near the reserve, so it always fills.
+    const k = extras.findIndex((e, j) => j >= next && e.fillUpAt && !e.overHalf);
     if (k >= 0) {
       const e = extras[k], roadMi = e.mile - pos + lastOff;
       let need = roadMi;
       for (let j = next; j <= k; j++) need += extras[j].detourMi;
+      if (need <= fuelMi - reserveMi + 1e-9 && fuelMi - need > halfMi + 1e-9 && !fillsAnyway(e)) { e.overHalf = true; continue; }
       if (need <= fuelMi - reserveMi + graceMi + 1e-9) {
         visitExtras(roadMi, e.mile, false, k);
         pos = e.mile; loc = { lat: e.fillUpAt.station.lat, lng: e.fillUpAt.station.lng }; lastOff = 0;

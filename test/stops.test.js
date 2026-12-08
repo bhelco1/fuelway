@@ -170,8 +170,9 @@ test('stops: only places reached from 30 minutes before to 30 minutes after the 
   assert.deepEqual([none.status, none.window], ['none', { from: at2 - 1800e3, to: at2 + 1800e3 }]);
 
   // An added 10-minute stop that fills the tank, reached 5 minutes into the window: it lasts the planner's 15 minutes, the
-  // longer of its minutes and a fuel stop's (5.6), so a place past it is later by those and its detour.
-  const extra = { ...Object.fromEntries(RECORD.map(k => [k, r.results[0][k]])), minutes: 10 };
+  // longer of its minutes and a fuel stop's (5.6), so a place past it is later by those and its detour. Its tank is still over
+  // half full there, so it fills only because the driver asked to anyway (#77).
+  const extra = { ...Object.fromEntries(RECORD.map(k => [k, r.results[0][k]])), minutes: 10, fillUp: 'always' };
   const withStop = await planFullTrip({ ...INPUT, extraStops: [extra], departure: DEPART }, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime, fillUpNear: [extra.lat, extra.lng] }).fetchImpl });
   const x = withStop.stops.find(s => s.kind === 'stop'), at3 = atSeconds(x.arriveAfterSeconds + 900 + 300);
   assert.equal(x.fillUp.status, 'filled');

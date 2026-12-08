@@ -139,7 +139,7 @@ function render(t, input) {
       const f = s.fillUp;
       if (f) body.querySelector('.help').after(el('p', 'fillup', f.status === 'filled'
         ? `Fill up at ${f.station.name} (${f.distanceMiles.toFixed(1)} mi) · ${money(f.price)}/gal · ${f.gallons.toFixed(1)} gal · ${money(f.cost)}`
-        : 'No gas within a mile of here'));
+        : f.status === 'over-half' ? 'Tank still over half full, no fill-up needed' : 'No gas within a mile of here'));
       rows.push({ kind: 'stop', index: x++, id: s.id, el: body });
       return;
     }

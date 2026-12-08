@@ -62,7 +62,7 @@ const SIX = mountain(6, 0), NINE = mountain(9, 0), NINE_ISO = new Date(NINE).toI
 const STOP_RECORD = ['id', 'name', 'address', 'lat', 'lng', 'minutes', 'driveMeters', 'driveSeconds', 'backMeters', 'backSeconds', 'detourMeters', 'detourSeconds'];
 const record = r => Object.fromEntries(STOP_RECORD.map(k => [k, r[k]])); // the extra-stop record of plan 5.3
 // Built once, on first use (after test.before has planned `sample`).
-let stopsAhead, stopsLunch, stopsLater, withStop, withTwo, withLater, restored, withFill, withSkip, underFill, onlyFill, onlyFills, stopStatuses, twoDays, twoDaysNone, stopsBuilt;
+let stopsAhead, stopsLunch, stopsLater, withStop, withTwo, withLater, restored, withFill, withSkip, underFill, overHalf, onlyFill, onlyFills, stopStatuses, twoDays, twoDaysNone, stopsBuilt;
 const stopFixtures = () => (stopsBuilt = stopsBuilt || (async () => {
   const look = (request, fetchImpl = fakeGoogle().fetchImpl) => findStops(sample, request, { apiKey: 'k', fetchImpl, sleep: async () => {} });
   const plan = (extraStops, fake) => planFullTrip({ ...INPUT, extraStops, departure: NINE_ISO }, { apiKey: 'k', fetchImpl: fakeGoogle(fake).fetchImpl });
@@ -82,10 +82,12 @@ const stopFixtures = () => (stopsBuilt = stopsBuilt || (async () => {
   withSkip = await plan([{ ...record(stopsLunch.results[0]), fillUp: false }], beside);
   // A 38% reserve puts Popular Tacos about 9 miles past the reserve point: it is the fuel stop, arriving just under (#61).
   underFill = await planFullTrip({ ...INPUT, reserve: 0.38, extraStops: [record(stopsLunch.results[0])], departure: NINE_ISO }, { apiKey: 'k', fetchImpl: fakeGoogle(beside).fetchImpl });
-  // With a 50-gallon tank the fill-up there is the trip's only fuel: no fuel stops.
-  onlyFill = await planFullTrip({ ...INPUT, tank: 50, extraStops: [record(stopsLunch.results[0])], departure: NINE_ISO }, { apiKey: 'k', fetchImpl: fakeGoogle(beside).fetchImpl });
-  // The same with two and with all three places, each with stations beside it: a gas-station search is answered by the fake
-  // whose place it passes, if any.
+  // A 50-gallon tank reaches it above half full: no fill-up there (#77). Filled up anyway, the fill-up there is the trip's
+  // only fuel: no fuel stops.
+  overHalf = await planFullTrip({ ...INPUT, tank: 50, extraStops: [record(stopsLunch.results[0])], departure: NINE_ISO }, { apiKey: 'k', fetchImpl: fakeGoogle(beside).fetchImpl });
+  onlyFill = await planFullTrip({ ...INPUT, tank: 50, extraStops: [{ ...record(stopsLunch.results[0]), fillUp: 'always' }], departure: NINE_ISO }, { apiKey: 'k', fetchImpl: fakeGoogle(beside).fetchImpl });
+  // The same with two and with all three places, each filled up anyway, with stations beside it: a gas-station search is
+  // answered by the fake whose place it passes, if any.
   onlyFills = [];
   for (const n of [2, 3]) {
     const places = stopsLunch.results.slice(0, n), fakes = places.map(r => fakeGoogle({ fillUpNear: [r.lat, r.lng] }));
@@ -94,7 +96,7 @@ const stopFixtures = () => (stopsBuilt = stopsBuilt || (async () => {
       for (const g of fakes) { const r = await g.fetchImpl(url, o); if ((await r.json()).places.some(p => p.id.startsWith('fill-'))) return r; }
       return fakeGoogle().fetchImpl(url, o);
     };
-    onlyFills.push(await planFullTrip({ ...INPUT, tank: 50, extraStops: places.map(record), departure: NINE_ISO }, { apiKey: 'k', fetchImpl }));
+    onlyFills.push(await planFullTrip({ ...INPUT, tank: 50, extraStops: places.map(r => ({ ...record(r), fillUp: 'always' })), departure: NINE_ISO }, { apiKey: 'k', fetchImpl }));
   }
   const noPlaces = fakeGoogle();
   const empty = (url, o) => { const b = JSON.parse(o.body); return b.searchAlongRouteParameters && !b.includedType ? jsonResponse(200, {}) : noPlaces.fetchImpl(url, o); };
@@ -1544,7 +1546,7 @@ test('ui: stops: removing the stop just added brings back the trip from before i
 });
 
 // ---------- fill up at a food stop (row C6; Bobby: "if we are stopping for food, I am for sure going to fuel up there as well") ----------
-test('ui: stops: a food stop fills up: its row shows the fill-up, the FUEL STOPS card and status line count it, and the totals and purchase include it; just past the reserve point it is the fuel stop and its row says it arrives under the reserve; Skip the fill-up re-plans to the trip without it, keeping the screen; Fill up here brings it back from the recent trips; one stop in Send to phone and print', async () => {
+test('ui: stops: a food stop fills up: its row shows the fill-up, the FUEL STOPS card and status line count it, and the totals and purchase include it; just past the reserve point it is the fuel stop and its row says it arrives under the reserve; above half a tank it says no fill-up is needed and Fill up anyway fills it (#77); Skip the fill-up re-plans to the trip without it, keeping the screen; Fill up here brings it back from the recent trips; one stop in Send to phone and print', async () => {
   await stopFixtures();
   const stop = withFill.stops.find(s => s.kind === 'stop'), fuel = withFill.stops.filter(s => s.kind !== 'stop'), f = stop.fillUp;
   const skipFuel = withSkip.stops.filter(s => s.kind !== 'stop');
@@ -1556,7 +1558,7 @@ test('ui: stops: a food stop fills up: its row shows the fill-up, the FUEL STOPS
   for (const [viewport, phone] of [[DESKTOP, false], [PHONE, true]]) {
     const { page, context, errors } = await open({
       phone, features: STOPS_ON, timezoneId: MT, clock: true, holdReplans: true, stops: [{ result: stopsLunch }],
-      results: [{ result: sample }, { result: withFill }, { result: withSkip }, { result: withSkip }, { result: withFill }, { result: underFill }, { result: onlyFill }, ...onlyFills.map(result => ({ result }))],
+      results: [{ result: sample }, { result: withFill }, { result: withSkip }, { result: withSkip }, { result: withFill }, { result: underFill }, { result: sample }, { result: overHalf }, { result: onlyFill }, ...onlyFills.map(result => ({ result }))],
     }, viewport);
     try {
       const planCalls = () => page.evaluate(() => window.__calls.plan.length);
@@ -1663,13 +1665,46 @@ test('ui: stops: a food stop fills up: its row shows the fill-up, the FUEL STOPS
       assert.equal(await text(page, '#count'), '3');
       assert.equal(await text(page, '#status'), 'Trip ready: 3 fuel stops (1 at Popular Tacos).');
 
-      // A trip whose only fuel is the fill-up (a bigger tank): nothing else is bought, but that is, and the screen says so.
+      // A bigger tank reaches the place above half full (#77): no fill-up there. Its row says why and offers Fill up anyway; the
+      // FUEL STOPS card, the status line and the totals count only the real fill.
+      const over = overHalf.stops.find(s => s.kind === 'stop'), overFuel = overHalf.stops.filter(s => s.kind !== 'stop');
+      assert.deepEqual([over.fillUp, over.arrivalFraction > 0.5, overFuel.length], [{ status: 'over-half' }, true, 1], 'the fixture: above half, one fuel stop');
+      // A fresh plan from the form with the bigger tank (the fake answers with its next trip), and the place added again.
+      await page.fill('#tank', '50'); await page.click('#submit');
+      await page.waitForFunction(() => window.__release); await release();
+      await page.waitForSelector('#addStop:not([hidden])');
+      await page.fill('#stopQuery', 'tacos'); await page.click('#stopFind'); await page.waitForSelector('#stopResults:not([hidden])');
+      await page.click(bestButton);
+      await page.waitForFunction(() => window.__release); await release();
+      await page.waitForFunction(() => document.querySelectorAll('#stops .stop').length === 4 && document.querySelector('.stop .stopfill'));
+      assert.equal(await row.locator('.fillup').textContent(), 'Tank still over half full, no fill-up needed');
+      assert.deepEqual([await toggle.textContent(), await toggle.getAttribute('aria-label')], ['Fill up anyway', 'Fill up anyway at Popular Tacos']);
+      const notFilled = await planOnScreen(page);
+      assert.deepEqual(notFilled.nums, ['A', '+', '1', 'B']);
+      assert.deepEqual([await text(page, '#count'), await page.locator('#countNote').isVisible()], ['1', false], 'the fuel stop only');
+      assert.equal(notFilled.status, 'Trip ready: 1 fuel stop.');
+      assert.equal(await text(page, '#timeNote'), 'Includes 1 × 15 min fuel stop and a 45 min stop');
+      assert.equal(await text(page, '#total'), usd(overFuel[0].cost), 'nothing bought at the place');
+      if (!phone) {
+        await page.click('#sendPhone'); await page.waitForSelector('#sendPanel:not([hidden])');
+        assert.doesNotMatch(await text(page, '#sendPanel'), /fill/i, 'Send to phone and its printed sheet claim no fill-up');
+        await page.click('#closeSend');
+        await page.emulateMedia({ media: 'print' });
+        assert.deepEqual([await row.locator('.fillup').isVisible(), await toggle.isVisible()], [true, false], 'the printed plan says why, without the button');
+        await page.emulateMedia({ media: 'screen' });
+      }
+      // Fill up anyway: a re-plan with the stop's fillUp 'always'.
+      await toggle.click(); await page.waitForFunction(() => window.__release);
+      const anyway = (await page.evaluate(() => window.__calls.plan)).at(-1);
+      assert.deepEqual([anyway.extraStops, anyway.tank], [[{ ...record(stopsLunch.results[0]), fillUp: 'always' }], 50], 'the same stop, filled up anyway');
+      await release();
+
+      // A trip whose only fuel is that fill-up: nothing else is bought, but that is, and the screen says so.
       const only = onlyFill.stops.find(s => s.kind === 'stop').fillUp;
       assert.deepEqual([onlyFill.stops.length, only.status], [1, 'filled'], 'the fixture: no fuel stops, one fill-up');
       assert.ok(Math.abs(onlyFill.pumpCost - only.cost) < 1e-9 && Math.abs(onlyFill.gallonsBought - only.gallons) < 1e-9);
-      await page.evaluate(() => document.dispatchEvent(new CustomEvent('fuelway:replan', { detail: { tank: 50 } })));
-      await page.waitForFunction(() => window.__release); await release();
-      await page.waitForFunction(() => document.querySelectorAll('#stops .stop').length === 3);
+      await page.waitForFunction(() => document.querySelectorAll('#stops .stop').length === 3 && document.querySelector('.stop .stopfill'));
+      assert.equal(await toggle.textContent(), 'Skip the fill-up', 'filled anyway: it can be skipped again');
       assert.deepEqual((await planOnScreen(page)).nums, ['A', '+', 'B']);
       assert.equal(await text(page, '#count'), '1', 'the fill-up is the trip\'s one fuel stop');
       assert.equal(await text(page, '#countNote'), 'including 1 at a food stop');
