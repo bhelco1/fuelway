@@ -27,7 +27,7 @@
 //   }
 // A missing (null or undefined) field triggers nothing.
 
-const { atDeparture, placeLabel, formatTime } = require('./timeline');
+const { atDeparture, placeLabel, formatTime, zoneOffset, zoneAt, zoneTag } = require('./timeline');
 
 const SNOW_ICE = ['SNOW', 'RAIN_AND_SNOW', 'SLEET', 'FREEZING_RAIN'];
 // Hail is not in plan 5.2's table; it is scored like rain until Bobby decides otherwise.
@@ -101,18 +101,22 @@ const where = place => (/^near |mi past /.test(place) ? place : place.startsWith
 // One departure (Date or ms): every point's arrival, dark flag, level and local time; the departure's level is its worst
 // point-hour (postpone > some > unknown > clear), and its worst moment is the first point along the route at that level.
 // Each point also carries, for display only, the hour's temperature (tempF) and the provider's condition word (conditionWord).
+// Times (plan 5.7): localZone is the zone its clock shows, its forecast's, or the nearest point's when its forecast failed;
+// zoneLabel is that zone's short name when its offset at the arrival differs from the start's, else null.
 function scoreDeparture(points, departure) {
+  const startZone = zoneAt(points.slice(0, 1), { mile: 0 });
   const timed = atDeparture(points, departure).map((p, i) => {
     const fc = p.forecast, hour = fc ? hourAt(fc, p.arrival) : null;
-    const timeZone = fc ? fc.timeZone : null;
+    const timeZone = fc ? fc.timeZone : null, localZone = timeZone || zoneAt(points, { mile: p.mile });
     return { ...p, ...scoreHour(hour, p.dark, fc ? alertsAt(fc, p.arrival) : []), tempF: hour ? hour.tempF ?? null : null, conditionWord: hour ? hour.condition ?? null : null,
-      timeZone, localTime: timeZone ? formatTime(p.arrival, timeZone) : null, place: placeLabel(points, i) };
+      timeZone, localTime: timeZone ? formatTime(p.arrival, timeZone) : null, place: placeLabel(points, i),
+      localZone, zoneLabel: localZone && startZone ? zoneTag(p.arrival, localZone, startZone) : null };
   });
   const top = timed.reduce((a, p) => (RANK[p.level] > RANK[a.level] ? p : a), timed[0]);
   const level = top.level;
   const worst = level === 'clear' ? null : {
     level, condition: top.condition || 'No forecast', place: top.place, where: where(top.place), mile: top.mile,
-    arrival: top.arrival, timeZone: top.timeZone, localTime: top.localTime, dark: top.dark,
+    arrival: top.arrival, timeZone: top.timeZone, localTime: top.localTime, zoneLabel: top.zoneLabel, dark: top.dark,
   };
   return { departure: timed[0].arrival, level, worst, points: timed };
 }
@@ -157,7 +161,7 @@ function sentence(dep, better, { timeZone, now }) {
   let text;
   if (dep.level === 'clear') text = 'Good to go. Dry roads the whole way.';
   else {
-    const w = dep.worst, at = w.localTime ? ` around ${w.localTime}` : '';
+    const w = dep.worst, at = w.localTime ? ` around ${w.localTime}${w.zoneLabel ? ` ${w.zoneLabel}` : ''}` : '';
     const moment = dep.level === 'unknown' ? `No forecast yet ${w.where}${at}.` : `${w.condition} ${w.where}${at}${w.dark ? ', after dark' : ''}.`;
     let next = 'No clear time in the next five days.';
     if (better) {
@@ -171,13 +175,6 @@ function sentence(dep, better, { timeZone, now }) {
   }
   if (now != null && daysAhead(dep.departure, now, timeZone) >= LESS_CERTAIN_DAYS) text += ' A forecast this far ahead is less certain.';
   return text;
-}
-
-// Offset (ms) of an IANA zone from UTC at an instant, via Intl.
-function zoneOffset(ms, timeZone) {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: 'numeric',
-    day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }).formatToParts(ms).map(p => [p.type, Number(p.value)]));
-  return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second) - Math.floor(ms / 1000) * 1000;
 }
 
 // The UTC instant (ms) of a wall-clock time in an IANA zone. Correct on both sides of a DST change.

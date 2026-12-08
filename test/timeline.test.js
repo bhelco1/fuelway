@@ -2,7 +2,7 @@
 // Weather timeline (plan 5.1): sample points, arrival times with stop time included, dark/light, place labels.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { buildTimeline, positionAt, placeLabel, atDeparture, isDark, formatTime } = require('../src/core/timeline');
+const { buildTimeline, positionAt, placeLabel, atDeparture, isDark, formatTime, zoneAt, zoneLabel, zoneTag } = require('../src/core/timeline');
 const { planFullTrip } = require('../src/core/trip');
 const { straightRoute } = require('./helpers');
 const { INPUT, fakeGoogle } = require('./fake-google');
@@ -81,4 +81,26 @@ test('timeline: dark before sunrise and after sunset, and local clock time per z
   const t = Date.parse('2026-12-21T23:39:00Z');
   assert.equal(formatTime(t, 'America/Denver'), '4:39 pm');
   assert.equal(formatTime(new Date(t), 'America/Los_Angeles'), '3:39 pm');
+});
+
+test('timeline: a spot on the route takes the zone of the nearest point, by mile or trip time; a label only where its offset differs from the start\'s (5.7)', () => {
+  // Los Angeles to New York shape: a zone per point, the third point's forecast failed (no zone).
+  const LA = 'America/Los_Angeles', DEN = 'America/Denver', CHI = 'America/Chicago', NY = 'America/New_York';
+  const pts = [
+    { mile: 0, secondsFromStart: 0, timeZone: LA }, { mile: 300, secondsFromStart: 5 * 3600, forecast: { timeZone: DEN } },
+    { mile: 500, secondsFromStart: 8 * 3600 }, { mile: 1000, secondsFromStart: 16 * 3600, timeZone: CHI },
+    { mile: 2400, secondsFromStart: 40 * 3600, timeZone: NY },
+  ];
+  assert.deepEqual([0, 140, 160, 500, 640, 660, 1699, 1701, 9999].map(mile => zoneAt(pts, { mile })), [LA, LA, DEN, DEN, DEN, CHI, CHI, NY, NY],
+    'nearest by mile; the point with no zone is skipped (its spot takes the nearest zone)');
+  assert.deepEqual([0, 2.4, 2.6, 10.4, 10.6, 28.1].map(h => zoneAt(pts, { seconds: h * 3600 })), [LA, LA, DEN, DEN, CHI, NY], 'nearest by trip time');
+  assert.equal(zoneAt([{ mile: 0, secondsFromStart: 0 }], { mile: 0 }), null, 'no forecast: no zone');
+
+  const winter = Date.parse('2026-12-07T19:00:00Z'), summer = Date.parse('2026-07-07T19:00:00Z');
+  assert.deepEqual([LA, DEN, CHI, NY].map(z => zoneLabel(winter, z)), ['PST', 'MST', 'CST', 'EST'], 'US zones by their short names');
+  assert.deepEqual([LA, DEN, CHI, NY].map(z => zoneLabel(summer, z)), ['PDT', 'MDT', 'CDT', 'EDT']);
+  assert.deepEqual(['Asia/Tokyo', 'Europe/London'].map(z => zoneLabel(summer, z)), ['GMT+9', 'GMT+1'], 'elsewhere, the offset');
+  assert.deepEqual([LA, DEN, CHI, NY].map(z => zoneTag(winter, z, LA)), [null, 'MST', 'CST', 'EST'], 'the start\'s zone unlabelled');
+  assert.equal(zoneTag(winter, 'America/Phoenix', DEN), null, 'Arizona in winter keeps Mountain\'s offset: no label');
+  assert.equal(zoneTag(summer, 'America/Phoenix', DEN), 'MST', 'in summer it is an hour behind: labelled');
 });

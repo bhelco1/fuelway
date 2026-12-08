@@ -138,4 +138,40 @@ function formatTime(instant, timeZone, options = { hour: 'numeric', minute: '2-d
     .replace(/\s+/g, ' ').replace(/\b(AM|PM)\b/g, s => s.toLowerCase());
 }
 
-module.exports = { buildTimeline, anchorsOf, positionAt, placeLabel, townOf, atDeparture, isDark, solarZenith, formatTime };
+// Times and time zones (plan 5.7, the airline-ticket rule): every time is the local time where it happens, labelled with
+// its zone when that zone's offset differs from the start's at that instant.
+
+// Offset (ms) of an IANA zone from UTC at an instant, via Intl. An undefined zone is this device's.
+function zoneOffset(instant, timeZone) {
+  const ms = toMs(instant);
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: 'numeric',
+    day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }).formatToParts(ms).map(p => [p.type, Number(p.value)]));
+  return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second) - Math.floor(ms / 1000) * 1000;
+}
+
+// The zone at a spot on the route: that of the point nearest it, by route mile ({ mile }) or by trip time ({ seconds }).
+// Points are timeline points with their zone as `timeZone` or in their `forecast`; those without one are skipped. null when
+// none has a zone (no forecast: the caller uses this device's zone).
+function zoneAt(points, { mile, seconds }) {
+  const key = mile != null ? ['mile', mile] : ['secondsFromStart', seconds];
+  let best = null, bestGap = Infinity;
+  for (const p of points || []) {
+    const zone = p.timeZone || (p.forecast && p.forecast.timeZone);
+    const gap = Math.abs(p[key[0]] - key[1]);
+    if (zone && gap < bestGap) { best = zone; bestGap = gap; }
+  }
+  return best;
+}
+
+// The zone's short name at an instant, from Intl's timeZoneName 'short' (en-US): "PST", "MDT", "CST", "EST" for US zones,
+// "AKST" and "HST" too; zones without an English abbreviation give "GMT+9" (Tokyo), "GMT" or "GMT+1" (London).
+function zoneLabel(instant, timeZone) {
+  const part = new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'short' }).formatToParts(toMs(instant)).find(p => p.type === 'timeZoneName');
+  return part ? part.value : null;
+}
+
+// The label a time shows (plan 5.7): its zone's short name when that zone's offset at the instant differs from the start's,
+// else null (a trip in one zone shows no labels).
+const zoneTag = (instant, timeZone, startZone) => (zoneOffset(instant, timeZone) === zoneOffset(instant, startZone) ? null : zoneLabel(instant, timeZone));
+
+module.exports = { buildTimeline, anchorsOf, positionAt, placeLabel, townOf, atDeparture, isDark, solarZenith, formatTime, zoneOffset, zoneAt, zoneLabel, zoneTag };

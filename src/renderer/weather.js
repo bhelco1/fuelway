@@ -1,7 +1,8 @@
 'use strict';
 // Weather on the trip map (plan 5.5): a departure picker, one sentence with a button to switch to a better departure,
 // balloons on the map, the bad stretch of road drawn thick, a weather tag on each stop row, and Google's source line.
-// Each stop row also gains its arrival time, in that place's own time zone, for the chosen departure.
+// Each stop row also gains its arrival time, in that place's own time zone, for the chosen departure, with the zone's short
+// name when it differs from the start's (plan 5.7; core weatherscore.js gives each point its localZone and zoneLabel).
 // Self-contained like sendtophone.js: app.js announces 'fuelway:planned' (the trip, plus event.view with the map and the
 // stop rows) and 'fuelway:cleared'. Choosing a departure never re-plans the trip (the fuel plan doesn't depend on it, and
 // re-planning repeats billed searches): every candidate is already scored in the one weatherFor result, so the screen
@@ -16,8 +17,9 @@
 // trip's times, not only its weather (#65). Until a forecast is ready, or when there is none, the picker offers the same
 // departure times in this device's zone (the start's zone comes with its forecast) and the rows' times come from the trip.
 // Hook for Stops along the way (stops.js): every draw, with a forecast or without, announces 'fuelway:departure' (detail:
-// { trip, departure, zone }; zone undefined: this device's), and stops.js's re-plans carry that departure back in
-// trip.departure, which start() keeps when it is still a candidate.
+// { trip, departure, zone, zones, loading }; zone undefined: this device's; zones: each forecast point's { secondsFromStart,
+// mile, timeZone }, or null without a forecast; loading: a forecast may still come), and stops.js's re-plans carry that
+// departure back in trip.departure, which start() keeps when it is still a candidate.
 (() => {
   const api = window.fuelway;
   const $ = id => document.getElementById(id);
@@ -77,7 +79,10 @@
   }
   const shortName = p => String((p.kind !== 'stop' && p.town) || p.name || p.place || '').split(',')[0]; // an extra stop goes by its own name
   const balloonName = p => (SUFFIX[p.kind] ? `${shortName(p)} · ${SUFFIX[p.kind]}` : p.place.charAt(0).toUpperCase() + p.place.slice(1));
-  const localTime = p => `${weekday(p.arrival, p.timeZone || state.zone)} ${p.localTime || clock(p.arrival, state.zone)}`;
+  const localTime = p => {
+    const z = p.localZone || state.zone;
+    return `${weekday(p.arrival, z)} ${p.localTime || clock(p.arrival, z)}${p.zoneLabel ? ` ${p.zoneLabel}` : ''}`;
+  };
 
   // ---------- the box ----------
   function show(mode, message = '') {
@@ -163,12 +168,12 @@
     if (state.plain) {
       show(mode, message);
       markRows();
-      document.dispatchEvent(new CustomEvent('fuelway:departure', { detail: { trip: state.trip, departure: chosen.departure, zone } }));
+      document.dispatchEvent(new CustomEvent('fuelway:departure', { detail: { trip: state.trip, departure: chosen.departure, zone, zones: null, loading: mode === 'loading' } }));
       return;
     }
 
-    const end = chosen.points.at(-1), endZone = end.timeZone || zone;
-    const arriving = arrivingAt(end.localTime || clock(end.arrival, endZone), end.arrival, endZone, chosen.departure, zone);
+    const end = chosen.points.at(-1), endZone = end.localZone || zone;
+    const arriving = arrivingAt(`${end.localTime || clock(end.arrival, endZone)}${end.zoneLabel ? ` ${end.zoneLabel}` : ''}`, end.arrival, endZone, chosen.departure, zone);
     $('wxWhen').textContent = `Leaving ${dayLabel(chosen.departure, zone)} ${slotLabel(chosen.departure, zone)} · arriving ${arriving}`.toUpperCase();
     $('wxSentence').textContent = chosen.sentence;
     $('wxSwitch').textContent = chosen.switchLabel || '';
@@ -184,7 +189,8 @@
     markRows();
     if (state.view.map && window.L) { drawRoute(); drawBalloons(); }
     document.dispatchEvent(new CustomEvent('fuelway:weather', { detail: { trip: state.trip, chosen: state.chosen, view: state.view } }));
-    document.dispatchEvent(new CustomEvent('fuelway:departure', { detail: { trip: state.trip, departure: chosen.departure, zone } }));
+    const zones = chosen.points.map(p => ({ secondsFromStart: p.secondsFromStart, mile: p.mile, timeZone: p.localZone }));
+    document.dispatchEvent(new CustomEvent('fuelway:departure', { detail: { trip: state.trip, departure: chosen.departure, zone, zones, loading: false } }));
   }
 
   const stretch = s => (Math.round(s.fromMile) === Math.round(s.toMile) ? `at mile ${Math.round(s.fromMile)}` : `between mile ${Math.round(s.fromMile)} and ${Math.round(s.toMile)}`);

@@ -22,15 +22,20 @@ const DESKTOP = { width: 1320, height: 900 }, PHONE = { width: 390, height: 844 
 const WX_NOW = Date.parse('2026-12-07T12:20:00Z'), ZONE = 'America/Denver';
 const between = (v, a, b) => v >= a && v <= b;
 // Leaving Mon 6 am: heavy snow 160-210 mi past the first fuel stop (postpone), rain at the second (some weather).
-// Leaving Mon 9 am misses both. West of 119° W the forecasts are in Pacific time, like Oregon's.
+// Leaving Mon 9 am misses both. West of 119° W the forecasts are in Pacific time, like Oregon's; from 117° W to 119° W
+// they are in America/Boise, another name for Mountain time's offset, so a time there carries no label (plan 5.7).
+// (The snow, 174 mi past Gas 8, is in it.)
 const STORMY = ({ lng }, i) => (between(lng, -118.2, -117.3) && (i === 7 || i === 8) ? { precipType: 'SNOW', precipPercent: 70, tempF: 29, condition: 'Heavy snow' }
   : between(lng, -119.7, -118.8) && i >= 8 && i <= 10 ? { precipType: 'RAIN', precipPercent: 80, tempF: 38, condition: 'Rain' } : {});
-const PACIFIC = 'America/Los_Angeles', zoneAt = lng => (lng < -119 ? PACIFIC : ZONE);
-const weatherOver = (trip, opts, { twoZones = false } = {}) => {
-  const mountain = fakeWeather({ now: WX_NOW, ...opts }), pacific = fakeWeather({ now: WX_NOW, ...opts, timeZone: PACIFIC });
-  const fetchImpl = (url, o) => (twoZones && zoneAt(Number(new URL(url).searchParams.get('location.longitude'))) === PACIFIC ? pacific : mountain).fetchImpl(url, o);
+const PACIFIC = 'America/Los_Angeles', BOISE = 'America/Boise', zoneAt = lng => (lng < -119 ? PACIFIC : lng < -117 ? BOISE : ZONE);
+// zoneOf: the forecast's zone by a point's longitude (one fake Weather API per zone); NWS requests go to the start's fake.
+const weatherOver = (trip, opts, { twoZones = false, zoneOf = twoZones ? zoneAt : () => ZONE } = {}) => {
+  const fakes = new Map(), fake = z => fakes.get(z) || fakes.set(z, fakeWeather({ now: WX_NOW, ...opts, timeZone: z })).get(z);
+  const fetchImpl = (url, o) => fake(zoneOf(Number(new URL(url).searchParams.get('location.longitude')))).fetchImpl(url, o);
   return weatherFor(trip, { apiKey: 'k', fetchImpl, now: WX_NOW, sleep: async () => {}, cache: createForecastCache() });
 };
+// Plan 5.7: a time is labelled with its zone's short name where that differs from the start's (December: standard time).
+const LABEL = { [PACIFIC]: 'PST', 'America/Chicago': 'CST', 'America/New_York': 'EST' };
 const WEATHER_ON = { weather: true, stops: true };
 
 let browser, sample, longTrip, noStops, slow, wxStormy, wxPartial, wxTotal, wxSlow;
@@ -431,7 +436,8 @@ test('ui: stops: typing never searches and each press makes one search at a time
   assert.deepEqual(stopsAhead.results.map(r => r.id), ['popular', 'nearfuel', 'mystery']);
   // The last place is over the Oregon line, in Pacific time, so its time is its own and not the device's (Mountain).
   const ahead = { ...stopsAhead, results: stopsAhead.results.map((r, i) => (i === 2 ? { ...r, utcOffsetMinutes: -480 } : r)) };
-  const getThere = ahead.results.map(r => `Get there about ${formatTime(r.arrival, `Etc/GMT+${-r.utcOffsetMinutes / 60}`)}`);
+  // Weather off: no zone names, so a place whose offset differs from the device's is labelled by its offset (5.7).
+  const getThere = ahead.results.map(r => `Get there about ${formatTime(r.arrival, `Etc/GMT+${-r.utcOffsetMinutes / 60}`)}${r.utcOffsetMinutes === -420 ? '' : ' GMT-8'}`);
   assert.deepEqual(stopsAhead.results.map(r => r.utcOffsetMinutes), [-420, -420, -420]);
   for (const [viewport, phone] of [[DESKTOP, false], [PHONE, true]]) {
     const { page, context, errors } = await open({ phone, features: STOPS_ON, timezoneId: MT, fixedNow: SIX, results: [{ result: sample }], stops: [{ result: ahead }] }, viewport);
@@ -442,6 +448,8 @@ test('ui: stops: typing never searches and each press makes one search at a time
       assert.equal(await page.locator('label[for="stopQuery"]').textContent(), 'I\'m in the mood for');
       assert.equal(await page.locator('label[for="stopTime"]').textContent(), 'Around');
       assert.equal(await text(page, '#stopFind'), 'Find a place on my route');
+      assert.equal(await text(page, '#stopZone'), `Times are in this ${phone ? 'phone' : 'computer'}'s time zone; weather isn't available to work out local times.`, 'no forecast: said once');
+      assert.deepEqual(await page.locator('#addStop :text-matches("time zone", "i")').evaluateAll(es => es.filter(e => e.checkVisibility()).map(e => e.id)), ['stopZone'], 'shown, and only once');
       // Planned at Mon 6:00 am (weather off: that is the departure), arriving 6:55 pm: the mockup's four times are all on the road.
       assert.deepEqual(await page.locator('#stopTime option').allTextContents(), ['11:30 am', '12:30 pm', '1:30 pm', '6:30 pm']);
       assert.equal(await page.locator('#stopTime option:checked').textContent(), '12:30 pm', 'the mockup\'s default');
@@ -630,7 +638,7 @@ const idle = page => page.evaluate(() => new Promise(r => setTimeout(r, 300)));
 const settled = async page => { await idle(page); await page.waitForFunction(() => !document.querySelector('.leaflet-zoom-anim')); };
 // Each row's arrival time in its own place's zone, worked out from the trip itself.
 const rowClocks = departure => [[0, sample.from.lng], ...sample.stops.map(s => [s.arriveAfterSeconds, s.lng]), [sample.totalSeconds, sample.to.lng]]
-  .map(([seconds, lng]) => formatTime(departure + seconds * 1000, zoneAt(lng), { weekday: 'short', hour: 'numeric', minute: '2-digit' }));
+  .map(([seconds, lng]) => formatTime(departure + seconds * 1000, zoneAt(lng), { weekday: 'short', hour: 'numeric', minute: '2-digit' }) + (LABEL[zoneAt(lng)] ? ` ${LABEL[zoneAt(lng)]}` : ''));
 const calls = page => page.evaluate(() => ({ plan: window.__calls.plan.length, weather: window.__calls.weather.length }));
 const rects = loc => loc.evaluateAll(els => els.map(e => { const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom }; }));
 const apart = (a, b) => a.r <= b.l || b.r <= a.l || a.b <= b.t || b.b <= a.t;
@@ -645,10 +653,10 @@ test('ui: weather: rows show each place\'s arrival time from the first load; the
       assert.equal(await text(page, '#wxSentence'), first.sentence);
       assert.match(first.sentence, /^Snow 174 mi past Gas 8 around 12:28 pm\. Leaving 3 hours later misses it\.$/);
       assert.equal(await text(page, '#wxSwitch'), 'Leave Mon 9:00 am instead');
-      assert.match(await text(page, '#wxWhen'), /^LEAVING MON DEC 7 6:00 AM · ARRIVING 5:55 PM$/, 'arriving in Pacific time');
+      assert.match(await text(page, '#wxWhen'), /^LEAVING MON DEC 7 6:00 AM · ARRIVING 5:55 PM PST$/, 'arriving in Pacific time, labelled');
       const before = await page.locator('.stop .wxclock').allTextContents();
       assert.deepEqual(before, rowClocks(first.departure), 'each row\'s arrival time from the first load, in its own zone');
-      assert.deepEqual(before, ['Mon 6:00 am', 'Mon 9:48 am', 'Mon 12:51 pm', 'Mon 5:06 pm', 'Mon 5:55 pm'], 'the second fuel stop on is in Pacific time');
+      assert.deepEqual(before, ['Mon 6:00 am', 'Mon 9:48 am', 'Mon 12:51 pm PST', 'Mon 5:06 pm PST', 'Mon 5:55 pm PST'], 'the second fuel stop on is in Pacific time, labelled; the start\'s zone is not');
       assert.deepEqual(await page.locator('.stop').evaluateAll(rs => rs.map(r => r.querySelectorAll('.wxclock').length)), [1, 1, 1, 1, 1], 'one time per row');
       if (phone) { await page.focus('#wxSwitch'); await page.keyboard.press('Enter'); } else await page.click('#wxSwitch');
       await page.waitForFunction(s => document.getElementById('wxSentence').textContent === s, better.sentence);
@@ -685,15 +693,15 @@ test('ui: weather: picking a day and time changes the departure on screen, with 
     assert.equal(await page.locator('.stop .wxclock').first().textContent(), 'Wed 3:00 pm');
     const thu = formatTime(wed3 + sample.totalSeconds * 1000, PACIFIC);
     assert.equal(thu, '2:55 am', 'the fixture arrives early on Thursday');
-    assert.equal(await text(page, '#wxWhen'), `LEAVING WED DEC 9 3:00 PM · ARRIVING ${thu.toUpperCase()} NEXT DAY`);
-    assert.equal(await text(page, '#wxDriveTo'), `${thu} next day · Albany`, 'play the drive\'s end label too');
+    assert.equal(await text(page, '#wxWhen'), `LEAVING WED DEC 9 3:00 PM · ARRIVING ${thu.toUpperCase()} PST NEXT DAY`);
+    assert.equal(await text(page, '#wxDriveTo'), `${thu} PST next day · Albany`, 'play the drive\'s end label too');
     // Leaving Wed noon: 11:55 pm in Albany, already past midnight in Provo. Still the same day in Albany's own zone.
     const wed12 = Date.parse('2026-12-09T19:00:00Z'), late = wed12 + sample.totalSeconds * 1000;
     assert.deepEqual([formatTime(late, PACIFIC), formatTime(late, ZONE, { weekday: 'short' })], ['11:55 pm', 'Thu'], 'the fixture crosses midnight only in Provo');
     await page.selectOption('#wxTime', { label: 'Noon' });
     await page.waitForFunction(s => document.getElementById('wxSentence').textContent === s, at(wed12).sentence);
-    assert.equal(await text(page, '#wxWhen'), 'LEAVING WED DEC 9 NOON · ARRIVING 11:55 PM', 'the same day where it arrives');
-    assert.equal(await text(page, '#wxDriveTo'), '11:55 pm · Albany');
+    assert.equal(await text(page, '#wxWhen'), 'LEAVING WED DEC 9 NOON · ARRIVING 11:55 PM PST', 'the same day where it arrives');
+    assert.equal(await text(page, '#wxDriveTo'), '11:55 pm PST · Albany');
     assert.equal(await page.locator('#wxDay option:checked').textContent(), 'Wed Dec 9', 'the picker keeps the chosen day');
     assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.id), 'wxTime', 'focus stays on the control that was used');
     await idle(page);
@@ -845,6 +853,7 @@ test('ui: weather: with the daily weather limit reached, Leave on and At stay, f
     assert.deepEqual(await page.locator('.stop .wxclock').allTextContents(), clocks(sample, NOON), 'each row\'s time from the trip itself');
     const search = async n => { await page.click('#stopFind'); await page.waitForFunction(k => window.__calls.stops.length === k, n); return (await stopRequests(page)).at(-1); };
     await page.waitForSelector('#addStop:not([hidden])');
+    assert.equal(await page.isVisible('#stopZone'), false, 'while the forecast may still come, no note about this phone\'s zone');
     await page.fill('#stopQuery', 'tacos'); await page.selectOption('#stopTime', String(mountain(12, 30)));
     assert.deepEqual(await search(1), { query: 'tacos', at: mountain(12, 30), departure: NOON, minutes: 45 }, 'the stops search leaves at the time on screen, not when the trip was planned');
     // A time picked while the weather loads survives the failure.
@@ -856,6 +865,8 @@ test('ui: weather: with the daily weather limit reached, Leave on and At stay, f
     assert.equal(Number(await page.inputValue('#wxTime')), MON3, 'the time picked while loading is kept');
     assert.deepEqual(await page.locator('.stop .wxclock').allTextContents(), clocks(sample, MON3), 'and the rows keep its times');
     assert.equal(await text(page, '#wxMessage'), wxDaily.message);
+    assert.equal(await text(page, '#stopZone'), 'Times are in this phone\'s time zone; weather isn\'t available to work out local times.', 'the daily limit: said once, in the stops box');
+    assert.equal(await page.isVisible('#stopZone'), true);
     assert.equal(await page.evaluate(() => !!(document.getElementById('wxPicker').compareDocumentPosition(document.getElementById('wxMessage')) & Node.DOCUMENT_POSITION_FOLLOWING)), true, 'the limit message is under the picker');
     for (const sel of ['#wxVerdict', '.wxlegend', '#wxSource']) assert.equal(await page.isVisible(sel), false, `${sel} hidden without a forecast`);
     assert.equal(await page.locator('.wxb, .wxtag, .wx-route').count(), 0, 'no weather drawn');
@@ -892,8 +903,15 @@ test('ui: stops: with the weather on, the "Around" times and the search follow t
     const { page, context, errors } = await open({ phone, features: WEATHER_ON, timezoneId: 'Asia/Tokyo', results: [{ result: sample }, { result: withStop }], weather: [{ result: wxStormy }, { result: wxWithStop }], stops: [{ result: stopsLunch }] }, viewport);
     try {
       await planWithWeather(page); await page.waitForSelector('#addStop:not([hidden])');
-      await page.waitForFunction(() => document.getElementById('stopTime').options.length === 4);
-      assert.deepEqual(await page.locator('#stopTime option').allTextContents(), ['11:30 am', '12:30 pm', '1:30 pm', '6:30 pm']);
+      // The clock where you'll be (5.7). Leaving 6:00 am, the zone line is about 1:31 pm Mountain, 12:31 pm Pacific: 1:30 pm is
+      // read twice, in Mountain and an hour later in Pacific, and is its first moment (unlabelled); 6:30 pm Mountain is 5:30 pm
+      // where you are, and 6:30 pm Pacific is after you arrive at 5:55 pm, so it is gone.
+      await page.waitForFunction(() => document.getElementById('stopTime').options.length === 3);
+      assert.deepEqual(await page.locator('#stopTime option').allTextContents(), ['11:30 am', '12:30 pm', '1:30 pm']);
+      // At 12:30 pm you'll be in America/Boise: a different name, Mountain's offset, so no label.
+      const pts0 = wxStormy.candidates[0].points, at1230 = pts0.reduce((b, p) => (Math.abs(p.secondsFromStart - 6.5 * 3600) < Math.abs(b.secondsFromStart - 6.5 * 3600) ? p : b));
+      assert.equal(at1230.localZone, BOISE, 'the fixture puts 12:30 pm in America/Boise');
+      assert.equal(await page.isVisible('#stopZone'), false, 'with a forecast, no note about this device\'s zone');
       await page.click('#wxSwitch'); // Mon 9:00 am
       await page.waitForFunction(v => document.getElementById('wxTime').value === v, String(NINE));
       await page.fill('#stopQuery', 'tacos'); await page.selectOption('#stopTime', { label: '12:30 pm' });
@@ -934,6 +952,68 @@ test('ui: stops: with the weather on, the "Around" times and the search follow t
   }
 });
 
+// ---------- times and time zones (plan 5.7, issue #67: the airline-ticket rule) ----------
+// Los Angeles to New York shape on the fake route: a forecast zone by longitude, Pacific at the start, then Mountain, Central
+// and Eastern. Leaving Mon 6:00 am Pacific (the first candidate; the fake's clock is 4:20 am Pacific).
+const CHICAGO = 'America/Chicago', NEW_YORK = 'America/New_York';
+const threeZones = lng => (lng > -115 ? PACIFIC : lng > -118 ? ZONE : lng > -121 ? CHICAGO : NEW_YORK);
+
+test('ui: stops: times: a trip across three zones shows each time in its own place\'s clock, labelled where its zone differs from the start\'s; the "Around" times are the clock where you\'ll be, and one the clock skips at a zone line is left out', async () => {
+  const wx = await weatherOver(sample, {}, { zoneOf: threeZones });
+  const dep = wx.defaultDeparture;
+  assert.equal(formatTime(dep, PACIFIC, { weekday: 'short', hour: 'numeric', minute: '2-digit' }), 'Mon 6:00 am');
+  const rows = [[0, sample.from.lng], ...sample.stops.map(s => [s.arriveAfterSeconds, s.lng]), [sample.totalSeconds, sample.to.lng]];
+  const zones = rows.map(([, lng]) => threeZones(lng));
+  assert.deepEqual(zones, [PACIFIC, ZONE, CHICAGO, NEW_YORK, NEW_YORK], 'the start, the three fuel stops and the end');
+  const want = rows.map(([seconds], i) => formatTime(dep + seconds * 1000, zones[i], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) + (i ? ` ${['', 'MST', 'CST', 'EST', 'EST'][i]}` : ''));
+  const { page, context, errors } = await open({ features: WEATHER_ON, timezoneId: 'Asia/Tokyo', results: [{ result: sample }], weather: [{ result: wx }] });
+  try {
+    await planWithWeather(page); await settled(page);
+    assert.deepEqual(await page.locator('.stop .wxclock').allTextContents(), want, 'rows: each in its own zone, labelled; the start\'s zone unlabelled');
+    assert.equal(want[0], 'Mon 6:00 am');
+    assert.equal(await text(page, '#wxWhen'), `LEAVING MON DEC 7 6:00 AM · ARRIVING ${want.at(-1).slice(4).toUpperCase()}`, 'the arrival in Eastern time, labelled');
+    assert.equal(await page.locator('.wxb', { hasText: 'Provo · start' }).locator('.wxb-time').textContent(), want[0], 'the start\'s balloon unlabelled');
+    assert.equal(await page.locator('.wxb', { hasText: 'Albany · arrive' }).locator('.wxb-time').textContent(), want.at(-1), 'the end\'s balloon labelled');
+    // Around: the zone lines are about 12:08 pm Pacific (1:08 pm Mountain, 2:08 pm Central) and 3:09 pm Pacific (6:09 pm
+    // Eastern). 11:30 and 12:30 are read in Mountain; 1:30 pm is skipped at the Mountain-Central line (the clock jumps from
+    // 1:08 to 2:08), so it is left out; 6:30 pm is read in Eastern.
+    await page.waitForSelector('#addStop:not([hidden])');
+    assert.deepEqual(await page.locator('#stopTime option').allTextContents(), ['11:30 am MST', '12:30 pm MST', '6:30 pm EST']);
+    assert.deepEqual((await page.locator('#stopTime option').evaluateAll(os => os.map(o => Number(o.value)))).map(t => new Date(t).toISOString()),
+      ['2026-12-07T18:30:00.000Z', '2026-12-07T19:30:00.000Z', '2026-12-07T23:30:00.000Z'], 'each the instant that clock reads it');
+    assert.equal(await page.locator('#stopTime option:checked').textContent(), '12:30 pm MST', 'the default is still 12:30 pm, where you are');
+    assert.equal(await page.isVisible('#stopZone'), false, 'with a forecast, no note about this device\'s zone');
+    assert.deepEqual(errors, [], 'no script errors');
+  } finally { await context.close(); }
+});
+
+test('ui: stops: times: Bobby\'s case (#67), Mountain to Pacific: "Around", the window and "Get there about" are all on the clock where you\'ll be, with the same label, and each place is inside the window', async () => {
+  // Leaving Provo Mon 9:00 am Mountain; by 6:30 pm Pacific (7:30 pm Mountain) the driver is in Oregon.
+  const at = Date.parse('2026-12-08T02:30:00Z');
+  const found = await findStops(sample, { query: 'burgers', at, departure: NINE }, { apiKey: 'k', fetchImpl: fakeGoogle().fetchImpl, sleep: async () => {} });
+  assert.equal(found.status, 'ok');
+  // Google gives each place its own offset: Pacific west of 119° W, as the forecast's zones are.
+  const pacific = { ...found, results: found.results.map(r => ({ ...r, utcOffsetMinutes: zoneAt(r.lng) === PACIFIC ? -480 : -420 })) };
+  assert.ok(pacific.results.every(r => r.utcOffsetMinutes === -480), 'every place is in Pacific time');
+  const getThere = pacific.results.map(r => `Get there about ${formatTime(r.arrival, PACIFIC)} PST`);
+  for (const r of pacific.results) assert.ok(r.arrival >= at - 30 * 60000 && r.arrival <= at + 30 * 60000, `${r.name} arrives inside the window`);
+  const { page, context, errors } = await open({ phone: true, features: WEATHER_ON, timezoneId: ZONE, results: [{ result: sample }], weather: [{ result: wxStormy }], stops: [{ result: pacific }] }, PHONE);
+  try {
+    await planWithWeather(page); await page.waitForSelector('#addStop:not([hidden])');
+    await page.click('#wxSwitch'); // Mon 9:00 am
+    await page.waitForFunction(() => [...document.querySelectorAll('#stopTime option')].some(o => o.textContent === '6:30 pm PST'));
+    assert.deepEqual(await page.locator('#stopTime option').allTextContents(), ['11:30 am', '12:30 pm', '1:30 pm', '6:30 pm PST'], 'Mountain times unlabelled; 6:30 pm is where you\'ll be, in Pacific');
+    await page.fill('#stopQuery', 'burgers'); await page.selectOption('#stopTime', { label: '6:30 pm PST' });
+    await page.click('#stopFind'); await page.waitForSelector('#stopResults:not([hidden])');
+    assert.deepEqual(await stopRequests(page), [{ query: 'burgers', at, departure: NINE, minutes: 45 }], 'searched for 6:30 pm Pacific');
+    assert.equal(await text(page, '#stopWhere'), `Around 6:30 pm PST you'll be ${pacific.position.near}. Best matches for "burgers" on the road ahead of there:`);
+    assert.equal(await text(page, '#stopResults .stopfoot'), 'Places you\'d reach between 6:00 and 7:00 pm PST, ranked by rating, reviews and added drive time.');
+    assert.deepEqual(await page.locator('.stopcard-when').allTextContents(), getThere, 'each place on the same clock, with the same label');
+    assert.ok(getThere.every(g => /about 6:[0-5]\d pm PST$/.test(g)), `between 6:00 and 7:00 pm PST: ${getThere.join(', ')}`);
+    assert.deepEqual(errors, [], 'no script errors');
+  } finally { await context.close(); }
+});
+
 // ---------- play the drive (row B5b) ----------
 const DRIVE_ON = { weather: true, weatherDrive: true, stops: true };
 // Opens with Playwright's fake clock, plans the stormy trip and stops the clock once the balloons have settled.
@@ -955,7 +1035,7 @@ const bubble = page => page.locator('.wxbub').evaluate(b => ({ shown: !b.hidden 
   temp: b.querySelector('.wxbub-temp').textContent, place: b.querySelector('.wxbub-place').textContent, lvl: b.className.match(/lvl-(\w+)/)[1] }));
 const balloonOpacity = page => page.locator('.wxb').evaluateAll(bs => [...new Set(bs.map(b => getComputedStyle(b).opacity))]);
 // The bubble's clock for a trip time (seconds) under a departure, in that point's own zone.
-const bubbleClock = (departure, seconds, zone) => formatTime(departure + seconds * 1000, zone, { weekday: 'short', hour: 'numeric', minute: '2-digit' }).toUpperCase();
+const bubbleClock = (departure, seconds, zone) => (formatTime(departure + seconds * 1000, zone, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) + (LABEL[zone] ? ` ${LABEL[zone]}` : '')).toUpperCase();
 const near = (v, want, slack) => Math.abs(v - want) <= slack;
 
 test('ui: play the drive: nothing moves before play; play and pause; the trip takes about 16, 8 and 4 seconds at 1x, 2x and 4x and stops on arrival', async () => {
@@ -1017,6 +1097,7 @@ test('ui: play the drive: the slider moves the car and its bubble (local time in
     const snow = point('174 mi past Gas 8'), vSnow = Math.round(snow.secondsFromStart / total * 1000);
     await scrub(page, vSnow);
     assert.notDeepEqual(await carAt(page), start, 'the slider moves the car');
+    assert.equal(c.points.find(p => p.place === '174 mi past Gas 8').localZone, BOISE, 'the snow is in America/Boise: Mountain\'s offset, so no label');
     assert.deepEqual(await bubble(page), { shown: true, time: bubbleClock(c.departure, at(vSnow), ZONE), cond: 'Snow', temp: '29°F', place: '174 mi past Gas 8', lvl: 'postpone' });
     assert.equal((await bubble(page)).time, 'MON 12:28 PM');
     assert.deepEqual(await balloonOpacity(page), ['0.3'], 'balloons fade while the car is on the road');
@@ -1028,7 +1109,7 @@ test('ui: play the drive: the slider moves the car and its bubble (local time in
     for (let v = vSnow; v < vDusk; v++) await page.keyboard.press('ArrowRight');
     assert.equal(await slider(page), vDusk, 'the slider works by keyboard');
     assert.deepEqual(await bubble(page), { shown: true, time: `${bubbleClock(c.departure, at(vDusk), PACIFIC)} · AFTER DARK`, cond: 'Clear', temp: '40°F', place: '250 mi past Gas 8', lvl: 'clear' });
-    assert.equal((await bubble(page)).time, 'MON 4:33 PM · AFTER DARK', 'Pacific time, an hour behind Provo');
+    assert.equal((await bubble(page)).time, 'MON 4:33 PM PST · AFTER DARK', 'Pacific time, an hour behind Provo, labelled');
 
     // Fuel stop 1: arrive at 13727 s, leave 15 minutes later. 1000 slider steps cover the trip, about 47 s each.
     const stop = sample.stops[0], arrive = Math.ceil(stop.arriveAfterSeconds / total * 1000), leave = Math.floor((stop.arriveAfterSeconds + sample.stopMinutes * 60) / total * 1000);
@@ -1071,7 +1152,7 @@ test('ui: play the drive: a departure change keeps the car\'s trip time and upda
     assert.deepEqual(await carAt(page), car);
     assert.deepEqual(await bubble(page), { shown: true, time: bubbleClock(better.departure, v / 1000 * total, ZONE), cond: 'Clear', temp: '40°F', place: '174 mi past Gas 8', lvl: 'clear' });
     assert.equal((await bubble(page)).time, 'MON 3:28 PM');
-    assert.match(await page.locator('#wxDrive .wxends').textContent(), /^9:00 am · Provo.*8:55 pm · Albany$/, 'the clocks follow the departure');
+    assert.match(await page.locator('#wxDrive .wxends').textContent(), /^9:00 am · Provo.*8:55 pm PST · Albany$/, 'the clocks follow the departure');
     assert.deepEqual(await calls(page), { plan: 1, weather: 1 });
 
     // A new plan while it plays: the car goes back to the start and nothing runs.
@@ -1123,8 +1204,8 @@ test('ui: play the drive: off by its switch (or with weather off) there are no c
     // Leaving Mon 6:00 am in Provo, about 52 hours on the road: two calendar days later in Albany's own zone.
     const arrive = formatTime(wxSlow.defaultDeparture + slow.totalSeconds * 1000, PACIFIC, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
     assert.match(arrive, /^Wed /, 'the fixture arrives two days later');
-    assert.equal(await text(page, '#wxWhen'), `LEAVING MON DEC 7 6:00 AM · ARRIVING ${arrive.toUpperCase()}`);
-    assert.equal(await text(page, '#wxDriveTo'), `${arrive} · Albany`);
+    assert.equal(await text(page, '#wxWhen'), `LEAVING MON DEC 7 6:00 AM · ARRIVING ${arrive.toUpperCase()} PST`);
+    assert.equal(await text(page, '#wxDriveTo'), `${arrive} PST · Albany`);
     const box = await rects(page.locator('#wxDrive'));
     assert.ok(box[0].r <= PHONE.width && box[0].l >= 0, 'the controls fit the phone width');
     assert.deepEqual(await page.locator('#wxDrive button, #wxDrive input, #wxDrive .wxends').evaluateAll(es => es.filter(e => e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > window.innerWidth).map(e => e.id || e.textContent)), [], 'nothing inside them overflows');
