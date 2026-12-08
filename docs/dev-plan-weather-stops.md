@@ -169,6 +169,18 @@ Follow the mockups (section 1). Real `<button>`, `<label>`, `<select>` and `<inp
 
 Acceptance: with `fillUp` on, the plan fills to full at the chosen station and later fuel stops follow from a full tank (an existing later fuel stop disappears when the tank now reaches); with it off, the plan is exactly C1's; no station within 1 mile falls back with the message; the stop's time is the longer of meal and fuel minutes; one extra station search per filled stop and none when off; removing the stop restores the previous plan exactly.
 
+### 5.7 Times and time zones (Bobby, 2026-12-08, issue #67)
+
+The airline-ticket rule: every time is the local time where it happens, with the zone shown when it differs from the start's.
+
+- **Leave on / At:** the start's local time.
+- **Arrival times** (fuel rows, food-stop rows, "Get there about" in the stops results, the destination, weather balloons, tags and the Play the drive bubble): the local time at that place, with a short zone label (e.g. "PT") when its zone differs from the start's.
+- **"Around" in the stops box:** the clock where you'll be. Each listed time is a local time at the place on the route you'd be then, labelled when its zone differs from the start's. The search window (±30 min) and the "Places you'd reach between …" footnote use the same clock.
+- A trip that stays in one zone shows no labels: it looks as before.
+- **Where the zones come from:** the weather forecast's zone at each sample point (5.1); a spot on the route takes the zone of the nearest point. A place from the stops search uses its own UTC offset from Google. No new Google service.
+- **At a zone line,** a clock time that happens twice or is skipped takes the first moment the local clock reads it, or the next listed time.
+- **Without a forecast** (the daily limit, or weather off), times are in the device's zone. The screen says so once: "Times are in this phone's time zone; weather isn't available to work out local times." A stops result with its own offset still shows its local time, labelled.
+
 ## 6. Rows
 
 Status: `todo`, `active`, `review`, `done`, `blocked (reason)`.
@@ -252,3 +264,4 @@ Radar, precipitation tiles or any weather map layer beyond 5.5's balloons and ro
 - 2026-12-07: C5 and C6 done and merged together (PR #41, 7f6602e; C6 was built as #43 and folded in). Bobby's wording: a trip with no fuel stops says "Trip ready: no fuel stops; you fill up at …".
 - 2026-12-07: Bobby's phone test found a food stop filling up 8 minutes after a fuel stop at the same station (#61), and the FUEL STOPS card not counting the fill-up (#60). Decisions: a filling food stop up to 15 miles past the reserve point replaces the fuel stop before it; fill-ups count in the FUEL STOPS card and status line (5.6).
 - 2026-12-07: #61 and #60 fixed (branch `fix/fill-up-stops`; suite at 113). The 15 miles are miles of fuel, detours included (`WEIGHTS.reserveGraceMiles`), and never more than the reserve itself, so the tank cannot go below empty. Decided by the same rule: with every fill at food stops the status line says "Trip ready: 1 fuel stop (at Pizza Place)." (it said "no fuel stops; you fill up at …"); "Up to … mi between stops" is the tank's range above the reserve, or the longest stretch between fills when a food stop just past the reserve point makes one longer; any stop row that arrives under the reserve says so.
+- 2026-12-08: Bobby's phone test found the Add a stop box mixing time zones (#67: "Around" in Mountain, "Get there about" in Pacific, unlabelled). Decision: the airline-ticket rule (5.7), with zones from the weather forecast and the device's zone, stated on screen, when there is none. Play the drive stays tied to weather.
