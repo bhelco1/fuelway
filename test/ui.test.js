@@ -22,10 +22,12 @@ const DESKTOP = { width: 1320, height: 900 }, PHONE = { width: 390, height: 844 
 const WX_NOW = Date.parse('2026-12-07T12:20:00Z'), ZONE = 'America/Denver';
 const between = (v, a, b) => v >= a && v <= b;
 // Leaving Mon 6 am: heavy snow 160-210 mi past the first fuel stop (postpone), rain at the second (some weather).
-// Leaving Mon 9 am misses both. West of 119° W the forecasts are in Pacific time, like Oregon's.
+// Leaving Mon 9 am misses both. West of 119° W the forecasts are in Pacific time, like Oregon's; from 117° W to 119° W
+// they are in America/Boise, another name for Mountain time's offset, so a time there carries no label (plan 5.7).
+// (The snow, 174 mi past Gas 8, is in it.)
 const STORMY = ({ lng }, i) => (between(lng, -118.2, -117.3) && (i === 7 || i === 8) ? { precipType: 'SNOW', precipPercent: 70, tempF: 29, condition: 'Heavy snow' }
   : between(lng, -119.7, -118.8) && i >= 8 && i <= 10 ? { precipType: 'RAIN', precipPercent: 80, tempF: 38, condition: 'Rain' } : {});
-const PACIFIC = 'America/Los_Angeles', zoneAt = lng => (lng < -119 ? PACIFIC : ZONE);
+const PACIFIC = 'America/Los_Angeles', BOISE = 'America/Boise', zoneAt = lng => (lng < -119 ? PACIFIC : lng < -117 ? BOISE : ZONE);
 // zoneOf: the forecast's zone by a point's longitude (one fake Weather API per zone); NWS requests go to the start's fake.
 const weatherOver = (trip, opts, { twoZones = false, zoneOf = twoZones ? zoneAt : () => ZONE } = {}) => {
   const fakes = new Map(), fake = z => fakes.get(z) || fakes.set(z, fakeWeather({ now: WX_NOW, ...opts, timeZone: z })).get(z);
@@ -906,6 +908,9 @@ test('ui: stops: with the weather on, the "Around" times and the search follow t
       // where you are, and 6:30 pm Pacific is after you arrive at 5:55 pm, so it is gone.
       await page.waitForFunction(() => document.getElementById('stopTime').options.length === 3);
       assert.deepEqual(await page.locator('#stopTime option').allTextContents(), ['11:30 am', '12:30 pm', '1:30 pm']);
+      // At 12:30 pm you'll be in America/Boise: a different name, Mountain's offset, so no label.
+      const pts0 = wxStormy.candidates[0].points, at1230 = pts0.reduce((b, p) => (Math.abs(p.secondsFromStart - 6.5 * 3600) < Math.abs(b.secondsFromStart - 6.5 * 3600) ? p : b));
+      assert.equal(at1230.localZone, BOISE, 'the fixture puts 12:30 pm in America/Boise');
       assert.equal(await page.isVisible('#stopZone'), false, 'with a forecast, no note about this device\'s zone');
       await page.click('#wxSwitch'); // Mon 9:00 am
       await page.waitForFunction(v => document.getElementById('wxTime').value === v, String(NINE));
@@ -1092,6 +1097,7 @@ test('ui: play the drive: the slider moves the car and its bubble (local time in
     const snow = point('174 mi past Gas 8'), vSnow = Math.round(snow.secondsFromStart / total * 1000);
     await scrub(page, vSnow);
     assert.notDeepEqual(await carAt(page), start, 'the slider moves the car');
+    assert.equal(c.points.find(p => p.place === '174 mi past Gas 8').localZone, BOISE, 'the snow is in America/Boise: Mountain\'s offset, so no label');
     assert.deepEqual(await bubble(page), { shown: true, time: bubbleClock(c.departure, at(vSnow), ZONE), cond: 'Snow', temp: '29°F', place: '174 mi past Gas 8', lvl: 'postpone' });
     assert.equal((await bubble(page)).time, 'MON 12:28 PM');
     assert.deepEqual(await balloonOpacity(page), ['0.3'], 'balloons fade while the car is on the road');
