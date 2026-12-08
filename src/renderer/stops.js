@@ -7,8 +7,8 @@
 // Self-contained like sendtophone.js: it listens to app.js's 'fuelway:planned' (the trip, plus event.view with the stop rows)
 // and 'fuelway:cleared', asks for re-plans with 'fuelway:replan' (detail: { extraStops, departure }) and hears of a failed
 // one from 'fuelway:replan-failed' (detail: { error }), and reads the
-// departure the driver chose from weather.js's 'fuelway:weather' (detail.chosen.departure, and the start's time zone in
-// detail.chosen.points[0].timeZone). With weather off it uses the trip's departure, or else the moment the trip was planned.
+// departure the driver chose from weather.js's 'fuelway:departure' (detail: { trip, departure, zone }, with or without a
+// forecast). With weather off it uses the trip's departure, or else the moment the trip was planned.
 // A stop re-plan carries that departure, so the weather picker keeps the driver's choice (weather.js honours trip.departure).
 // It draws only in #addStop and the Remove and fill-up buttons it adds to extra-stop rows, so removing the feature removes all of it.
 // With the stops switch off nothing is asked for and #addStop stays hidden.
@@ -27,6 +27,7 @@
   let trip = null, view = null;
   let plannedAt = null;          // fallback departure (ms) when neither weather nor the trip gives one
   let chosen = null, zone;       // weather.js's chosen departure (ms) and the start's IANA zone (undefined: this device's)
+  let announced = null;          // weather.js's latest 'fuelway:departure', which can come before its trip is set here
   let added = new Map();         // id -> extra-stop record (plan 5.3), in the order added; fillUp: false once skipped
   let answer = null;             // the results on screen: { results, departure }
   let pending = null;            // a re-plan this file asked for: { list, focus, mode }
@@ -241,6 +242,7 @@
     const n = ++plans, t = e.detail;
     if (!(await switchedOn) || n !== plans) return;
     trip = t; view = e.view || {};
+    if (announced && announced.trip === t) { chosen = announced.departure; zone = announced.zone || zone; }
     if (!mine) plannedAt = Date.now();
     // The trip is the truth: keep the records of the extra stops it really has, in the order sent.
     const ids = new Set((t.stops || []).filter(s => s.kind === 'stop').map(s => s.id));
@@ -252,14 +254,16 @@
     if (mine) refocus(mine);
   });
   // weather.js announces each draw, a departure change included. Results found for another departure no longer hold.
-  document.addEventListener('fuelway:weather', e => {
+  document.addEventListener('fuelway:departure', e => {
     const d = e.detail;
-    if (!d || !d.chosen || d.trip !== trip) return;
-    chosen = d.chosen.departure;
-    zone = (d.chosen.points[0] && d.chosen.points[0].timeZone) || zone;
+    if (!d) return;
+    announced = d;
+    if (d.trip !== trip) return;
+    chosen = d.departure;
+    zone = d.zone || zone;
     if (box.hidden) return;
     fillTimes();
     if (answer && answer.departure !== chosen) { clearResults(); say(''); }
   });
-  document.addEventListener('fuelway:weather-cleared', () => { chosen = null; });
+  document.addEventListener('fuelway:weather-cleared', () => { chosen = null; announced = null; });
 })();

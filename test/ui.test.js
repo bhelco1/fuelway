@@ -804,8 +804,10 @@ test('ui: weather: no forecast shows "No forecast yet", a partial failure names 
       await page.click('#submit');
       await page.waitForSelector('#weather[data-state="failed"]');
       assert.equal(await text(page, '#wxMessage'), message, 'one plain message');
-      for (const sel of ['#wxPicker', '#wxVerdict', '.wxlegend', '#wxSource']) assert.equal(await page.isVisible(sel), false, `${sel} hidden on a total failure`);
-      assert.equal(await page.locator('.wxb, .wxtag, .wxclock, .wx-route').count(), 0, 'nothing drawn');
+      for (const sel of ['#wxVerdict', '.wxlegend', '#wxSource']) assert.equal(await page.isVisible(sel), false, `${sel} hidden on a total failure`);
+      assert.equal(await page.isVisible('#wxPicker'), true, 'the departure stays on a total failure (#65)');
+      assert.equal(await page.locator('.wxb, .wxtag, .wx-route').count(), 0, 'no weather drawn');
+      assert.equal(await page.locator('.stop .wxclock').count(), sample.stops.length + 2, 'each row keeps its time');
       assert.equal(await page.locator('.stop').count(), sample.stops.length + 2, 'the fuel plan still shows');
       assert.equal(await text(page, '#count'), String(sample.stops.length));
     }
@@ -815,6 +817,54 @@ test('ui: weather: no forecast shows "No forecast yet", a partial failure names 
     assert.equal(await page.isVisible('#weather'), false);
     assert.equal(await page.locator('.wxb, .wxtag, .wxclock, .wx-route').count(), 0, 'cleared: nothing of the weather is left');
     assert.equal(await page.evaluate(() => window.__calls.weather.length), 3);
+    assert.deepEqual(errors, [], 'no script errors');
+  } finally { await context.close(); }
+});
+
+test('ui: weather: with the daily weather limit reached, Leave on and At stay, from loading on, and still set the trip\'s times: the rows\' times and the stops search follow them (#65)', async () => {
+  // Google's per-day 429, as Bobby hit it on his phone: no forecast at all.
+  const quota = async () => jsonResponse(429, { error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: 'Quota exceeded for quota metric \'Weather API - Forecast Hours Usage\' and limit \'Weather API - Forecast Hours Usage per day\' of service \'weather.googleapis.com\' for consumer \'project_number:000000000000\'.' } });
+  const wxDaily = await weatherFor(sample, { apiKey: 'k', fetchImpl: quota, now: WX_NOW, sleep: async () => {}, cache: createForecastCache() });
+  assert.match(wxDaily.message, /daily limit of weather requests/);
+  // Without a forecast the times are in this device's zone, here the start's own.
+  const clocks = departure => [0, ...sample.stops.map(s => s.arriveAfterSeconds), sample.totalSeconds]
+    .map(seconds => formatTime(departure + seconds * 1000, ZONE, { weekday: 'short', hour: 'numeric', minute: '2-digit' }));
+  const { page, context, errors } = await open({ phone: true, features: WEATHER_ON, timezoneId: ZONE, fixedNow: WX_NOW, weatherDelayMs: 2000, results: [{ result: sample }], weather: [{ result: wxDaily }] }, PHONE);
+  try {
+    await fill(page); await page.click('#submit');
+    await page.waitForSelector('.stop .legtime');
+    assert.equal(await page.getAttribute('#weather', 'data-state'), 'loading');
+    assert.equal(await page.isVisible('#wxPicker'), true, 'the departure is there while the weather loads');
+    const search = async n => { await page.click('#stopFind'); await page.waitForFunction(k => window.__calls.stops.length === k, n); return (await stopRequests(page)).at(-1); };
+    await page.waitForSelector('#addStop:not([hidden])');
+    await page.fill('#stopQuery', 'tacos'); await page.selectOption('#stopTime', { label: '12:30 pm' });
+    assert.deepEqual(await search(1), { query: 'tacos', at: mountain(12, 30), departure: SIX, minutes: 45 }, 'the stops search leaves at the time on screen, not when the trip was planned');
+    assert.equal(await page.getAttribute('#weather', 'data-state'), 'loading', 'searched while the weather loads');
+    await page.waitForSelector('#weather[data-state="failed"]');
+    assert.equal(await page.isVisible('#wxPicker'), true, 'and stays when the weather fails');
+    assert.equal(await text(page, '#wxMessage'), wxDaily.message);
+    assert.equal(await page.evaluate(() => !!(document.getElementById('wxPicker').compareDocumentPosition(document.getElementById('wxMessage')) & Node.DOCUMENT_POSITION_FOLLOWING)), true, 'the limit message is under the picker');
+    for (const sel of ['#wxVerdict', '.wxlegend', '#wxSource']) assert.equal(await page.isVisible(sel), false, `${sel} hidden without a forecast`);
+    assert.equal(await page.locator('.wxb, .wxtag, .wx-route').count(), 0, 'no weather drawn');
+    assert.deepEqual(await page.locator('#wxDay option').allTextContents(), ['Mon Dec 7', 'Tue Dec 8', 'Wed Dec 9', 'Thu Dec 10', 'Fri Dec 11']);
+    assert.deepEqual(await page.locator('#wxTime option').allTextContents(), ['6:00 am', '9:00 am', 'Noon', '3:00 pm', '6:00 pm']);
+    assert.equal(Number(await page.inputValue('#wxTime')), SIX, 'the first departure still ahead');
+    assert.deepEqual(await page.locator('.stop .wxclock').allTextContents(), clocks(SIX), 'each row\'s time from the trip itself');
+
+    const wed6 = Date.parse('2026-12-09T13:00:00Z'), wed3 = Date.parse('2026-12-09T22:00:00Z');
+    await page.selectOption('#wxDay', { label: 'Wed Dec 9' });
+    await page.waitForFunction(v => document.getElementById('wxTime').value === v, String(wed6));
+    assert.deepEqual(await page.locator('.stop .wxclock').allTextContents(), clocks(wed6), 'a new day moves the rows\' times');
+    await page.selectOption('#wxTime', { label: '3:00 pm' });
+    await page.waitForFunction(() => document.querySelector('.stop .wxclock').textContent === 'Wed 3:00 pm');
+    assert.deepEqual(await page.locator('.stop .wxclock').allTextContents(), clocks(wed3), 'a new time moves them too');
+    assert.equal(await text(page, '#wxMessage'), wxDaily.message, 'the message stays under the picker');
+
+    // The stops search window follows the departure on screen (#48): leaving Wed 3:00 pm, only Wed 6:30 pm is on the road.
+    await page.waitForFunction(() => document.getElementById('stopTime').options.length === 1);
+    assert.deepEqual(await page.locator('#stopTime option').allTextContents(), ['Wed 6:30 pm']);
+    assert.deepEqual(await search(2), { query: 'tacos', at: Date.parse('2026-12-10T01:30:00Z'), departure: wed3, minutes: 45 }, 'and follows a new one');
+    assert.deepEqual(await calls(page), { plan: 1, weather: 1 }, 'no re-plan and no new weather request');
     assert.deepEqual(errors, [], 'no script errors');
   } finally { await context.close(); }
 });
