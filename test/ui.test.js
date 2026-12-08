@@ -1015,7 +1015,7 @@ test('ui: stops: every "Around" time can be searched; 12:30 pm, inside a fuel st
   } finally { await context.close(); }
 });
 
-test('ui: stops: the "Around" picker shows its whole time, weekday and zone label too, at phone and desktop width (#72)', async () => {
+test('ui: stops: the "Around" picker shows its whole time, weekday and zone label too, and the query field beside it its label on one line and a usable input, at phone and desktop width (#72, #76)', async () => {
   // Two days on the road across three zones: times like "Tue 12:30 pm CST".
   const wx = await weatherOver(slow, {}, { zoneOf: threeZones });
   // The select's width against what Chrome gives a width:auto copy of it, beside it, holding only that option: narrower and
@@ -1037,6 +1037,15 @@ test('ui: stops: the "Around" picker shows its whole time, weekday and zone labe
       const longest = widths.reduce((a, w) => (w.need > a.need ? w : a));
       assert.match(longest.text, /^[A-Z][a-z]{2} \d{1,2}:\d\d [ap]m [A-Z]{3}$/, `a weekday and a zone label: ${longest.text}`);
       for (const w of widths) assert.ok(w.has >= w.need - 0.5, `${phone ? 'phone' : 'desktop'}: "${w.text}" needs ${w.need}px, has ${w.has}px`);
+      // And the query field beside it stays usable (#76): its label on one line, and its input at least 200px wide, room for
+      // "e.g. tacos" and about 20 typed letters.
+      const query = await page.evaluate(() => {
+        const text = document.createRange();
+        text.selectNodeContents(document.querySelector('label[for="stopQuery"]'));
+        return { lines: new Set([...text.getClientRects()].map(r => Math.round(r.top))).size, width: document.getElementById('stopQuery').getBoundingClientRect().width };
+      });
+      assert.equal(query.lines, 1, `${phone ? 'phone' : 'desktop'}: "I'm in the mood for" on ${query.lines} lines`);
+      assert.ok(query.width >= 200, `${phone ? 'phone' : 'desktop'}: the query input is ${query.width}px wide`);
       assert.deepEqual(await page.locator('#addStop input, #addStop select, #addStop button').evaluateAll(es => es.filter(e => e.getBoundingClientRect().right > window.innerWidth).map(e => e.id)), [], 'nothing runs off the screen');
       assert.deepEqual(errors, [], 'no script errors');
     } finally { await context.close(); }

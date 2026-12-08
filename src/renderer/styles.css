@@ -103,6 +103,7 @@ body.print-qr .legstops p{margin:2px 0;color:#000}
 .addstop h2{margin:0 0 4px}
 .addstop>.help{font-size:13px;color:#536660;line-height:1.5;margin:0 0 14px}
 .stopfields{display:grid;grid-template-columns:minmax(0,1fr) minmax(130px,auto);gap:10px}
+@media(max-width:520px){.stopfields{grid-template-columns:1fr}} /* a phone: one field under the other, each the full width (#76) */
 .stopfields label{margin-bottom:6px}
 .stopfields input,.stopfields select{min-height:44px;padding:10px 12px}
 .stopfields select{padding:10px}
