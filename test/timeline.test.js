@@ -2,7 +2,7 @@
 // Weather timeline (plan 5.1): sample points, arrival times with stop time included, dark/light, place labels.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { buildTimeline, positionAt, placeLabel, atDeparture, isDark, formatTime, zoneAt, zoneLabel, zoneTag } = require('../src/core/timeline');
+const { buildTimeline, positionAt, stoppedAt, placeLabel, atDeparture, isDark, formatTime, zoneAt, zoneLabel, zoneTag } = require('../src/core/timeline');
 const { planFullTrip } = require('../src/core/trip');
 const { straightRoute } = require('./helpers');
 const { INPUT, fakeGoogle } = require('./fake-google');
@@ -58,6 +58,13 @@ test('timeline: arrival = departure + driving + time at earlier fuel stops', asy
   const detour = fakeTrip(400, [197, 197]), [s1, s2] = detour.stops;
   Object.assign(s2, { legSeconds: 600, arriveAfterSeconds: s2.arriveAfterSeconds + 600 }); detour.totalSeconds += 600;
   assert.deepEqual([s1.arriveAfterSeconds + 60, s1.arriveAfterSeconds + 15 * 60 + 300, s2.arriveAfterSeconds + 60].map(t => positionAt(detour, t)?.mile ?? null), [null, 197, null]);
+  assert.deepEqual([s1.arriveAfterSeconds + 60, s1.arriveAfterSeconds + 15 * 60 + 300, s2.arriveAfterSeconds + 60].map(t => stoppedAt(detour, t)?.stop ?? null), [0, null, 1]);
+  // Stopped (#71) is exactly when not driving between leaving and arriving: from just after arriving at a stop to leaving it.
+  assert.deepEqual([a.arriveAfterSeconds, a.arriveAfterSeconds + 1, leave, leave + 1].map(t => [!!positionAt(trip, t), stoppedAt(trip, t)?.stop ?? null]),
+    [[true, null], [false, 0], [false, 0], [true, null]]);
+  assert.deepEqual(stoppedAt(trip, leave), { mile: a.routeMile, lat: a.lat, lng: a.lng, stop: 0, leaves: leave });
+  for (let t = 60; t <= trip.totalSeconds; t += 60) assert.ok(!positionAt(trip, t) !== !stoppedAt(trip, t), `one of driving or stopped at ${t} s`);
+  assert.deepEqual([0, -60, trip.totalSeconds + 1].map(t => stoppedAt(trip, t)), [null, null, null], 'before leaving and after arriving: neither');
 
   const dep = Date.parse('2026-12-06T16:00:00Z');
   for (const d of [dep, new Date(dep)]) assert.deepEqual(atDeparture(tl, d).map(p => p.arrival), tl.map(p => dep + p.secondsFromStart * 1000));

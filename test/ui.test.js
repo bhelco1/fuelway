@@ -8,7 +8,7 @@ const { planFullTrip } = require('../src/core/trip');
 const { weatherFor, createForecastCache } = require('../src/core/weather');
 const { findStops } = require('../src/core/stops');
 const { formatTime } = require('../src/core/timeline');
-const { INPUT, fakeGoogle } = require('./fake-google');
+const { INPUT, CONSISTENT_MILES, fakeGoogle } = require('./fake-google');
 const { fakeWeather } = require('./fake-weather');
 const { jsonResponse } = require('./helpers');
 
@@ -110,10 +110,12 @@ const stopFixtures = () => (stopsBuilt = stopsBuilt || (async () => {
 })());
 
 // Opens the UI with a fake window.fuelway. `cfg` controls what the fake returns; calls are recorded in window.__calls.
-async function open(cfg, viewport = DESKTOP) {
+// `realStops` (trip, request) => findStops's result answers every stops search from Node, through the real core.
+async function open(cfg, viewport = DESKTOP, { realStops } = {}) {
   const context = await browser.newContext({ viewport, bypassCSP: true, ...(cfg.timezoneId && { timezoneId: cfg.timezoneId }) });
   await context.route('https://tile.googleapis.com/**', r => r.fulfill({ status: 204 })); // no real map traffic
   const page = await context.newPage();
+  if (realStops) await page.exposeFunction('__findStops', realStops);
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(c => {
@@ -144,6 +146,7 @@ async function open(cfg, viewport = DESKTOP) {
       },
       findStops: async (trip, request) => {
         window.__calls.stops.push(request);
+        if (window.__findStops) return { ok: true, result: await window.__findStops(trip, request) };
         const s = (c.stops || [])[stopsCount++] || (c.stops || []).at(-1);
         return !s || s.error ? { ok: false, error: s ? s.error : 'No stops in this test.' } : { ok: true, result: s.result };
       },
@@ -953,10 +956,92 @@ test('ui: stops: with the weather on, the "Around" times and the search follow t
 });
 
 // ---------- times and time zones (plan 5.7, issue #67: the airline-ticket rule) ----------
+
 // Los Angeles to New York shape on the fake route: a forecast zone by longitude, Pacific at the start, then Mountain, Central
 // and Eastern. Leaving Mon 6:00 am Pacific (the first candidate; the fake's clock is 4:20 am Pacific).
 const CHICAGO = 'America/Chicago', NEW_YORK = 'America/New_York';
 const threeZones = lng => (lng > -115 ? PACIFIC : lng > -118 ? ZONE : lng > -121 ? CHICAGO : NEW_YORK);
+
+test('ui: stops: every "Around" time can be searched; 12:30 pm, inside a fuel stop, is searched from that stop (#71), and a place beside it, added, is that fuel stop: one stop, in the window, counted as a fill-up', async () => {
+  // The fake's route as long as its legs (#32), so a filled stop's estimated time matches the search's. Leaving Mon 8:00 am
+  // Mountain, the first fuel stop (Gas 10) runs from 12:27 to 12:42 pm.
+  const dep = mountain(8, 0), at = mountain(12, 30);
+  const fake = more => fakeGoogle({ updateTime: '2026-12-01T00:00:00Z', routeMiles: CONSISTENT_MILES, ...more }).fetchImpl;
+  const trip = await planFullTrip({ ...INPUT, departure: new Date(dep).toISOString() }, { apiKey: 'k', fetchImpl: fake() });
+  const fuel = trip.stops[0], leave = fuel.arriveAfterSeconds + trip.stopMinutes * 60;
+  assert.ok(at > dep + fuel.arriveAfterSeconds * 1000 && at <= dep + leave * 1000, '12:30 pm is while stopped at the first fuel stop');
+  const realStops = (t, request) => findStops(t, request, { apiKey: 'k', fetchImpl: fake({ nearFuel: [fuel.lat, fuel.lng] }), sleep: async () => {} });
+  const found = await realStops(trip, { query: 'tacos', at, departure: dep, minutes: 45 });
+  const pump = found.results.find(r => r.id === 'nearfuel');
+  assert.equal(pump.note, 'one stop instead of two');
+  const withPump = await planFullTrip({ ...INPUT, departure: new Date(dep).toISOString(), extraStops: [record(pump)] }, { apiKey: 'k', fetchImpl: fake({ fillUpNear: [pump.lat, pump.lng] }) });
+  const x = withPump.stops.find(s => s.kind === 'stop'), row = dep + x.arriveAfterSeconds * 1000;
+  // The new plan: the food stop at the fuel stop's route mile fills up there and is the fuel stop; no fuel stop near it.
+  assert.deepEqual(withPump.stops.map(s => s.kind || 'fuel'), ['stop', 'fuel']);
+  assert.ok(Math.abs(x.routeMile - fuel.routeMile) < 0.5, `at the fuel stop: mile ${x.routeMile} vs ${fuel.routeMile}`);
+  assert.equal(x.fillUp.status, 'filled');
+  assert.ok(withPump.stops[1].routeMile - x.routeMile > 100, 'the next fuel stop is a tank later');
+  assert.ok(row >= found.window.from && row <= found.window.to, `the stop's row (${formatTime(row, MT)}) is in the window`);
+
+  const { page, context, errors } = await open({ features: STOPS_ON, timezoneId: MT, fixedNow: dep, results: [{ result: trip }, { result: withPump }] }, DESKTOP, { realStops });
+  try {
+    await planStops(page);
+    const options = await page.locator('#stopTime option').allTextContents();
+    assert.deepEqual(options, ['11:30 am', '12:30 pm', '1:30 pm', '6:30 pm']);
+    await page.fill('#stopQuery', 'tacos');
+    for (const [i, label] of options.entries()) {
+      await page.selectOption('#stopTime', { label });
+      await page.click('#stopFind');
+      await page.waitForFunction(n => window.__calls.stops.length === n && document.getElementById('stopMessage').textContent !== 'Looking along your route…', i + 1);
+      assert.equal(await page.locator('#stopMessage.offroad').count(), 0, `${label}: no off-road message`);
+      assert.doesNotMatch(await page.textContent('#stopMessage'), /not on the road/, label);
+    }
+    await page.selectOption('#stopTime', { label: '12:30 pm' });
+    await page.click('#stopFind'); await page.waitForSelector('#stopResults:not([hidden])');
+    assert.equal(await text(page, '#stopWhere'), 'Around 12:30 pm you\'ll be at Gas 10. Best matches for "tacos" on the road ahead of there:');
+    assert.equal(fuel.name, 'Gas 10');
+    const card = page.locator('.stopcard', { hasText: 'Pump-side Tacos' });
+    assert.equal(await card.locator('.stopcard-combo').textContent(), 'Within a mile of your Gas 10 fill-up: one stop instead of two.');
+    await card.locator('.stopadd').click();
+    await page.waitForFunction(() => window.__calls.plan.length === 2 && document.querySelector('.stopremove'));
+    const plans = await page.evaluate(() => window.__calls.plan);
+    assert.deepEqual(plans[1].extraStops, [record(pump)], 'the re-plan carries the place');
+    const shown = await planOnScreen(page);
+    assert.deepEqual(shown.nums, ['A', '+', '1', 'B'], 'the food stop, then the next fuel stop: no second stop at Gas 10');
+    assert.equal(await text(page, '#count'), '2', 'the fill-up and the later fuel stop (#60)');
+    assert.equal(await text(page, '#countNote'), 'including 1 at a food stop');
+    assert.equal(shown.status, 'Trip ready: 2 fuel stops (1 at Pump-side Tacos).');
+    assert.deepEqual(errors, [], 'no script errors');
+  } finally { await context.close(); }
+});
+
+test('ui: stops: the "Around" picker shows its whole time, weekday and zone label too, at phone and desktop width (#72)', async () => {
+  // Two days on the road across three zones: times like "Tue 12:30 pm CST".
+  const wx = await weatherOver(slow, {}, { zoneOf: threeZones });
+  // The select's width against what Chrome gives a width:auto copy of it, beside it, holding only that option: narrower and
+  // the text is cut off.
+  const fits = page => page.locator('#stopTime').evaluate(sel => [...sel.options].map(o => {
+    const copy = sel.cloneNode(false);
+    copy.removeAttribute('id'); copy.append(new Option(o.textContent)); copy.style.cssText = 'width:auto;position:absolute;visibility:hidden';
+    sel.after(copy);
+    const need = copy.getBoundingClientRect().width;
+    copy.remove();
+    return { text: o.textContent, need, has: sel.getBoundingClientRect().width };
+  }));
+  for (const [viewport, phone] of [[PHONE, true], [DESKTOP, false]]) {
+    const { page, context, errors } = await open({ phone, features: WEATHER_ON, timezoneId: ZONE, results: [{ result: slow }], weather: [{ result: wx }] }, viewport);
+    try {
+      await planWithWeather(page); await page.waitForSelector('#addStop:not([hidden])');
+      await page.waitForFunction(() => [...document.querySelectorAll('#stopTime option')].some(o => / [A-Z]{3}$/.test(o.textContent)));
+      const widths = await fits(page);
+      const longest = widths.reduce((a, w) => (w.need > a.need ? w : a));
+      assert.match(longest.text, /^[A-Z][a-z]{2} \d{1,2}:\d\d [ap]m [A-Z]{3}$/, `a weekday and a zone label: ${longest.text}`);
+      for (const w of widths) assert.ok(w.has >= w.need - 0.5, `${phone ? 'phone' : 'desktop'}: "${w.text}" needs ${w.need}px, has ${w.has}px`);
+      assert.deepEqual(await page.locator('#addStop input, #addStop select, #addStop button').evaluateAll(es => es.filter(e => e.getBoundingClientRect().right > window.innerWidth).map(e => e.id)), [], 'nothing runs off the screen');
+      assert.deepEqual(errors, [], 'no script errors');
+    } finally { await context.close(); }
+  }
+});
 
 test('ui: stops: times: a trip across three zones shows each time in its own place\'s clock, labelled where its zone differs from the start\'s; the "Around" times are the clock where you\'ll be, and one the clock skips at a zone line is left out', async () => {
   const wx = await weatherOver(sample, {}, { zoneOf: threeZones });
