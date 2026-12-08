@@ -156,6 +156,8 @@ Follow the mockups (section 1). Real `<button>`, `<label>`, `<select>` and `<inp
 - Changing the departure keeps the car where it is and updates its bubble.
 - With `weatherDrive` off the controls are absent and everything above still works.
 
+- **Leave on / At offers "Now" and every half hour** (Bobby, 2026-12-08, issue #79): "Now" first, then each half hour still ahead, over the same days. The weather's better-time offer ("Leave Wed noon instead") keeps its own candidate list (5.2).
+
 ### 5.6 Fill up at a food stop (Bobby, 2026-12-07)
 
 "If we are stopping for food, I am for sure going to fuel up there as well."
@@ -170,6 +172,8 @@ Follow the mockups (section 1). Real `<button>`, `<label>`, `<select>` and `<inp
 - With `stops` off, nothing changes.
 
 Acceptance: with `fillUp` on, the plan fills to full at the chosen station and later fuel stops follow from a full tank (an existing later fuel stop disappears when the tank now reaches); with it off, the plan is exactly C1's; no station within 1 mile falls back with the message; the stop's time is the longer of meal and fuel minutes; one extra station search per filled stop and none when off; removing the stop restores the previous plan exactly.
+
+- **A food stop fills up only at half a tank or less** (Bobby, 2026-12-08, issue #77): with fill-up on, a stop where the tank would arrive above half full gets no fill-up. Its row says "Tank still over half full, no fill-up needed" with a **Fill up anyway** button. A stop that replaces a fuel stop (the 15-mile grace) is always at or near the reserve, so it still fills.
 
 ### 5.7 Times and time zones (Bobby, 2026-12-08, issue #67)
 
@@ -269,3 +273,4 @@ Radar, precipitation tiles or any weather map layer beyond 5.5's balloons and ro
 - 2026-12-08: Bobby's phone test found the Add a stop box mixing time zones (#67: "Around" in Mountain, "Get there about" in Pacific, unlabelled). Decision: the airline-ticket rule (5.7), with zones from the weather forecast and the device's zone, stated on screen, when there is none. Play the drive stays tied to weather.
 - 2026-12-08: 5.7 built (#69). Zone labels are the short names, PST/MST/CST/EST (PDT and so on in summer), not PT/MT (Bobby).
 - 2026-12-08: Bobby found "Around" offering a time the search refused, because he'd be stopped at a fuel stop then (#71), and the picker cutting off the time on a phone (#72). Decision: search from the fuel stop you're at (5.4); the picker shows its whole text.
+- 2026-12-08: Bobby's LA to New York test found the query field squeezed by the #72 fix (#76), a 5.2-gallon fill-up 43 minutes in (#77), an unexplained added stop (#78, not seen again on re-test) and no way to leave now (#79). Decisions: "Now" plus every half hour (5.5); fill up at food stops only at half a tank or less (5.6). #71 confirmed on a real trip.
