@@ -11,8 +11,8 @@
 // from that arrival opens a bottom sheet (#stopSheet) listing each such stop, with Keep it here (settled: later changes move it
 // without asking), Remove it (one re-plan without them) and "Go back to <the departure before>". Every added stop's row says
 // "You added this", and a kept one "· kept for the place". None of this is sent to the planner (RECORD), so it plays no part
-// in the trip or the recent trips. Go back selects the old departure in weather.js's At picker (#wxTime) and announces the
-// change there, as the driver would; with weather off there is no picker, the departure never changes and nothing asks.
+// in the trip or the recent trips. Go back asks weather.js for the old departure with 'fuelway:set-departure' (detail:
+// { departure }); with weather off there is no picker, the departure never changes and nothing asks.
 // Self-contained like sendtophone.js: it listens to app.js's 'fuelway:planned' (the trip, plus event.view with the stop rows)
 // and 'fuelway:cleared', asks for re-plans with 'fuelway:replan' (detail: { extraStops, departure }) and hears of a failed
 // one from 'fuelway:replan-failed' (detail: { error }), and reads the
@@ -349,17 +349,11 @@
     if (!was) return;
     replan([...added.values()].filter(s => !was.ids.includes(s.id)), was.ids[0], 'remove');
   };
-  // Go back: the departure before, exactly (Now included), chosen in the At picker as the driver would; nothing else changes.
+  // Go back: the departure before, exactly (Now included), set by weather.js as its picker would; nothing else changes.
   function goBack(byHistory) {
     const was = closeSheet(byHistory);
     if (!was) return;
-    const select = $('wxTime');
-    if (select) {
-      const o = el('option', null, '');
-      o.value = String(was.back); o.hidden = true;
-      select.append(o); o.selected = true;
-      select.dispatchEvent(new Event('change'));
-    }
+    document.dispatchEvent(new CustomEvent('fuelway:set-departure', { detail: { departure: was.back } }));
     if (was.focus && was.focus.isConnected) was.focus.focus();
   }
   $('stopBack').onclick = () => goBack(false);

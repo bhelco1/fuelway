@@ -965,7 +965,7 @@ test('ui: stops: with the weather on, the "Around" times and the search follow t
   const wed9 = Date.parse('2026-12-09T16:00:00Z'); // a new day keeps the time of day
   for (const [viewport, phone] of [[DESKTOP, false], [PHONE, true]]) {
     // A device far from the trip, so only the forecast's zone can give Mountain times.
-    const { page, context, errors } = await open({ phone, features: WEATHER_ON, timezoneId: 'Asia/Tokyo', fixedNow: SIX, results: [{ result: sample }, { result: withStop }], weather: [{ result: wxStormy }, { result: wxWithStop }], stops: [{ result: stopsLunch }] }, viewport);
+    const { page, context, errors } = await open({ phone, features: WEATHER_ON, timezoneId: 'Asia/Tokyo', fixedNow: SIX, results: [{ result: sample }, { result: withStop }], weather: [{ result: wxStormy }, { result: wxWithStop }, { result: wxStormy }, { result: wxWithStop }], stops: [{ result: stopsLunch }] }, viewport);
     try {
       await planWithWeather(page); await page.waitForSelector('#addStop:not([hidden])');
       // The clock where you'll be (5.7). Leaving 6:00 am, the zone line is about 1:31 pm Mountain, 12:31 pm Pacific: 1:30 pm is
@@ -1027,6 +1027,24 @@ test('ui: stops: with the weather on, the "Around" times and the search follow t
       assert.equal(await page.isVisible('#stopSheet'), false, 'kept: not asked again');
       assert.equal(await page.isVisible('#stopResults'), false, 'results for another departure are gone');
       assert.deepEqual(await calls(page), { plan: 2, weather: 2 });
+      // The weather's "Leave … instead" is a leave-time change too (#78): removed, then added again leaving Mon 6:00 am (Now),
+      // the stop moves 3 hours when the button switches to 9:00 am, and the sheet asks; Escape brings back Now.
+      await page.locator('.stop .stopremove').click();
+      await page.waitForFunction(() => !document.querySelector('.stopremove') && window.__calls.weather.length === 3 && document.querySelector('#weather[data-state="ready"]'));
+      await page.selectOption('#wxDay', { label: 'Mon Dec 7' }); await page.selectOption('#wxTime', { label: 'Now' });
+      await page.waitForFunction(v => document.getElementById('wxTime').value === v, String(SIX));
+      await page.click('#stopFind'); await page.waitForSelector('#stopResults:not([hidden])');
+      await page.locator('.stopadd').first().click();
+      await page.waitForFunction(() => window.__calls.weather.length === 4 && document.querySelector('.stopremove') && document.querySelector('#weather[data-state="ready"]'));
+      assert.equal(await page.isVisible('#stopSheet'), false);
+      assert.equal(await text(page, '#wxSwitch'), 'Leave Mon 9:00 am instead');
+      await page.click('#wxSwitch');
+      await page.waitForSelector('#stopSheet[open]');
+      assert.deepEqual(await page.locator('.stopsheet-card').evaluateAll(cs => cs.map(c => c.innerText.split(/\n+/))), [['Popular Tacos · Town popular, ID', 'Now 12:25 pm, 3h 26m into the trip.', 'You picked it for around 12:30 pm.']]);
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(v => document.getElementById('wxTime').value === v && !document.querySelector('#stopSheet[open]'), String(SIX));
+      assert.equal(await page.locator('#wxTime option:checked').textContent(), 'Now', 'back to Now');
+      assert.deepEqual(await calls(page), { plan: 2, weather: 4 }, 'from the recent trips; Go back asks nothing');
       assert.deepEqual(errors, [], 'no script errors');
     } finally { await context.close(); }
   }
@@ -1280,12 +1298,20 @@ test('ui: stops: a leave-time change that moves an added stop more than 30 minut
       // Bobby's steps: leave Wed 3:00 pm, add a stop around Wed 6:30 pm, change Leave on to Mon.
       await leave('Wed Dec 9', '3:00 pm'); await at(WED('15:00'));
       await addFirstOr(0, 3); // the same trip as the first add's, from the recent trips
+      const pageHistory = () => page.evaluate(() => ({ length: history.length, state: history.state }));
+      const historyBefore = await pageHistory();
       await leave('Mon Dec 7'); await page.waitForSelector(sheet);
       assert.deepEqual(await cards(), [['Popular Tacos · Town popular, ID', 'Now Mon 6:55 pm, 3h 56m into the trip.', 'You picked it for around Wed 6:30 pm.']]);
+      assert.deepEqual(await page.evaluate(() => history.state), { fuelwaySheet: true }, 'the sheet has its own history entry, for the back gesture');
       // Keep it here: nothing planned or asked; the row says why it is there, and later changes move it without asking.
       const before = await asked();
       await page.click('#stopKeep');
       assert.equal(await page.isVisible('#stopSheet'), false);
+      // Closed by a button, the sheet's entry is taken away: the page is back on the entry it was on, so a back gesture leaves
+      // the page as it would have. (A browser keeps an entry it went back from as a forward entry, and the earlier sheets here
+      // left one: each new sheet replaces it, so history.length is as it was.)
+      await page.waitForFunction(s => JSON.stringify(history.state) === s, JSON.stringify(historyBefore.state));
+      assert.deepEqual(await pageHistory(), historyBefore, 'history as before the sheet opened');
       assert.deepEqual(await asked(), before, 'no re-plan, no weather or stops request');
       assert.equal(await rows.locator('.stopmine').textContent(), 'You added this · kept for the place');
       await leave(null, 'Now'); await at(PLANNED);

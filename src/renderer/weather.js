@@ -267,6 +267,9 @@
   };
   $('wxTime').onchange = e => { const o = e.target.selectedOptions[0]; if (o && 'now' in o.dataset) chooseNow(); else choose(Number(e.target.value)); };
   $('wxSwitch').onclick = () => { if (state && state.chosen.better) choose(state.chosen.better.departure); };
+  // Hook for Stops along the way (stops.js): 'fuelway:set-departure' (detail: { departure }, ms) sets that departure exactly as
+  // the picker would, so its "Go back" restores the one before (Now, at its kept instant, comes back as Now).
+  document.addEventListener('fuelway:set-departure', e => { const t = e.detail && e.detail.departure; if (Number.isFinite(t)) choose(t); });
 
   // ---------- stop rows: the arrival time first, a weather tag last ----------
   function markRows() {
