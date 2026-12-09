@@ -14,12 +14,16 @@
 // (a new plan, a clear, the switch off) it announces 'fuelway:weather-cleared'. A 'wx-faded' class on #map fades the
 // balloons (styled in the weather block of styles.css).
 // The departure picker (Leave on, At) is there once a trip is planned, whatever the weather: the departure sets the whole
-// trip's times, not only its weather (#65). Until a forecast is ready, or when there is none, the picker offers the same
-// departure times in this device's zone (the start's zone comes with its forecast) and the rows' times come from the trip.
+// trip's times, not only its weather (#65). It offers "Now" first, then every half hour still ahead to 6 pm on the fifth day,
+// where the weather's candidate departures (and so its forecast) end (#79). "Now" is the moment the trip was planned, or the
+// moment it was chosen again; it is the default, and a re-plan keeps it. Until a forecast is ready, or when there is none, the
+// times are in this device's zone (the start's zone comes with its forecast) and the rows' times come from the trip. With a
+// forecast, a departure that is not one of its candidates is scored by one more weatherFor call with that departure (the
+// forecasts are cached, so it asks Google nothing); the better-time button still offers only a candidate.
 // Hook for Stops along the way (stops.js): every draw, with a forecast or without, announces 'fuelway:departure' (detail:
 // { trip, departure, zone, zones, loading }; zone undefined: this device's; zones: each forecast point's { secondsFromStart,
 // mile, timeZone }, or null without a forecast; loading: a forecast may still come), and stops.js's re-plans carry that
-// departure back in trip.departure, which start() keeps when it is still a candidate.
+// departure back in trip.departure, which start() keeps.
 (() => {
   const api = window.fuelway;
   const $ = id => document.getElementById(id);
@@ -27,7 +31,9 @@
   const switchedOn = Promise.resolve().then(() => api.getFeatures()).then(f => !!f && f.weather === true, () => false);
 
   const PLAIN = 'Weather forecasts are not available for this trip right now.';
-  const SLOT_HOURS = [6, 9, 12, 15, 18], SLOT_DAYS = 5; // core weatherscore.js's candidate departures
+  // Without a forecast the half hours run to 6 pm on the fifth day, where core weatherscore.js's candidates end; with one,
+  // to its own last candidate.
+  const HALF = 1800000, DAYS = 5, LAST_HOUR = 18;
   const BALLOON_KINDS = ['start', 'fuel', 'stop', 'destination']; // 'stop': an extra stop (Stops along the way)
   const SUFFIX = { start: 'start', fuel: 'fuel', stop: 'stop', destination: 'arrive' };
   // Route colours and widths from the approved mockup (docs/mockup-weather-map.dc.html).
@@ -43,7 +49,9 @@
   };
 
   let run = 0;          // bumped by every plan and clear, so a late answer for an old trip is dropped
-  let state = null;     // the trip on screen: { trip, view, result, zone, chosen, group, balloons, added, plain, picked }
+  let state = null;     // the trip on screen: { trip, view, result, zone, chosen, group, balloons, added, plain, picked, asking }
+  let nowAt = null;     // the "Now" departure (ms): when the trip was planned, or when Now was chosen again; kept by a re-plan
+  const thisMinute = () => Math.floor(Date.now() / 60000) * 60000; // a departure is to the minute, as the clock shows it
 
   const el = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; };
   const fmt = (ms, timeZone, opts) => new Intl.DateTimeFormat('en-US', { timeZone, ...opts }).format(ms).replace(/\s+/g, ' ');
@@ -110,46 +118,69 @@
     document.dispatchEvent(new CustomEvent('fuelway:weather-cleared'));
   }
 
-  // The picker without a forecast: the candidate departures still ahead, in this device's zone, each with the trip's own
-  // times (the same anchors as core's timeline: each stop's arriveAfterSeconds, the trip's totalSeconds).
-  function plain(trip, view, kept) {
-    const now = Date.now(), today = new Date(now), stops = trip.stops || [];
-    const at = [0, ...stops.map(s => s.arriveAfterSeconds), trip.totalSeconds];
+  // ---------- the departures offered ----------
+  // "Now", then each half hour after it up to `end`, and the chosen departure if it is none of those (a re-plan keeps it).
+  function offered(end, keep) {
+    const list = [nowAt];
+    for (let t = Math.floor(nowAt / HALF) * HALF + HALF; t <= end; t += HALF) list.push(t);
+    if (Number.isFinite(keep) && !list.includes(keep)) list.push(keep);
+    return list.sort((a, b) => a - b);
+  }
+  // Without a forecast: 6 pm on the fifth day in this device's zone. With one: its last candidate.
+  const lastOffered = () => {
+    if (!state.plain) return state.result.candidates.at(-1).departure;
+    const d = new Date(nowAt);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate() + DAYS - 1, LAST_HOUR).getTime();
+  };
+  // The trip's own times for a departure, without a forecast (the same anchors as core's timeline: each stop's
+  // arriveAfterSeconds, the trip's totalSeconds).
+  function timesAt(trip, departure) {
+    const stops = trip.stops || [], at = [0, ...stops.map(s => s.arriveAfterSeconds), trip.totalSeconds];
     const kinds = ['start', ...stops.map(s => (s.kind === 'stop' ? 'stop' : 'fuel')), 'destination'];
-    const candidates = [];
-    for (let d = 0; d < SLOT_DAYS; d++) for (const h of SLOT_HOURS) {
-      const departure = new Date(today.getFullYear(), today.getMonth(), today.getDate() + d, h).getTime();
-      if (departure >= now) candidates.push({ departure, points: kinds.map((kind, i) => ({ kind, arrival: departure + at[i] * 1000 })) });
-    }
-    const chosen = candidates.find(c => c.departure === kept) || candidates[0];
-    state = { trip, view, result: { candidates }, zone: undefined, chosen, group: null, balloons: [], added: [], plain: true, picked: false };
+    return { departure, points: kinds.map((kind, i) => ({ kind, arrival: departure + at[i] * 1000 })) };
+  }
+  // A forecast result's scoring of a departure: one of its candidates, or the departure it was asked for; null if neither.
+  const scored = (result, departure) => result.candidates.find(c => c.departure === departure)
+    || (result.chosen && result.chosen.departure === departure ? result.chosen : null);
+  const usable = result => !!(result && result.status === 'ok' && result.candidates.length);
+  async function forecast(trip, departure) {
+    let res;
+    try { res = await api.weatherFor({ ...trip, departure: new Date(departure).toISOString() }); } catch (err) { res = { ok: false, error: err && err.message }; }
+    return res && res.ok ? res.result : null;
+  }
+
+  // The picker without a forecast, at the departure kept (else Now), in this device's zone.
+  function plain(trip, view, kept) {
+    state = { trip, view, result: null, zone: undefined, chosen: timesAt(trip, Number.isFinite(kept) ? kept : nowAt), group: null, balloons: [], added: [], plain: true, picked: false };
   }
 
   // keep: a re-plan (a stop added or removed) leaves the last trip's weather on screen until this one's is ready.
   async function start(trip, view, keep = false) {
     const mine = run;
     if (!(await switchedOn) || mine !== run) return;
-    // A trip re-planned with a departure (Stops along the way does this when a stop is added or removed) keeps it when it is
-    // still a candidate, so the driver's choice in the picker survives the re-plan.
-    const asked = trip.departure ? Date.parse(trip.departure) : NaN;
+    // A trip re-planned with a departure (Stops along the way does this when a stop is added or removed) keeps it, so the
+    // driver's choice in the picker survives the re-plan; a fresh trip leaves Now.
+    const asked = trip.departure ? Date.parse(trip.departure) : nowAt;
     if (!keep) { plain(trip, view, asked); draw('loading', 'Checking the weather along your route…'); }
-    let res;
-    try { res = await api.weatherFor(trip); } catch (err) { res = { ok: false, error: err && err.message }; }
+    let result = await forecast(trip, asked);
     if (mine !== run) return;
-    const result = res && res.ok ? res.result : null;
-    // A departure picked while the forecast loaded is kept when the forecast has it.
+    // A departure picked while the forecast loaded is kept: scored by asking again for it (from the cached forecasts).
     const kept = state && state.plain && state.picked ? state.chosen.departure : asked;
-    const ok = result && result.status === 'ok' && result.candidates.length;
+    if (usable(result) && !scored(result, kept)) {
+      const again = await forecast(trip, kept);
+      if (mine !== run) return;
+      if (usable(again)) result = again;
+    }
+    const chosen = usable(result) ? scored(result, kept) : null;
     // A kept forecast is swapped in one go. Only when there is nothing to swap in does the weather go (and Play the drive
     // with it, through 'fuelway:weather-cleared'); otherwise its next 'fuelway:weather' replaces the car in place.
-    if (keep && !ok) reset(); else if (state) undraw();
+    if (keep && !chosen) reset(); else if (state) undraw();
     if (result && result.status === 'off') { reset(); return; }
-    if (!ok) {
+    if (!chosen) {
       if (!state) plain(trip, view, kept);
       draw('failed', (result && result.message) || PLAIN);
       return;
     }
-    const chosen = result.candidates.find(c => c.departure === kept) || result.candidates.find(c => c.departure === result.defaultDeparture) || result.candidates[0];
     state = { trip, view, result, zone: result.candidates[0].points[0].timeZone, chosen, group: null, balloons: [], added: [] };
     draw();
   }
@@ -157,12 +188,17 @@
   // mode, message: how the box shows a trip without a forecast (loading or failed).
   function draw(mode, message) {
     const { result, chosen, zone } = state;
-    // Picker: the candidates' days, and the times on the chosen day.
+    // Picker: the days offered, and the times on the chosen day.
     const day = dayKey(chosen.departure, zone), days = new Map();
-    result.candidates.forEach(c => { const k = dayKey(c.departure, zone); if (!days.has(k)) days.set(k, []); days.get(k).push(c); });
-    $('wxDay').replaceChildren(...[...days].map(([k, cs]) => { const o = el('option', null, dayLabel(cs[0].departure, zone)); o.value = k; return o; }));
+    offered(lastOffered(), chosen.departure).forEach(t => { const k = dayKey(t, zone); if (!days.has(k)) days.set(k, []); days.get(k).push(t); });
+    $('wxDay').replaceChildren(...[...days].map(([k, ts]) => { const o = el('option', null, dayLabel(ts[0], zone)); o.value = k; return o; }));
     $('wxDay').value = day;
-    $('wxTime').replaceChildren(...days.get(day).map(c => { const o = el('option', null, slotLabel(c.departure, zone)); o.value = String(c.departure); return o; }));
+    $('wxTime').replaceChildren(...days.get(day).map(t => {
+      const o = el('option', null, t === nowAt ? 'Now' : slotLabel(t, zone));
+      o.value = String(t);
+      if (t === nowAt) o.dataset.now = '';
+      return o;
+    }));
     $('wxTime').value = String(chosen.departure);
     state.days = days;
     if (state.plain) {
@@ -196,22 +232,40 @@
   const stretch = s => (Math.round(s.fromMile) === Math.round(s.toMile) ? `at mile ${Math.round(s.fromMile)}` : `between mile ${Math.round(s.fromMile)} and ${Math.round(s.toMile)}`);
   const joinAnd = list => (list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0]);
 
-  // ---------- choosing a departure: on screen only, from the result already here ----------
+  // ---------- choosing a departure: on screen only, never a re-plan ----------
+  // A candidate, or a departure already scored, is drawn at once from the result here. Another (a half hour off the
+  // candidates, or Now) is scored by asking weatherFor for it: the forecasts are cached, so Google is asked nothing.
   function choose(departure) {
-    const pick = state && state.result.candidates.find(c => c.departure === departure);
-    if (!pick) return;
-    const wasOnSwitch = document.activeElement === $('wxSwitch');
-    state.chosen = pick; state.picked = true;
-    undraw(); draw(box.dataset.state, $('wxMessage').textContent);
-    if (wasOnSwitch && $('wxSwitch').hidden) $('wxTime').focus(); // the button went away; keep the keyboard nearby
+    if (!state) return;
+    const known = state.plain ? timesAt(state.trip, departure) : scored(state.result, departure);
+    if (known) { take(known); return; }
+    const mine = run, asking = state.asking = {};
+    forecast(state.trip, departure).then(result => {
+      if (mine !== run || !state || state.asking !== asking) return;
+      const pick = usable(result) && scored(result, departure);
+      // Nothing for it: the picker goes back to the departure on screen, and says so.
+      if (!pick) { state.asking = null; undraw(); draw(); $('wxMessage').textContent = 'Couldn\'t check the weather for that time. Try again.'; $('wxMessage').hidden = false; return; }
+      state.result = result;
+      take(pick);
+    });
+    function take(pick) {
+      const wasOnSwitch = document.activeElement === $('wxSwitch');
+      state.chosen = pick; state.picked = true; state.asking = null;
+      undraw(); draw(box.dataset.state, $('wxMessage').textContent);
+      if (wasOnSwitch && $('wxSwitch').hidden) $('wxTime').focus(); // the button went away; keep the keyboard nearby
+    }
   }
+  // Choosing Now again is leaving at this moment.
+  const chooseNow = () => { nowAt = thisMinute(); choose(nowAt); };
+  // A new day keeps the time of day, or takes the next one offered that day (Now's minutes are off the half hours).
   $('wxDay').onchange = e => {
     if (!state) return;
-    const list = state.days.get(e.target.value) || [], slot = slotLabel(state.chosen.departure, state.zone);
-    const pick = list.find(c => slotLabel(c.departure, state.zone) === slot) || list[0];
-    if (pick) choose(pick.departure);
+    const hm = t => fmt(t, state.zone, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    const list = state.days.get(e.target.value) || [], want = hm(state.chosen.departure);
+    const pick = list.find(t => hm(t) >= want) ?? list.at(-1);
+    if (pick === nowAt) chooseNow(); else if (pick != null) choose(pick);
   };
-  $('wxTime').onchange = e => choose(Number(e.target.value));
+  $('wxTime').onchange = e => { const o = e.target.selectedOptions[0]; if (o && 'now' in o.dataset) chooseNow(); else choose(Number(e.target.value)); };
   $('wxSwitch').onclick = () => { if (state && state.chosen.better) choose(state.chosen.better.departure); };
 
   // ---------- stop rows: the arrival time first, a weather tag last ----------
@@ -349,6 +403,6 @@
   document.addEventListener('fuelway:cleared', reset);
   document.addEventListener('fuelway:planned', e => {
     if (e.replan && state) { run++; holdRows(e.view || {}); start(e.detail, e.view || {}, true); return; }
-    reset(); start(e.detail, e.view || {});
+    reset(); nowAt = thisMinute(); start(e.detail, e.view || {});
   });
 })();

@@ -165,8 +165,10 @@ function sentence(dep, better, { timeZone, now }) {
     const moment = dep.level === 'unknown' ? `No forecast yet ${w.where}${at}.` : `${w.condition} ${w.where}${at}${w.dark ? ', after dark' : ''}.`;
     let next = 'No clear time in the next five days.';
     if (better) {
-      const hours = Math.round(Math.abs(better.offsetMs) / 3600000);
-      const when = hours < 24 ? `${hours} ${hours === 1 ? 'hour' : 'hours'} ${better.offsetMs < 0 ? 'earlier' : 'later'}`
+      // A departure off the candidates' hours (#79) can be minutes from one: "45 minutes", "2 hours 30 minutes".
+      const minutes = Math.round(Math.abs(better.offsetMs) / 60000), h = Math.floor(minutes / 60), m = minutes % 60;
+      const span = [h && `${h} ${h === 1 ? 'hour' : 'hours'}`, m && `${m} ${m === 1 ? 'minute' : 'minutes'}`].filter(Boolean).join(' ');
+      const when = h < 24 ? `${span} ${better.offsetMs < 0 ? 'earlier' : 'later'}`
         : dayTime(better.candidate.departure, timeZone).replace(' ', ' at ');
       next = dep.level === 'unknown' ? `Leaving ${when} is clear all the way.`
         : better.candidate.level === 'clear' ? `Leaving ${when} misses it.` : `Leaving ${when} avoids the worst of it.`;
@@ -219,8 +221,10 @@ function missingStretches(points, has = p => p.forecast) {
 
 // Everything the weather area needs for one trip. `now` (ms or Date) is injected. Every candidate carries its own
 // better departure, sentence and switch-button label, so the screen can show whichever the driver picks; the default
-// departure is the first candidate still ahead of `now`.
-function weatherWindow(points, { now }) {
+// departure is the first candidate still ahead of `now`. `departure` (ms), when given, is the one the driver chose (#79:
+// "Now" or any half hour, not only a candidate): `chosen` is it, scored the same way, its better departure still one of
+// the candidates.
+function weatherWindow(points, { now, departure }) {
   const nowMs = now instanceof Date ? now.getTime() : Number(now);
   const missing = missingStretches(points);
   const empty = { candidates: [], defaultDeparture: null, missing };
@@ -229,13 +233,16 @@ function weatherWindow(points, { now }) {
   if (reason) return { status: 'no-start-forecast', message: reason, ...empty };
   const timeZone = points[0].forecast.timeZone;
   const candidates = departures.map(d => scoreDeparture(points, d));
-  for (const c of candidates) {
+  const offer = c => {
     const better = betterDeparture(candidates, c);
     c.better = better && { departure: better.candidate.departure, level: better.candidate.level, offsetMs: better.offsetMs };
     c.sentence = sentence(c, better, { timeZone, now: nowMs });
     c.switchLabel = better ? switchLabel(better.candidate.departure, timeZone) : null;
-  }
-  return { status: 'ok', candidates, defaultDeparture: candidates.length ? candidates[0].departure : null, missing };
+    return c;
+  };
+  candidates.forEach(offer);
+  const asked = Number.isFinite(departure) ? candidates.find(c => c.departure === departure) || offer(scoreDeparture(points, departure)) : null;
+  return { status: 'ok', candidates, defaultDeparture: candidates.length ? candidates[0].departure : null, missing, ...(asked && { chosen: asked }) };
 }
 
 module.exports = { THRESHOLDS, NWS_ALERTS, SNOW_ICE, RAIN, scoreHour, scoreDeparture, betterDeparture, sentence, switchLabel, zonedTimeToUtc, candidateDepartures, weatherWindow, missingStretches };

@@ -18,13 +18,15 @@ const validDeparture = d => typeof d === 'string' && ISO_DATE_TIME.test(d) && Nu
 const MAX_EXTRA_STOPS = 20;
 const EXTRA_NUMBERS = ['lat', 'lng', 'minutes', 'driveMeters', 'driveSeconds', 'backMeters', 'backSeconds', 'detourMeters', 'detourSeconds'];
 const NOT_NEGATIVE = ['minutes', 'detourMeters', 'detourSeconds'];
+// fillUp (plan 5.6): true (the default) fills at half a tank or less (#77), false skips it, 'always' is "Fill up anyway".
+const FILL_UP = [true, false, 'always'];
 function checkExtraStops(list) {
   if (list == null) return [];
   if (!Array.isArray(list) || list.length > MAX_EXTRA_STOPS) throw new TypeError(`Extra stops must be a list of at most ${MAX_EXTRA_STOPS}.`);
   list.forEach((e, i) => {
     for (const k of EXTRA_NUMBERS) if (!Number.isFinite(e && e[k])) throw new TypeError(`Extra stop ${i + 1}: "${k}" must be a finite number.`);
     for (const k of NOT_NEGATIVE) if (e[k] < 0) throw new TypeError(`Extra stop ${i + 1}: "${k}" must not be negative.`);
-    if (e.fillUp !== undefined && typeof e.fillUp !== 'boolean') throw new TypeError(`Extra stop ${i + 1}: "fillUp" must be true or false.`);
+    if (e.fillUp !== undefined && !FILL_UP.includes(e.fillUp)) throw new TypeError(`Extra stop ${i + 1}: "fillUp" must be true, false or 'always'.`);
   });
   return list;
 }
@@ -49,7 +51,8 @@ async function planFullTrip(input, { apiKey, fetchImpl, progress = () => {}, sle
   const points = decode(r.encodedPolyline);
   const route = buildRoute(points, r.meters);
   const findStations = (pts, origin) => searchStations(client, pts, origin);
-  // Fill up at a food stop (plan 5.6): `fillUp` is on unless set to false; one station search per stop that fills up.
+  // Fill up at a food stop (plan 5.6): `fillUp` is on unless set to false; one station search per stop that may fill up (the
+  // planner then decides whether the tank is low enough, #77).
   // fillUpAt is the station picked, or null when none with a price lies near enough (the plan then fuels as if it were off).
   const planned = await Promise.all(extraStops.map(async e => {
     if (e.fillUp === false) return e;

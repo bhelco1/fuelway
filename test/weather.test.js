@@ -87,6 +87,15 @@ test('weather: call budget: ≤ 30 points, one chain per point, ≤ 6 at a time,
   assert.equal(fake.calls.urls.length, 125, 'a first plan costs what it did before #52');
   assert.ok(fake.calls.maxInFlight <= 6, `${fake.calls.maxInFlight} requests at once`);
 
+  // #79: the driver may leave "Now" or at any half hour up to the last candidate. Each is scored from the forecasts already
+  // fetched: changing the departure asks nothing, forecast or alert.
+  const pick = fakeWeather({ now: NOW });
+  for (const at of [NOW, Date.parse('2026-12-07T14:30:00Z'), LAST_DEPARTURE - 30 * MIN, LAST_DEPARTURE]) {
+    const chosen = (await run({ ...trip, departure: new Date(at).toISOString() }, pick, { cache })).chosen;
+    assert.deepEqual([chosen.departure, chosen.points.at(-1).arrival], [at, at + trip.totalSeconds * 1000], new Date(at).toISOString());
+  }
+  assert.deepEqual([pick.calls.urls.length, pick.calls.nws.length], [0, 0], 'no request for any departure offered');
+
   // #52: re-plans reuse every forecast that still reaches far enough; only places not fetched yet are asked for.
   const seen = [...chains];
   const replan = async (input, google = {}) => {

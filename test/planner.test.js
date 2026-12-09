@@ -213,11 +213,14 @@ test('planner: a stop with a fill-up fills to full there, later fuel stops follo
   assert.deepEqual(none.stops[0].fillUp, { status: 'none' });
   delete none.stops[0].fillUp;
   assert.deepEqual(none, off, 'no station found: the plan fuels as if the fill-up were off');
-  // Past the first tank's reach the fuel stop comes first, before the stop, and the stop still fills up.
+  // Past the first tank's reach the fuel stop comes first, before the stop. The tank then reaches the stop above half full,
+  // so it fills up there only when the driver asks for it anyway (#77).
   const late = await planTrip({ ...o, extraStops: [{ ...extra(330, { lngPerMile, detourMi: 2 }), fillUpAt: pump }] });
   assert.deepEqual(late.stops.map(s => s.id), ['st280', 'x330']);
   assert.ok(late.stops.every(s => s.arrivalFraction >= 0.25 - 1e-9) && late.arrivalFraction >= 0.25 - 1e-9);
-  assert.ok(Math.abs(late.stops[1].fillUp.gallons - late.stops[1].legMiles / 25) < 1e-9);
+  assert.deepEqual(late.stops[1].fillUp, { status: 'over-half' });
+  const lateAnyway = await planTrip({ ...o, extraStops: [{ ...extra(330, { lngPerMile, detourMi: 2 }), fillUp: 'always', fillUpAt: pump }] });
+  assert.ok(Math.abs(lateAnyway.stops[1].fillUp.gallons - lateAnyway.stops[1].legMiles / 25) < 1e-9);
   // Only a station past the stop is in reach (Google's road is shorter): the stop fills up on the way, and that leg's time
   // is estimated, since Google timed it from the start, not from the fill-up. Its 20-mile detour puts it more than 15 miles
   // of fuel past the reserve point, so it is not the fuel stop itself (#61).
@@ -272,4 +275,38 @@ test('planner: a food stop that fills up up to 15 miles past the reserve point r
   const empty = await thinAt(380);
   assert.deepEqual(ids(empty), ['st360', 'x380'], '12.5 miles past a 7.5-mile reserve would run dry');
   assert.ok(empty.stops.every(s => s.arrivalGallons >= 0));
+});
+
+// Bobby, #77 (plan 5.6): a food stop fills up only when the tank arrives at half or less (here 187.5 miles of fuel: 15 gal ×
+// 25 mpg ÷ 2), unless the driver asks for it anyway; one that is the fuel stop under the 15-mile grace (#61) always fills.
+test('planner: a food stop fills up only at half a tank or less; above half its fill-up says why and the plan is as without one; "always" fills anyway; a grace stop always fills', async () => {
+  const { route, lngPerMile } = straightRoute(400);
+  const stations = Array.from({ length: 39 }, (_, i) => stationAt(10 + i * 10, { lngPerMile }));
+  const o = { route, start, tankGal: 15, mpg: 25, reserve: 0.25, findStations: allStations(stations) };
+  const pump = mile => ({ station: { id: 'pump', name: 'Pump', address: '', lat: 40.005, lng: -111 + mile * lngPerMile }, distanceMiles: 0.1, price: 3.2 });
+  const at = (mile, more = {}, opts = o) => planTrip({ ...opts, extraStops: [{ ...extra(mile, { lngPerMile }), fillUpAt: pump(mile), ...more }] });
+  const status = p => p.stops.find(s => s.kind === 'stop').fillUp.status;
+
+  const early = await at(187); // arrives with 188 miles of fuel: just over half
+  assert.deepEqual(early.stops.map(s => [s.id, s.fillUp]), [['x187', { status: 'over-half' }], ['st280', undefined]], 'no fill-up, so the fuel stop stays');
+  const off = await planTrip({ ...o, extraStops: [extra(187, { lngPerMile })] });
+  delete early.stops[0].fillUp;
+  assert.deepEqual(early, off, 'above half: the plan is the plan without a fill-up, totals included');
+  assert.deepEqual([status(await at(187.5)), status(await at(188))], ['filled', 'filled'], 'exactly half and just under fill up');
+  assert.deepEqual((await at(188)).stops.map(s => s.id), ['x188'], 'and the rest of the trip runs on that tank');
+  const anyway = await at(100, { fillUp: 'always' });
+  assert.deepEqual([anyway.stops.map(s => s.id), status(anyway)], [['x100', 'st380'], 'filled'], 'Fill up anyway: full at 73%, so the fuel stop moves from mile 280 to 380');
+  const [x, st] = anyway.stops;
+  assert.ok(Math.abs(x.fillUp.gallons - 100 / 25) < 1e-9 && Math.abs(anyway.gallonsBought - x.fillUp.gallons - st.gallons) < 1e-9, 'its gallons count');
+  assert.equal(status(await at(100, { fillUp: true })), 'over-half', 'true is the default: half or less');
+
+  // A 60% reserve (225 miles) puts the reserve point above half. A stop 10 miles past it is the fuel stop (#61) and fills,
+  // though it arrives at 57%; one 10 miles short of it arrives above half and above the reserve, so it doesn't.
+  const high = { ...o, reserve: 0.6 };
+  const grace = await at(160, {}, high);
+  assert.deepEqual([grace.stops[0].id, status(grace)], ['x160', 'filled'], 'the grace stop fills');
+  assert.ok(grace.stops[0].arrivalFraction > 0.5 && grace.stops[0].arrivalFraction < 0.6, `arrives at ${grace.stops[0].arrivalFraction}`);
+  assert.ok(grace.stops.every(s => s.kind === 'stop' || s.mile > 160), 'no fuel stop before it');
+  const short = await at(140, {}, high);
+  assert.deepEqual(short.stops.map(s => [s.id, s.fillUp && s.fillUp.status]), [['x140', 'over-half'], ['st140', undefined], ['st280', undefined]]);
 });
