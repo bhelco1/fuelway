@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const path = require('path');
 const { planFullTrip } = require('../src/core/trip');
 const { weatherFor, createForecastCache } = require('../src/core/weather');
-const { findStops, WEIGHTS } = require('../src/core/stops');
+const { findStops } = require('../src/core/stops');
 const { formatTime } = require('../src/core/timeline');
 const { INPUT, CONSISTENT_MILES, fakeGoogle } = require('./fake-google');
 const { fakeWeather } = require('./fake-weather');
@@ -1003,23 +1003,28 @@ test('ui: stops: with the weather on, the "Around" times and the search follow t
         assert.deepEqual(await page.locator('.wxb .wxb-name').allTextContents(), ['Provo · start', 'Popular Tacos · stop', 'Gas 8 · fuel', 'Gas 8 · fuel', 'Gas 10 · fuel', 'Albany · arrive']);
         assert.equal(await page.locator('.wxb', { hasText: 'Popular Tacos · stop' }).locator('.wxb-time').textContent(), clock, 'its own balloon, at its time');
       }
-      // Found for 12:30 pm, it arrives 12:25 pm: no note. Leaving at 6:00 am (Now) it arrives 9:25 am, and its row says so (#78);
-      // the weather's "Leave Mon 9:00 am instead" takes it back, and the note goes.
-      assert.equal(await row.locator('.stopmoved').count(), 0, 'inside the half hour it was found for: no note');
+      // #78: leaving at 6:00 am (Now) moves it 3 hours: the sheet asks, its time on the clock where it is, as the row's; Escape
+      // goes back to 9:00 am.
+      assert.equal(await row.locator('.stopmine').textContent(), 'You added this');
       await page.selectOption('#wxTime', { label: 'Now' });
-      await page.waitForSelector('.stopmoved');
-      assert.equal(await row.locator('.stopmoved p').textContent(), 'Now 9:25 am. You picked it for around 12:30 pm.', 'one day: no weekdays');
+      await page.waitForSelector('#stopSheet[open]');
+      assert.equal(await text(page, '#stopSheetTitle'), 'Your lunch stop no longer fits its time');
+      assert.deepEqual(await page.locator('.stopsheet-card').evaluateAll(cs => cs.map(c => c.innerText.split(/\n+/))), [['Popular Tacos · Town popular, ID', 'Now 9:25 am, 3h 26m into the trip.', 'You picked it for around 12:30 pm.']], 'one day: no weekdays');
       assert.equal(await row.locator('.wxclock').textContent(), 'Mon 9:25 am', 'the same time as the row\'s');
-      await page.click('#wxSwitch');
-      await page.waitForFunction(v => document.getElementById('wxTime').value === v && !document.querySelector('.stopmoved'), String(NINE));
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(v => document.getElementById('wxTime').value === v && !document.querySelector('#stopSheet[open]'), String(NINE));
       // Another departure on screen: the times follow it (leaving Wed 3:00 pm, only Wed 6:30 pm is on the road), and the
-      // results found for 9:00 am go.
+      // results found for 9:00 am go. Kept when asked, the stop is not asked about again.
       await page.selectOption('#wxDay', { label: 'Wed Dec 9' });
       await page.waitForFunction(v => document.getElementById('wxTime').value === v, String(wed9));
+      await page.waitForSelector('#stopSheet[open]');
+      assert.deepEqual(await page.locator('.stopsheet-card').evaluateAll(cs => cs.map(c => c.innerText.split(/\n+/))), [['Popular Tacos · Town popular, ID', 'Now Wed 12:25 pm, 3h 26m into the trip.', 'You picked it for around Mon 12:30 pm.']], 'two days: weekdays');
+      await page.click('#stopKeep');
+      assert.equal(await row.locator('.stopmine').textContent(), 'You added this · kept for the place');
       await page.selectOption('#wxTime', { label: '3:00 pm' });
       await page.waitForFunction(() => document.getElementById('stopTime').options.length === 1);
       assert.deepEqual(await page.locator('#stopTime option').allTextContents(), ['Wed 6:30 pm']);
-      assert.equal(await row.locator('.stopmoved p').textContent(), 'Now Wed 6:25 pm. You picked it for around Mon 12:30 pm.', 'two days: weekdays');
+      assert.equal(await page.isVisible('#stopSheet'), false, 'kept: not asked again');
       assert.equal(await page.isVisible('#stopResults'), false, 'results for another departure are gone');
       assert.deepEqual(await calls(page), { plan: 2, weather: 2 });
       assert.deepEqual(errors, [], 'no script errors');
@@ -1166,6 +1171,7 @@ test('ui: stops: times: Bobby\'s case (#67), Mountain to Pacific: "Around", the 
   // The first place added, and its trip's forecast (#78).
   const withPacific = await planFullTrip({ ...INPUT, extraStops: [record(pacific.results[0])], departure: NINE_ISO }, { apiKey: 'k', fetchImpl: fakeGoogle().fetchImpl });
   const wxPacific = await weatherOver(withPacific, { weather: STORMY }, { twoZones: true });
+  const m = Math.round(withPacific.stops.find(s => s.kind === 'stop').arriveAfterSeconds / 60), withPacificInto = `${Math.floor(m / 60)}h ${m % 60}m`;
   const { page, context, errors } = await open({ phone: true, features: WEATHER_ON, timezoneId: ZONE, fixedNow: SIX, results: [{ result: sample }, { result: withPacific }], weather: [{ result: wxStormy }, { result: wxPacific }], stops: [{ result: pacific }] }, PHONE);
   try {
     await planWithWeather(page); await page.waitForSelector('#addStop:not([hidden])');
@@ -1183,94 +1189,113 @@ test('ui: stops: times: Bobby\'s case (#67), Mountain to Pacific: "Around", the 
     // label (#78).
     await page.locator('.stopadd').first().click();
     await page.waitForFunction(() => window.__calls.weather.length === 2 && document.querySelector('.stopremove') && document.querySelector('#weather[data-state="ready"]'));
-    assert.equal(await page.locator('.stopmoved').count(), 0, 'found for 6:30 pm PST and arriving then: no note');
+    assert.equal(await page.isVisible('#stopSheet'), false, 'not asked when added');
     await page.selectOption('#wxTime', { label: 'Now' });
-    await page.waitForSelector('.stopmoved');
+    await page.waitForSelector('#stopSheet[open]');
     const early = formatTime(SIX + withPacific.stops.find(s => s.kind === 'stop').arriveAfterSeconds * 1000, PACIFIC);
-    assert.equal(await text(page, '.stopmoved p'), `Now ${early} PST. You picked it for around 6:30 pm PST.`);
+    assert.equal(await text(page, '#stopSheetTitle'), 'Your dinner stop no longer fits its time');
+    assert.equal(await text(page, '.stopsheet-now'), `Now ${early} PST, ${withPacificInto} into the trip.`);
+    assert.equal(await text(page, '.stopsheet-was'), 'You picked it for around 6:30 pm PST.');
     assert.deepEqual(errors, [], 'no script errors');
   } finally { await context.close(); }
 });
 
-test('ui: stops: an added stop whose time moves with the departure is flagged (#78): its row says when it is now and when it was picked for, in the device\'s zone without a forecast; a move inside the half hour says nothing; Keep it here clears it with no re-plan and no request; it survives a re-plan; going back clears it; Remove re-plans without it; not printed', async () => {
+test('ui: stops: a leave-time change that moves an added stop more than 30 minutes asks once, in a bottom sheet (#78): not when added near its window\'s edge, not for 30 minutes; two stops in one sheet; Go back, Escape and the back gesture restore the departure; Remove them in one re-plan; Keep it here asks nothing of Google, says so in the row and is not asked again; phone and desktop', async () => {
   await stopFixtures();
-  // The window a stop was found in is its "Around" time ±30 minutes, as the search's (plan 5.4); stops.js keeps a copy.
-  assert.deepEqual([WEIGHTS.earlierMinutes, WEIGHTS.laterMinutes], [30, 30]);
-  // Bobby's steps, with no forecast (times in this phone's zone, Mountain): leave Wed 3:00 pm, add a stop around Wed 6:30 pm,
-  // then change Leave on to an earlier departure. Popular Tacos with its fill-up is 3h 55m 50s in; skipping the fill-up,
-  // 3h 25m 58s.
-  const PLANNED = mountain(10, 30), PLANNED_ISO = new Date(PLANNED).toISOString(), WED3_ISO = '2026-12-09T22:00:00.000Z';
-  const tacos = t => t.stops.find(s => s.kind === 'stop').arriveAfterSeconds;
-  assert.deepEqual([tacos(withFill), tacos(withSkip)].map(s => Math.round(s)), [14151, 12358]);
-  const { page, context, errors } = await open({ phone: true, features: WEATHER_ON, timezoneId: ZONE, fixedNow: PLANNED, results: [{ result: sample }, { result: { ...withFill, departure: WED3_ISO } }, { result: { ...withSkip, departure: PLANNED_ISO } }], weather: [{ result: wxTotal }], stops: [{ result: stopsLunch }] }, PHONE);
-  const row = page.locator('.stop', { has: page.locator('.stopremove') }), note = row.locator('.stopmoved');
-  const leave = async (day, time) => {
-    if (day) await page.selectOption('#wxDay', { label: day });
-    await page.selectOption('#wxTime', { label: time });
-  };
-  const noteSays = async want => {
-    await page.waitForFunction(w => { const n = document.querySelector('.stopmoved p'); return (n ? n.textContent : null) === w; }, want);
-    return want;
-  };
-  const asked = () => page.evaluate(() => ({ plan: window.__calls.plan.length, weather: window.__calls.weather.length, stops: window.__calls.stops.length }));
-  try {
-    await fill(page); await page.click('#submit');
-    await page.waitForSelector('#weather[data-state="failed"]'); await page.waitForSelector('#addStop:not([hidden])');
-    await leave('Wed Dec 9', '3:00 pm');
-    await page.waitForFunction(() => document.getElementById('stopTime').options.length === 1);
-    assert.deepEqual(await page.locator('#stopTime option').allTextContents(), ['Wed 6:30 pm']);
-    await page.fill('#stopQuery', 'dinner'); await page.click('#stopFind'); await page.waitForSelector('#stopResults:not([hidden])');
-    await page.locator('.stopadd').first().click();
-    await page.waitForFunction(() => window.__calls.plan.length === 2 && document.querySelector('.stopremove') && document.querySelector('#weather[data-state="failed"]'));
-    assert.equal(await row.locator('.wxclock').textContent(), 'Wed 6:55 pm', 'added for Wed 6:30 pm, it arrives inside the half hour');
-    assert.equal(await note.count(), 0, 'so nothing is said');
-    // A move inside the half hour says nothing: leaving 2:30 pm it arrives 6:25 pm.
-    await leave(null, '2:30 pm');
-    await page.waitForFunction(() => document.querySelector('.stop .wxclock').textContent === 'Wed 2:30 pm');
-    assert.equal(await row.locator('.wxclock').textContent(), 'Wed 6:25 pm');
-    assert.equal(await note.count(), 0, 'a small move: no note');
-    // Out of it: leaving 3:30 pm it arrives 7:25 pm, 55 minutes after.
-    await leave(null, '3:30 pm');
-    assert.equal(await noteSays('Now Wed 7:25 pm. You picked it for around Wed 6:30 pm.'), await note.locator('p').textContent());
-    assert.deepEqual(await note.locator('button').allTextContents(), ['Keep it here', 'Remove']);
-    assert.deepEqual(await note.locator('button').evaluateAll(bs => bs.map(b => b.getAttribute('aria-label'))), ['Keep Popular Tacos here', 'Remove Popular Tacos']);
-    assert.equal(await row.locator('h3').textContent(), 'Popular Tacos', 'the stop stays on the trip');
-    // Going back to the departure it was found for clears it.
-    await leave(null, '3:00 pm');
-    await page.waitForFunction(() => document.querySelector('.stop .wxclock').textContent === 'Wed 3:00 pm');
-    assert.equal(await note.count(), 0, 'back at Wed 3:00 pm: no note');
-    // Bobby's case: Leave on back to Mon, Now.
-    await leave('Mon Dec 7', 'Now');
-    assert.equal(await noteSays('Now Mon 2:25 pm. You picked it for around Wed 6:30 pm.'), await note.locator('p').textContent());
-    const box = await note.boundingBox();
-    assert.ok(box.x >= 0 && box.x + box.width <= PHONE.width, 'the note fits a phone');
-    assert.equal(await note.evaluate(n => n.scrollWidth <= n.clientWidth), true, 'nothing in it overflows');
-    // Not on the printed sheet: it is a question for the screen, and the row's time is already the stop's time.
-    await page.emulateMedia({ media: 'print' });
-    assert.equal(await note.isVisible(), false, 'not printed');
-    await page.emulateMedia({ media: 'screen' });
-    // A re-plan (Skip the fill-up) keeps the time it was found for: the note stays, with the new trip's arrival.
-    await row.locator('.stopfill').click();
-    await page.waitForFunction(() => window.__calls.plan.length === 3 && document.querySelector('.stopfill') && document.querySelector('.stopfill').textContent === 'Fill up here');
-    assert.equal(await noteSays('Now Mon 1:55 pm. You picked it for around Wed 6:30 pm.'), await note.locator('p').textContent());
-    // Keep it here: the time it was found for becomes its arrival and the note goes, with no re-plan and nothing asked.
-    const before = await asked();
-    await note.locator('.stopkeep').click();
-    await page.waitForFunction(() => !document.querySelector('.stopmoved'));
-    assert.deepEqual(await asked(), before, 'no re-plan, no weather or stops request');
-    assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Fill up here', 'the keyboard stays on the stop\'s row');
-    assert.equal(await row.locator('h3').textContent(), 'Popular Tacos');
-    // It now belongs to Mon 1:55 pm: Wed 3:00 pm, where it was found, moves it away from that.
-    await leave('Wed Dec 9', '3:00 pm');
-    assert.equal(await noteSays('Now Wed 6:25 pm. You picked it for around Mon 1:55 pm.'), await note.locator('p').textContent());
-    // Remove re-plans without it: the trip from before it, from the recent trips.
-    await note.locator('.stopdrop').click();
-    await page.waitForFunction(() => !document.querySelector('.stopremove'));
-    assert.equal(await page.locator('.stopmoved').count(), 0);
-    assert.equal(await page.locator('.stop').count(), sample.stops.length + 2, 'the trip without the stop');
-    assert.equal((await asked()).plan, 3, 'from the recent trips, with no planTrip call');
-    assert.deepEqual(errors, [], 'no script errors');
-  } finally { await context.close(); }
+  // Without a forecast, times are in the device's zone, Mountain. Popular Tacos with its fill-up is 3h 55m 51s in (withFill);
+  // with Edge BBQ added it is 3h 25m 58s in and Edge BBQ 4h 58m 33s (withTwo).
+  const PLANNED = mountain(10, 30), WED = h => Date.parse(`2026-12-09T${h}:00-07:00`), iso = t => new Date(t).toISOString();
+  const into = (t, id) => t.stops.find(s => s.kind === 'stop' && s.id === id).arriveAfterSeconds;
+  assert.deepEqual([into(withFill, 'popular'), into(withTwo, 'popular'), into(withTwo, 'edge')].map(Math.round), [14151, 12358, 17913]);
+  for (const [viewport, phone] of [[PHONE, true], [DESKTOP, false]]) {
+    const results = [sample, { ...withFill, departure: iso(WED('15:30')) }, { ...withTwo, departure: iso(WED('16:00')) }];
+    const { page, context, errors } = await open({ phone, features: WEATHER_ON, timezoneId: ZONE, fixedNow: PLANNED, results: results.map(result => ({ result })), weather: [{ result: wxTotal }], stops: [{ result: stopsLunch }] }, viewport);
+    const sheet = '#stopSheet[open]', rows = page.locator('.stop', { has: page.locator('.stopremove') });
+    const asked = () => page.evaluate(() => ({ plan: window.__calls.plan.length, weather: window.__calls.weather.length, stops: window.__calls.stops.length }));
+    const leave = async (day, time) => {
+      if (day) await page.selectOption('#wxDay', { label: day });
+      if (time) await page.selectOption('#wxTime', { label: time });
+    };
+    const at = async t => { await page.waitForFunction(v => document.getElementById('wxTime').value === v, String(t)); };
+    const cards = () => page.locator('.stopsheet-card').evaluateAll(cs => cs.map(c => c.innerText.split(/\n+/)));
+    const addFirstOr = async (n, plans) => {
+      await page.fill('#stopQuery', 'dinner'); await page.click('#stopFind'); await page.waitForSelector('#stopResults:not([hidden])');
+      await page.locator('.stopadd').nth(n).click();
+      await page.waitForFunction(k => window.__calls.plan.length === k && document.querySelector('.stopremove') && document.querySelector('#weather[data-state="failed"]'), plans);
+    };
+    try {
+      await fill(page); await page.click('#submit');
+      await page.waitForSelector('#weather[data-state="failed"]'); await page.waitForSelector('#addStop:not([hidden])');
+      await leave('Wed Dec 9', '3:30 pm'); await at(WED('15:30'));
+      // Added around Wed 6:30 pm, it lands at 7:25 pm, 55 minutes past that: it is not asked about (the time it had when added counts).
+      await addFirstOr(0, 2);
+      assert.equal(await rows.locator('.wxclock').textContent(), 'Wed 7:25 pm');
+      assert.equal(await rows.locator('.stopmine').textContent(), 'You added this');
+      assert.equal(await page.isVisible('#stopSheet'), false, 'not asked when added');
+      // 30 minutes later is not asked about.
+      await leave(null, '4:00 pm'); await at(WED('16:00'));
+      assert.equal(await rows.locator('.wxclock').textContent(), 'Wed 7:55 pm');
+      assert.equal(await page.isVisible('#stopSheet'), false, '30 minutes: not asked');
+      // An hour later is: one stop, its card, the three buttons; the keyboard is in the sheet.
+      await page.focus('#wxTime'); await leave(null, '4:30 pm');
+      await page.waitForSelector(sheet);
+      assert.equal(await text(page, '#stopSheetTitle'), 'Your dinner stop no longer fits its time');
+      assert.deepEqual(await cards(), [['Popular Tacos · Town popular, ID', 'Now Wed 8:25 pm, 3h 56m into the trip.', 'You picked it for around Wed 6:30 pm.']]);
+      assert.deepEqual(await page.locator('.stopsheet-buttons button').allTextContents(), ['Keep it here', 'Remove it', 'Go back to Wed 4:00 pm']);
+      assert.equal(await page.evaluate(() => document.getElementById('stopSheet').contains(document.activeElement)), true, 'focus moves into the sheet');
+      const box = await page.locator('#stopSheet').boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= viewport.width + 0.5 && Math.abs(box.y + box.height - viewport.height) <= 1, `a sheet at the bottom of the screen: ${JSON.stringify(box)}`);
+      // Escape is Go back: the departure before, exactly, and the keyboard back where it was.
+      await page.keyboard.press('Escape');
+      await at(WED('16:00'));
+      assert.equal(await page.isVisible('#stopSheet'), false);
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'wxTime', 'focus returns');
+      assert.equal(await rows.locator('.wxclock').textContent(), 'Wed 7:55 pm');
+      // A second stop; leaving Mon moves both: one sheet lists both.
+      await addFirstOr(2, 3);
+      assert.deepEqual(await rows.locator('.stopmine').allTextContents(), ['You added this', 'You added this']);
+      await leave('Mon Dec 7'); await page.waitForSelector(sheet);
+      assert.equal(await text(page, '#stopSheetTitle'), '2 of your stops no longer fit their times');
+      assert.deepEqual(await cards(), [
+        ['Popular Tacos · Town popular, ID', 'Now Mon 7:25 pm, 3h 26m into the trip.', 'You picked it for around Wed 6:30 pm.'],
+        ['Edge BBQ · Town edge, ID', 'Now Mon 8:58 pm, 4h 59m into the trip.', 'You picked it for around Wed 6:30 pm.']]);
+      assert.deepEqual(await page.locator('.stopsheet-buttons button').allTextContents(), ['Keep them here', 'Remove them', 'Go back to Wed 4:00 pm']);
+      await page.click('#stopBack');
+      await at(WED('16:00'));
+      assert.equal(await page.isVisible('#stopSheet'), false, 'Go back');
+      assert.equal(await page.inputValue('#wxDay'), '2026-12-09');
+      // The back gesture is Go back too.
+      await leave('Mon Dec 7'); await page.waitForSelector(sheet);
+      await page.goBack();
+      await at(WED('16:00'));
+      assert.equal(await page.isVisible('#stopSheet'), false, 'back gesture');
+      // Remove them: one re-plan without both, here the trip from before them, from the recent trips.
+      await leave('Mon Dec 7'); await page.waitForSelector(sheet);
+      await page.click('#stopDrop');
+      await page.waitForFunction(() => !document.querySelector('.stopremove'));
+      assert.equal(await page.isVisible('#stopSheet'), false);
+      assert.equal(await page.locator('.stop').count(), sample.stops.length + 2, 'the trip without them');
+      assert.equal((await asked()).plan, 3, 'one re-plan, from the recent trips');
+      assert.equal(Number(await page.inputValue('#wxTime')), mountain(16, 0), 'the new departure stays');
+      // Bobby's steps: leave Wed 3:00 pm, add a stop around Wed 6:30 pm, change Leave on to Mon.
+      await leave('Wed Dec 9', '3:00 pm'); await at(WED('15:00'));
+      await addFirstOr(0, 3); // the same trip as the first add's, from the recent trips
+      await leave('Mon Dec 7'); await page.waitForSelector(sheet);
+      assert.deepEqual(await cards(), [['Popular Tacos · Town popular, ID', 'Now Mon 6:55 pm, 3h 56m into the trip.', 'You picked it for around Wed 6:30 pm.']]);
+      // Keep it here: nothing planned or asked; the row says why it is there, and later changes move it without asking.
+      const before = await asked();
+      await page.click('#stopKeep');
+      assert.equal(await page.isVisible('#stopSheet'), false);
+      assert.deepEqual(await asked(), before, 'no re-plan, no weather or stops request');
+      assert.equal(await rows.locator('.stopmine').textContent(), 'You added this · kept for the place');
+      await leave(null, 'Now'); await at(PLANNED);
+      await leave('Wed Dec 9'); await leave(null, '3:00 pm'); await at(WED('15:00'));
+      await leave('Fri Dec 11');
+      assert.equal(await page.isVisible('#stopSheet'), false, 'kept: not asked again');
+      assert.deepEqual(await asked(), before, 'still nothing asked');
+      assert.deepEqual(errors, [], 'no script errors');
+    } finally { await context.close(); }
+  }
 });
 
 // ---------- play the drive (row B5b) ----------
