@@ -5,6 +5,14 @@
 // "Remove" button that re-plans without it. Each stop is a fill-up unless the driver skips it (plan 5.6): the row's
 // "Skip the fill-up" re-plans with the stop's fillUp false, and "Fill up here" re-plans without it, back to the default. A stop
 // the tank reaches above half full gets no fill-up (#77); its "Fill up anyway" re-plans with fillUp 'always'.
+// A stop added for one departure, when the leave time changes, is asked about once (#78, plan 5.4). A departure change doesn't
+// re-plan, so the stop keeps its place and its time moves with the departure. Each added stop remembers its arrival just after
+// it was added and the "Around" time it was picked for; a departure change that moves an unsettled stop more than 30 minutes
+// from that arrival opens a bottom sheet (#stopSheet) listing each such stop, with Keep it here (settled: later changes move it
+// without asking), Remove it (one re-plan without them) and "Go back to <the departure before>". Every added stop's row says
+// "You added this", and a kept one "· kept for the place". None of this is sent to the planner (RECORD), so it plays no part
+// in the trip or the recent trips. Go back asks weather.js for the old departure with 'fuelway:set-departure' (detail:
+// { departure }); with weather off there is no picker, the departure never changes and nothing asks.
 // Self-contained like sendtophone.js: it listens to app.js's 'fuelway:planned' (the trip, plus event.view with the stop rows)
 // and 'fuelway:cleared', asks for re-plans with 'fuelway:replan' (detail: { extraStops, departure }) and hears of a failed
 // one from 'fuelway:replan-failed' (detail: { error }), and reads the
@@ -14,7 +22,8 @@
 // (the nearest point in trip time), and a place's arrival is its own local time; each is labelled with its zone when that
 // differs from the start's. Without a forecast, times are in this device's zone and the box says so once.
 // A stop re-plan carries that departure, so the weather picker keeps the driver's choice (weather.js honours trip.departure).
-// It draws only in #addStop and the Remove and fill-up buttons it adds to extra-stop rows, so removing the feature removes all of it.
+// It draws only in #addStop (the sheet included) and the line and the Remove and fill-up buttons it adds to extra-stop rows, so removing
+// the feature removes all of it.
 // With the stops switch off nothing is asked for and #addStop stays hidden.
 (() => {
   const api = window.fuelway;
@@ -28,6 +37,7 @@
   const MINUTES = 45;                                      // stop length (C2: the mockup's row)
   const MAX_STOPS = 20;                                    // the planner's limit (C1)
   const NO_ZONES = `Times are in this ${api.platform === 'phone' ? 'phone' : 'computer'}'s time zone; weather isn't available to work out local times.`;
+  const MOVED = 30 * 60000;                                // a leave-time change that moves a stop more than this asks about it (#78)
   const RECORD = ['id', 'name', 'address', 'lat', 'lng', 'minutes', 'driveMeters', 'driveSeconds', 'backMeters', 'backSeconds', 'detourMeters', 'detourSeconds'];
 
   let trip = null, view = null;
@@ -35,8 +45,11 @@
   let chosen = null, zone;       // weather.js's chosen departure (ms) and the start's IANA zone (undefined: this device's)
   let zones = null, loading = false; // the forecast's points' { secondsFromStart, mile, timeZone } (null: none); still loading
   let announced = null;          // weather.js's latest 'fuelway:departure', which can come before its trip is set here
-  let added = new Map();         // id -> extra-stop record (plan 5.3), in the order added; fillUp: false once skipped, 'always' after Fill up anyway
-  let answer = null;             // the results on screen: { results, departure }
+  let added = new Map();         // id -> extra-stop record (plan 5.3), in the order added; fillUp: false once skipped, 'always' after Fill up anyway;
+                                 // renderer only (#78): foundFor { at, zone }, the "Around" time it was picked for; addedAt, its arrival (ms)
+                                 // just after it was added; kept, true once Keep it here settled it
+  let answer = null;             // the results on screen: { results, departure, foundFor }
+  let asking = null;             // the open sheet (#78): { ids, back (the departure before, ms), focus (the element to return to) }
   let pending = null;            // a re-plan this file asked for: { list, focus, mode }
   let searches = 0;              // bumped by each press and each reset, so only the latest answer is drawn
   let plans = 0;                 // bumped by each plan and each reset, so a late switch check can't revive an old trip
@@ -128,6 +141,7 @@
     searches++; plans++;
     trip = null; view = null; plannedAt = null; chosen = null; zone = undefined; zones = null; loading = false;
     added = new Map(); pending = null;
+    closeSheet();
     clearResults(); say('');
     box.hidden = true;
   }
@@ -163,7 +177,7 @@
     if (r.status === 'none') { say(nothing(r, at)); return; }
     if (r.status !== 'ok') { say(r.message, r.status === 'off-road'); return; }
     say('');
-    answer = { results: r.results, departure: dep };
+    answer = { results: r.results, departure: dep, foundFor: { at, zone: here(at) } };
     $('stopWhere').textContent = `Around ${label} you'll be ${where(r.position.near)}. Best matches for "${r.query}" on the road ahead of there:`;
     $('stopFoot').textContent = `Places you'd reach between ${span(r.window, at)}, ranked by rating, reviews and added drive time.`;
     drawCards();
@@ -227,7 +241,7 @@
   }
   function add(p) {
     if (added.size >= MAX_STOPS) { say(`A trip can have at most ${MAX_STOPS} added stops.`); return; }
-    replan([...added.values(), p], p.id, 'add');
+    replan([...added.values(), { ...p, foundFor: answer && answer.foundFor, addedAt: null }], p.id, 'add');
   }
   function remove(id) { replan([...added.values()].filter(s => s.id !== id), id, 'remove'); }
   // The stop's fill-up in the trip on screen: 'filled', 'none', 'over-half' (#77), or null.
@@ -260,6 +274,92 @@
       row.el.append(actions);
     }
   }
+  // ---------- an added stop whose time moved (#78) ----------
+  const arrival = id => { const x = trip && trip.stops.find(s => s.kind === 'stop' && s.id === id); return x ? departure() + x.arriveAfterSeconds * 1000 : null; };
+  const into = id => trip.stops.find(s => s.kind === 'stop' && s.id === id).arriveAfterSeconds;
+  const dur = sec => { const m = Math.round(sec / 60), h = Math.floor(m / 60), r = m % 60; return h ? (r ? `${h}h ${r}m` : `${h}h`) : `${m}m`; }; // as app.js's
+  const dayOf = (ms, z) => { const p = parts(ms, z); return `${p.year}-${p.month}-${p.day}`; };
+  // "Town, ST" from a US address ("1 Main St, Barstow, CA 92311, USA"); else nothing, and the card shows the name alone.
+  const town = address => { const p = String(address || '').split(', '); const st = p.length >= 3 && /^([A-Z]{2}) \d/.exec(p.at(-2)); return st ? `${p.at(-3)}, ${st[1]}` : ''; };
+  // The meal the "Around" time was for, on the clock it was read on: "Your dinner stop".
+  const meal = ({ at, zone: z }) => { const h = +parts(at, z).hour; return h >= 5 && h < 11 ? 'breakfast' : h >= 11 && h < 16 ? 'lunch' : h >= 16 && h < 22 ? 'dinner' : null; };
+
+  // Every added stop's row says so, and a kept one why it is still there.
+  function markMine() {
+    for (const row of (view && view.rows) || []) {
+      if (row.kind !== 'stop' || !row.el) continue;
+      const line = row.el.querySelector(':scope > .stopmine') || row.el.insertBefore(el('p', 'stopmine'), row.el.querySelector(':scope > .stopactions'));
+      line.textContent = added.has(row.id) && added.get(row.id).kept ? 'You added this · kept for the place' : 'You added this';
+    }
+  }
+
+  // After a leave-time change from `back`: the unsettled stops it moved more than 30 minutes from where they were added.
+  function askIfMoved(back) {
+    if (asking || pending || !trip) return;
+    const ids = [...added.values()].filter(s => !s.kept && s.addedAt != null && arrival(s.id) != null && Math.abs(arrival(s.id) - s.addedAt) > MOVED).map(s => s.id);
+    if (ids.length) openSheet(ids, back);
+  }
+  // Times as everywhere else (plan 5.7): each on its own clock, labelled when its zone differs from the start's, with the
+  // weekday when the trip spans days or the two fall on different days.
+  function card(s) {
+    const at = arrival(s.id), z = here(at), was = s.foundFor;
+    const days = many || (was && dayOf(at, z) !== dayOf(was.at, was.zone));
+    const when = (ms, tz) => `${days ? `${parts(ms, tz).weekday} ` : ''}${clock(ms, tz)}${tag(ms, tz)}`;
+    const c = el('div', 'stopsheet-card'), place = town(s.address);
+    const now = el('p', 'stopsheet-now', 'Now '), b = el('strong', null, when(at, z));
+    now.append(b, `, ${dur(into(s.id))} into the trip.`);
+    c.append(el('h3', null, place ? `${s.name} · ${place}` : s.name), now);
+    if (was) c.append(el('p', 'stopsheet-was', `You picked it for around ${when(was.at, was.zone)}.`));
+    return c;
+  }
+  function openSheet(ids, back) {
+    const sheet = $('stopSheet'), stops = ids.map(id => added.get(id)), one = ids.length === 1;
+    const m = one && stops[0].foundFor && meal(stops[0].foundFor);
+    $('stopSheetTitle').textContent = one ? `Your ${m ? `${m} stop` : 'stop'} no longer fits its time` : `${ids.length} of your stops no longer fit their times`;
+    $('stopSheetCards').replaceChildren(...stops.map(card));
+    $('stopKeep').textContent = one ? 'Keep it here' : 'Keep them here';
+    $('stopDrop').textContent = one ? 'Remove it' : 'Remove them';
+    $('stopBack').textContent = `Go back to ${parts(back, zone).weekday} ${clock(back, zone)}`;
+    asking = { ids, back, focus: document.activeElement };
+    sheet.showModal();
+    $('stopSheetTitle').focus();
+    // The back gesture is Go back: an entry in the history for it to take away.
+    history.pushState({ fuelwaySheet: true }, '');
+  }
+  // Closes the sheet; the keyboard goes back where it was, unless `focus` says where.
+  function closeSheet(byHistory = false) {
+    const was = asking;
+    asking = null;
+    if (!was) return;
+    if ($('stopSheet').open) $('stopSheet').close();
+    if (!byHistory && history.state && history.state.fuelwaySheet) history.back();
+    return was;
+  }
+  // Keep: settled where they are now; nothing is planned or asked.
+  $('stopKeep').onclick = () => {
+    const was = closeSheet();
+    if (!was) return;
+    for (const id of was.ids) if (added.has(id)) added.set(id, { ...added.get(id), kept: true });
+    markMine();
+    if (was.focus && was.focus.isConnected) was.focus.focus();
+  };
+  // Remove: one re-plan without them, as the row's Remove does.
+  $('stopDrop').onclick = () => {
+    const was = closeSheet();
+    if (!was) return;
+    replan([...added.values()].filter(s => !was.ids.includes(s.id)), was.ids[0], 'remove');
+  };
+  // Go back: the departure before, exactly (Now included), set by weather.js as its picker would; nothing else changes.
+  function goBack(byHistory) {
+    const was = closeSheet(byHistory);
+    if (!was) return;
+    document.dispatchEvent(new CustomEvent('fuelway:set-departure', { detail: { departure: was.back } }));
+    if (was.focus && was.focus.isConnected) was.focus.focus();
+  }
+  $('stopBack').onclick = () => goBack(false);
+  $('stopSheet').addEventListener('cancel', e => { e.preventDefault(); goBack(false); }); // Escape
+  window.addEventListener('popstate', () => { if (asking) goBack(true); });
+
   // After a re-plan: the keyboard goes back to the control pressed, or, when that is gone, the stop's other control, its card
   // or the box.
   function refocus(mine) {
@@ -302,7 +402,10 @@
     // The trip is the truth: keep the records of the extra stops it really has, in the order sent.
     const ids = new Set((t.stops || []).filter(s => s.kind === 'stop').map(s => s.id));
     if (mine) added = new Map(mine.list.filter(s => ids.has(s.id)).map(s => [s.id, s]));
+    // The stop just added: where it lands now, the start of its 30 minutes (#78).
+    if (mine && mine.mode === 'add' && added.has(mine.focus)) added.set(mine.focus, { ...added.get(mine.focus), addedAt: arrival(mine.focus) });
     addRowButtons();
+    markMine();
     box.hidden = false;
     fillTimes();
     if (answer) drawCards();
@@ -316,9 +419,11 @@
     if (!d) return;
     announced = d;
     if (d.trip !== trip) return;
+    const before = chosen;
     take(d);
     if (box.hidden) return;
     fillTimes();
+    if (before != null && chosen !== before) askIfMoved(before);
     if (answer && answer.departure !== chosen) { clearResults(); say(''); }
   });
   document.addEventListener('fuelway:weather-cleared', () => { chosen = null; announced = null; zones = null; loading = false; });
