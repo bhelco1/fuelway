@@ -1,7 +1,7 @@
 {
   "name": "Fuelway",
   "tagline": "Road-trip fuel planner: where to stop, each station's live price, drive times, route sent to your phone",
-  "updated": "2026-12-08",
+  "updated": "2026-12-09",
   "state": "active",
   "planDoc": "docs/plan.md",
   "phases": [
@@ -46,7 +46,7 @@
       "status": "active"
     }
   ],
-  "now": "Bobby testing on his phone; friends testing. Fixed today: leave now, local times with zones, fuel at food stops (120 tests).",
+  "now": "Bobby and friends testing on phones. Latest: a stop moved by a new leave time is asked about once (121 tests).",
   "next": [
     "Finish C4 with Bobby, then D1r: share the builds",
     "Later: live trip mode (designed, saved)"
