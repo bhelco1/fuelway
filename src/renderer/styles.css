@@ -125,10 +125,13 @@ body.print-qr .legstops p{margin:2px 0;color:#000}
 .addstop .stopfoot{font-size:12px;color:#536660;line-height:1.5;margin:12px 0 0}
 .stop .fillup{margin:6px 0 0;font-size:12px;font-weight:600;color:var(--ink)}
 .stopactions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
-.stopremove,.stopfill{min-height:28px;font-size:12px;padding:4px 9px;border-radius:20px;border:1px solid #cfd9d2;background:#fff;color:var(--ink)}
-#stopFind:focus-visible,.stopadd:focus-visible,.stopremove:focus-visible,.stopfill:focus-visible{outline:3px solid #8eb9a4;outline-offset:2px}
+.stopmoved{margin-top:8px;padding:8px 10px;border-radius:8px;border:1px solid #e2c79b;background:#fbf1e1;font-size:12px;font-weight:600;color:var(--ink)}
+.stopmoved p{margin:0}
+.stopmoved-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.stopremove,.stopfill,.stopkeep,.stopdrop{min-height:28px;font-size:12px;padding:4px 9px;border-radius:20px;border:1px solid #cfd9d2;background:#fff;color:var(--ink)}
+#stopFind:focus-visible,.stopadd:focus-visible,.stopremove:focus-visible,.stopfill:focus-visible,.stopkeep:focus-visible,.stopdrop:focus-visible{outline:3px solid #8eb9a4;outline-offset:2px}
 .legstops li.extra{list-style:none}
-@media print{.addstop,.stopactions{display:none!important}}
+@media print{.addstop,.stopactions,.stopmoved{display:none!important}}
 /* ---------- Weather on the trip map (src/renderer/weather.js): remove this block with it. Colours from docs/mockup-weather-map.dc.html ---------- */
 .weather{margin-bottom:20px;display:flex;flex-direction:column;gap:14px}
 .wxpicker{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}
