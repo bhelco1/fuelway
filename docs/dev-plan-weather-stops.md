@@ -135,7 +135,12 @@ Acceptance: ranking order on fixed fixtures (many-review 4.6 beats few-review 4.
 
 - A time when you'd be stopped at a fuel stop is searched from that stop (Bobby, 2026-12-08, issue #71): every listed "Around" time can be searched, and while stopped, "where you'll be" is the fuel stop, with places near it and the road just past it. "You're not on the road at that time" is left only for times before leaving or after arriving, which the list never offers.
 
-- **An added stop whose time moves is flagged** (Bobby, 2026-12-08, issue #78): each added stop remembers the time it was found for (the "Around" time, with its day and zone). When the leave time changes, the stop stays on the route. If its new arrival falls outside the window it was found for (that time ±30 min), its row says so, e.g. "Now Tue 5:58 pm. You picked it for around Wed 6:30 pm.", with **Keep it here** (the stop's found-for time becomes its new arrival, and the note goes) and **Remove**. No stop is removed or re-searched without the driver.
+- **An added stop whose time moves is asked about once** (Bobby, 2026-12-09, issue #78; the designer's option 2, canvas page Moved-Stops, v1). Each added stop remembers its arrival just after it was added, and the "Around" time it was picked for.
+  - **When it asks:** a leave-time change (the picker, Now, the weather's "Leave … instead") that moves an added stop more than 30 min from that arrival brings up a bottom sheet. It is titled e.g. "Your dinner stop no longer fits its time" and lists each such stop: "In-N-Out Burger · Barstow, CA / Now Tue 5:58 pm, 1h 45m into the trip. / You picked it for around Wed 6:30 pm."
+  - **The buttons:** **Keep it here** (or "Keep them here"), **Remove it** ("Remove them"), and a text button "Go back to <old departure>" that restores the old departure and changes nothing else.
+  - **Once per stop:** Keep or Remove settles a stop for good; later changes move a kept stop without asking. Changes under 30 min never ask.
+  - **Rows:** every added stop's row says "You added this"; a kept stop's row says "You added this · kept for the place".
+  - **No row notes** with buttons. No stop is removed or re-searched without the driver.
 
 ### 5.5 Screens
 
@@ -277,3 +282,4 @@ Radar, precipitation tiles or any weather map layer beyond 5.5's balloons and ro
 - 2026-12-08: Bobby found "Around" offering a time the search refused, because he'd be stopped at a fuel stop then (#71), and the picker cutting off the time on a phone (#72). Decision: search from the fuel stop you're at (5.4); the picker shows its whole text.
 - 2026-12-08: Bobby's LA to New York test found the query field squeezed by the #72 fix (#76), a 5.2-gallon fill-up 43 minutes in (#77), an unexplained added stop (#78, not seen again on re-test) and no way to leave now (#79). Decisions: "Now" plus every half hour (5.5); fill up at food stops only at half a tank or less (5.6). #71 confirmed on a real trip.
 - 2026-12-08: Bobby confirmed #76, #77 and #79 on his phone, and found #78's cause: a stop added for one departure stays when the leave time changes, at a new time, with nothing said. Decision: keep it and flag it when it moves outside the window it was found for (5.4).
+- 2026-12-09: Bobby asked the designer about #78 (canvas page Moved-Stops). He chose its option 2: a bottom sheet only when a stop moves more than 30 min, asked once per stop, measured from the stop's arrival when added. It replaces the row note (PR #85, reworked).
