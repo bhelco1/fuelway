@@ -46,7 +46,7 @@
       "status": "active"
     }
   ],
-  "now": "Friends are testing. Fixed from Bobby's phone tests: fill-ups, the leave time without weather, and local times with zones (117 tests).",
+  "now": "Bobby testing on his phone; friends testing. Fixed today: leave now, local times with zones, fuel at food stops (120 tests).",
   "next": [
     "Finish C4 with Bobby, then D1r: share the builds",
     "Later: live trip mode (designed, saved)"
