@@ -18,8 +18,8 @@
 // times are in this device's zone (the start's zone comes with its forecast) and the rows' times come from the trip. With a
 // forecast, a departure that is not one of its candidates is scored by one more weatherFor call with that departure (the
 // forecasts are cached, so it asks Google nothing); the better-time button still offers only a candidate.
-// Quiet when the weather is quiet (plan 9.5), by the departure's worst level: clear all the way keeps the sentence and the
-// source line but draws no balloons, legend or row tags; some weather (or no forecast somewhere) shows the legend, and a
+// Quiet when the weather is quiet (plan 9.5), by the departure's worst level: clear all the way keeps the sentence (ending
+// with the trip's low and high temperature) and the source line but draws no balloons, legend or row tags; some weather (or no forecast somewhere) shows the legend, and a
 // balloon and a row tag only where a point isn't clear, the start and the arrival included; postpone shows everything.
 // Hook for Stops along the way (stops.js): every draw, with a forecast or without, announces 'fuelway:departure' (detail:
 // { trip, departure, zone, zones, loading }; zone undefined: this device's; zones: each forecast point's { secondsFromStart,
@@ -87,6 +87,20 @@
     if (!kind) { span.textContent = '?'; return span; }
     span.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[kind]}</svg>`;
     return span;
+  }
+  // A clear trip shows no balloons, so its sentence carries the temperatures instead: the lowest and highest, whole °F, at
+  // the hours you'd be at each point. "Good to go. Dry roads the whole way · 18–41°F"; one figure when they're the same.
+  // The range goes straight after core's "the whole way", before any note that follows it (". A forecast this far ahead
+  // is less certain."); at the end if that wording ever changes.
+  const WHOLE_WAY = 'the whole way';
+  function withTemps(sentence, points) {
+    const t = points.map(p => p.tempF).filter(Number.isFinite).map(Math.round);
+    if (!t.length) return sentence;
+    const lo = Math.min(...t), hi = Math.max(...t), range = ` · ${lo === hi ? lo : `${lo}–${hi}`}°F`;
+    const at = sentence.indexOf(WHOLE_WAY);
+    if (at < 0) return `${sentence.replace(/\.$/, '')}${range}`;
+    const end = at + WHOLE_WAY.length, rest = sentence.slice(end).replace(/^\./, '');
+    return `${sentence.slice(0, end)}${range}${rest ? `.${rest}` : ''}`;
   }
   const shortName = p => String((p.kind !== 'stop' && p.town) || p.name || p.place || '').split(',')[0]; // an extra stop goes by its own name
   const balloonName = p => (SUFFIX[p.kind] ? `${shortName(p)} · ${SUFFIX[p.kind]}` : p.place.charAt(0).toUpperCase() + p.place.slice(1));
@@ -213,7 +227,7 @@
     const end = chosen.points.at(-1), endZone = end.localZone || zone;
     const arriving = arrivingAt(`${end.localTime || clock(end.arrival, endZone)}${end.zoneLabel ? ` ${end.zoneLabel}` : ''}`, end.arrival, endZone, chosen.departure, zone);
     $('wxWhen').textContent = `Leaving ${dayLabel(chosen.departure, zone)} ${slotLabel(chosen.departure, zone)} · arriving ${arriving}`.toUpperCase();
-    $('wxSentence').textContent = chosen.sentence;
+    $('wxSentence').textContent = chosen.level === 'clear' ? withTemps(chosen.sentence, chosen.points) : chosen.sentence;
     $('wxSwitch').textContent = chosen.switchLabel || '';
     $('wxSwitch').hidden = !chosen.switchLabel;
 

@@ -60,16 +60,16 @@ src/renderer/        The Fuelway UI (Leaflet map, bundled)
   cars.js            Saved cars: the Car picker, Add a car and Edit car
   openhours.js       Open when you get there: the line on each fuel stop row
   places.js          Place picker: the suggestion lists and the ⇅ swap button
-test/                131 tests (node:test, no network): 88 logic + 5 conformance + 38 screen tests
+test/                132 tests (node:test, no network): 88 logic + 5 conformance + 39 screen tests
 ```
 
 ## Commands
 
 ```
 npm install          # once: needed for the screen tests and to run/build the app
-npm test             # all 131 tests (screen tests use your installed Google Chrome)
+npm test             # all 132 tests (screen tests use your installed Google Chrome)
 npm run test:unit    # the 88 logic and 5 conformance tests (no install needed)
-npm run test:ui      # just the 38 screen tests
+npm run test:ui      # just the 39 screen tests
 npm run lint         # ESLint
 npm start            # run in development
 npm run dist:mac     # build dist/mac-arm64/Fuelway.app (copies in the built-in key first)
@@ -124,7 +124,7 @@ To remove the feature entirely:
 
 After a trip is planned, one sentence above the map says whether the weather on the way is fine for the chosen departure, and offers a better time when there is one. Bad stretches of road are drawn thicker, and each stop row gets its local arrival time. The rest is quiet when the weather is, going by the worst weather on the trip:
 
-- **Clear all the way:** just the sentence. No balloons on the map, no legend, no weather tags on the rows.
+- **Clear all the way:** just the sentence, ending with the lowest and highest temperature where you'll be when you get there ("Good to go. Dry roads the whole way · 18–41°F"; one figure when they're the same, none when no forecast has one). No balloons on the map, no legend, no weather tags on the rows.
 - **Some weather** (or no forecast yet somewhere): the sentence and the legend, and balloons on the map and weather tags on the rows only where it isn't clear. That goes for the start and the arrival too: each gets a balloon only if its own weather isn't clear.
 - **Bad enough to postpone:** everything. A balloon over the start, each stop and the arrival, and over the worst moment when it is somewhere else, showing the forecast where you'll be when you get there; a weather tag on every row.
 
