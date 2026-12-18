@@ -33,7 +33,8 @@ const DEFAULT_MINUTES = 45; // the mockup's stop length
 const PAGE_SIZE = 20;       // the API's most per request; one request, no paging (one search per press)
 const MAX_QUERY = 100;
 const STOP_FIELDS = 'places.id,places.displayName,places.formattedAddress,places.location,places.rating,places.userRatingCount,'
-  + 'places.currentOpeningHours,places.utcOffsetMinutes,places.businessStatus,routingSummaries';
+  + 'places.currentOpeningHours,places.utcOffsetMinutes,places.businessStatus,'
+  + 'places.priceRange,places.priceLevel,places.primaryTypeDisplayName,places.accessibilityOptions,routingSummaries';
 const OFF_ROAD = "You're not on the road at that time with this departure. Pick another time.";
 const WEEK = 7 * 1440;
 
@@ -62,6 +63,46 @@ function openAt(place, arrival) {
     if ((m >= o && m < c) || (m + WEEK >= o && m + WEEK < c)) return true;
   }
   return false;
+}
+
+// What a card shows above the trip facts, as a Google Maps listing does (canvas handoff v2, item 2): the rating to one
+// decimal and in stars rounded to the nearest half, the review count, the price, the place type, a wheelchair-accessible
+// entrance, the address. A price range wins over a price level; a range in any currency but US dollars shows no price.
+// Accessibility false and not listed read the same: nothing is shown.
+const PRICE_LEVELS = { PRICE_LEVEL_FREE: 'Free', PRICE_LEVEL_INEXPENSIVE: '$', PRICE_LEVEL_MODERATE: '$$', PRICE_LEVEL_EXPENSIVE: '$$$', PRICE_LEVEL_VERY_EXPENSIVE: '$$$$' };
+// Google's Money: currencyCode, units (an int64 string, left out when 0) and nanos; dollars only.
+function dollars(money) {
+  if (!money || money.currencyCode !== 'USD') return null;
+  const units = Number(money.units || 0), nanos = Number(money.nanos || 0);
+  if (!Number.isFinite(units) || !Number.isFinite(nanos)) return null;
+  const v = units + nanos / 1e9;
+  return Number.isInteger(v) ? v.toLocaleString('en-US') : v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function priceOf(place) {
+  const range = place.priceRange;
+  if (range && range.startPrice) {
+    const from = dollars(range.startPrice);
+    if (from == null) return null;
+    if (!range.endPrice) return `$${from}+`;
+    const to = dollars(range.endPrice);
+    return to == null ? null : `$${from}–${to}`;
+  }
+  return PRICE_LEVELS[place.priceLevel] || null;
+}
+function placeFacts(place) {
+  const rated = Number.isFinite(place.rating), n = Number.isFinite(place.userRatingCount) ? place.userRatingCount : 0;
+  const rating = rated ? place.rating.toFixed(1) : null, reviews = rated ? n.toLocaleString('en-US') : null;
+  const half = rated ? Math.round(place.rating * 2) / 2 : 0;
+  const type = place.primaryTypeDisplayName && typeof place.primaryTypeDisplayName.text === 'string' ? place.primaryTypeDisplayName.text.trim() : '';
+  return {
+    rating, reviews,
+    stars: rated ? [1, 2, 3, 4, 5].map(i => (i <= half ? 'full' : i - 0.5 === half ? 'half' : 'empty')) : [],
+    label: rated ? `Rated ${rating} out of 5, ${reviews} review${n === 1 ? '' : 's'}.` : null,
+    price: priceOf(place),
+    type: type || null,
+    accessible: !!(place.accessibilityOptions && place.accessibilityOptions.wheelchairAccessibleEntrance === true),
+    address: String(place.formattedAddress || '').replace(/, USA$/, ''),
+  };
 }
 
 const score = (rating, n, addedMinutes) => {
@@ -106,7 +147,7 @@ function stopsAhead(trip, from) {
  *   mile, secondsFromStart, near } (where the driver is at `at`; while stopped, the stop and "at Maverik, Cedar City, UT"),
  *   windowStart (the same fields, plus `at`, the instant the driver sets off from there), window
  *   { from, to } (ms: the hour around `at`, from departure if that is later) and searchedMiles; 'none' also carries query;
- *   'ok' carries up to 3 results, best first, each with its arrival (ms). Never throws for a Google failure.
+ *   'ok' carries up to 3 results, best first, each with its arrival (ms) and its listing (placeFacts). Never throws for a Google failure.
  */
 async function findStops(trip, request = {}, { apiKey, fetchImpl, sleep, features = FEATURES } = {}) {
   if (features.stops !== true) return { status: 'off' };
@@ -191,7 +232,7 @@ async function findStops(trip, request = {}, { apiKey, fetchImpl, sleep, feature
       addedMinutes: Math.round(addedMinutes), arrival, utcOffsetMinutes: Number.isFinite(p.utcOffsetMinutes) ? p.utcOffsetMinutes : null,
       openAtArrival: open, hoursNote: open === null ? 'hours not listed' : null,
       nearFuelStop: fuel ? { id: fuel.id, name: fuel.name } : null, note: fuel ? 'one stop instead of two' : null,
-      score: score(p.rating, p.userRatingCount, addedMinutes), best: false,
+      score: score(p.rating, p.userRatingCount, addedMinutes), best: false, listing: placeFacts(p),
     });
   }
   if (!ranked.length) return none;
@@ -224,4 +265,4 @@ async function fillUpStation(stop, route, { findStations, fuel, now = Date.now()
   return best && { ...best, ...nearbyPrices(found, fuel, now) }; // What you saved (plan 9.3)
 }
 
-module.exports = { WEIGHTS, DEFAULT_MINUTES, STOP_FIELDS, findStops, openAt, score, fillUpStation };
+module.exports = { WEIGHTS, DEFAULT_MINUTES, STOP_FIELDS, findStops, openAt, score, placeFacts, fillUpStation };

@@ -95,12 +95,23 @@ a{color:var(--green)}
 .stopmessage.offroad{color:#7a2e1f;font-weight:600}
 #stopResults{margin-top:18px}
 #stopWhere{font-size:13px;color:#536660;line-height:1.5}
-.stopcard{margin-top:12px;border:1px solid var(--line);border-radius:12px;padding:14px;background:#fff}
+.stopcard{position:relative;margin-top:12px;border:1px solid var(--line);border-radius:12px;padding:14px;background:#fff}
 .stopcard.best{border-color:var(--green)}
-.stopcard-head{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
-.stopcard-name{font-size:16px;font-weight:700;margin:0;min-width:0;overflow-wrap:anywhere}
-.stopbest{font-size:11px;font-weight:700;padding:3px 9px;border-radius:20px;background:var(--green);color:#fff}
-.stopcard-line{font-size:13px;margin-top:6px;line-height:1.6;color:var(--ink)}
+.stopcard-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:start}
+.stopcard-name{font-size:16px;font-weight:700;line-height:1.35;margin:0;min-width:0;overflow-wrap:anywhere}
+.stopbest{font-size:11px;font-weight:700;padding:3px 9px;border-radius:20px;background:var(--green);color:#fff;white-space:nowrap;margin-top:2px}
+.stopcard-rating,.stopcard-type{display:flex;flex-wrap:wrap;align-items:center;column-gap:5px;font-size:13px;line-height:1.6;color:var(--ink)}
+.stopcard-rating{margin-top:4px}
+.stopcard-score{font-weight:600}
+.stopstars{display:inline-flex;gap:1px}
+.stopstars svg,.stopaccess{display:block}
+.stopstars polygon{fill:#cfd9d2}
+.stopstars [data-star="full"] polygon,.stopstars [data-star="half"] .left{fill:#e9a23b}
+.stopcard-count,.stopcard-dot,.stopcard-none{color:#536660}
+.stopaccess{fill:none;stroke:var(--ink);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.stopcard-address{font-size:13px;line-height:1.5;color:#536660;overflow-wrap:anywhere}
+.stopcard .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.stopcard-line{font-size:13px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line);line-height:1.6;color:var(--ink)}
 .stopcard-when{font-weight:700}
 .stopcard-combo{font-size:13px;margin-top:6px;padding:8px 10px;border-radius:8px;background:#eaf0df;font-weight:600;color:var(--ink)}
 .stopadd{min-height:44px;margin-top:10px;padding:8px 16px;border:1px solid var(--green);background:#fff;color:var(--green);font-size:14px}

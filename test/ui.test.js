@@ -429,9 +429,16 @@ const quiet = page => page.evaluate(() => new Promise(r => setTimeout(r, 300)));
 const planStops = async page => { await fill(page); await page.click('#submit'); await page.waitForSelector('#addStop:not([hidden])'); };
 const stopRequests = page => page.evaluate(() => window.__calls.stops);
 const active = page => page.evaluate(() => document.activeElement && (document.activeElement.id || document.activeElement.className));
+// listing: the Google lines as seen (stars as F, H and E), then the address; spoken: what a screen reader gets from them.
 const cards = page => page.locator('.stopcard').evaluateAll(cs => cs.map(c => {
   const t = sel => (c.querySelector(sel) ? c.querySelector(sel).textContent : null);
-  return { name: t('.stopcard-name'), best: t('.stopbest'), facts: t('.stopcard-facts'), combo: t('.stopcard-combo'), button: t('.stopadd') };
+  const seen = x => (x.matches('.stopstars') ? [...x.children].map(s => s.dataset.star[0].toUpperCase()).join('') : x.matches('svg') ? '♿' : x.textContent);
+  const said = x => (x.getAttribute('aria-hidden') === 'true' ? [] : x.matches('svg') ? (x.getAttribute('role') === 'img' ? [x.getAttribute('aria-label')] : []) : [x.textContent]);
+  const lines = [...c.querySelectorAll('.stopcard-rating, .stopcard-type')];
+  return { name: t('.stopcard-name'), best: t('.stopbest'),
+    listing: [...lines.map(l => [...l.children].filter(x => !x.matches('.sr')).map(seen).join(' ')), t('.stopcard-address')],
+    spoken: lines.map(l => [...l.children].flatMap(said).join(' ')),
+    facts: t('.stopcard-facts'), combo: t('.stopcard-combo'), button: t('.stopadd') };
 }));
 // Everything the fuel plan shows: stats, rows, the purchase line, the status and what is drawn on the map.
 const planOnScreen = page => page.evaluate(() => ({
@@ -440,7 +447,7 @@ const planOnScreen = page => page.evaluate(() => ({
   nums: [...document.querySelectorAll('.stop .num')].map(n => n.textContent),
 }));
 
-test('ui: stops: typing never searches and each press makes one search at a time on the road; up to three cards with the mockup\'s text, Best pick, hours not listed and one stop instead of two; keyboard reachable; fits a phone', async () => {
+test('ui: stops: typing never searches and each press makes one search at a time on the road; up to three cards with the mockup\'s text, read like a Google Maps listing with the address, Best pick, hours not listed and one stop instead of two; keyboard reachable; fits a phone', async () => {
   await stopFixtures();
   assert.deepEqual(stopsAhead.results.map(r => r.id), ['popular', 'nearfuel', 'mystery']);
   // The last place is over the Oregon line, in Pacific time, so its time is its own and not the device's (Mountain).
@@ -472,16 +479,33 @@ test('ui: stops: typing never searches and each press makes one search at a time
       if (phone) await page.keyboard.press('Enter'); else await page.click('#stopFind');
       await page.waitForSelector('#stopResults:not([hidden])');
       assert.deepEqual(await stopRequests(page), [{ query: 'tacos', at: mountain(13, 30), departure: SIX, minutes: 45 }], 'one search: the words as typed, 1:30 pm, the departure, a 45 min stop');
+      // Like a Google Maps listing (canvas handoff v2, item 2): rating, stars to the nearest half, reviews and price; type and
+      // accessible entrance (words when there is no type; nothing when not accessible); the address without ", USA".
       assert.deepEqual(await cards(page), [
-        { name: 'Popular Tacos', best: 'Best pick', facts: '4.6 stars from 1,840 reviews · adds 4 min · open when you arrive', combo: null, button: 'Add to trip' },
-        { name: 'Pump-side Tacos', best: null, facts: '4.5 stars from 900 reviews · adds 3 min · open when you arrive', combo: 'Within a mile of your Gas 8 fill-up: one stop instead of two.', button: 'Add to trip' },
-        { name: 'Mystery Tacos', best: null, facts: '4.4 stars from 600 reviews · adds 1 min · hours not listed', combo: null, button: 'Add to trip' },
+        { name: 'Popular Tacos', best: 'Best pick', listing: ['4.6 FFFFH (1,840) · $10–20', 'Taco restaurant · ♿', '1 Main St, Town popular, ID 83702'],
+          spoken: ['Rated 4.6 out of 5, 1,840 reviews. $10–20', 'Taco restaurant Wheelchair-accessible entrance'],
+          facts: 'adds 4 min · open when you arrive', combo: null, button: 'Add to trip' },
+        { name: 'Pump-side Tacos', best: null, listing: ['4.5 FFFFH (900) · $$', '♿ Accessible entrance', '1 Main St, Town nearfuel, ID 83702'],
+          spoken: ['Rated 4.5 out of 5, 900 reviews. $$', 'Wheelchair-accessible entrance'],
+          facts: 'adds 3 min · open when you arrive', combo: 'Within a mile of your Gas 8 fill-up: one stop instead of two.', button: 'Add to trip' },
+        { name: 'Mystery Tacos', best: null, listing: ['4.4 FFFFH (600)', 'Mexican restaurant', '1 Main St, Town mystery, ID 83702'],
+          spoken: ['Rated 4.4 out of 5, 600 reviews.', 'Mexican restaurant'],
+          facts: 'adds 1 min · hours not listed', combo: null, button: 'Add to trip' },
       ]);
-      // Each card leads with when you'd get there, in the place's own time; one line on a desktop.
+      // Top to bottom: name and Best pick, rating, type, address, then the trip facts under a hairline, then Add to trip.
+      assert.deepEqual(await page.locator('.stopcard').first().evaluate(c => [...c.children].map(x => x.className)),
+        ['stopcard-head', 'stopcard-rating', 'stopcard-type', 'stopcard-address', 'stopcard-line', 'stopadd']);
+      assert.deepEqual(await page.locator('.stopcard').first().evaluate(c => {
+        const css = sel => getComputedStyle(c.querySelector(sel)), fill = sel => css(`.stopstars ${sel}`).fill;
+        return [css('.stopcard-line').borderTopWidth, css('.stopcard-line').borderTopColor, fill('[data-star="full"] .base'), fill('[data-star="half"] .left'),
+          fill('[data-star="half"] .base'), c.querySelector('.stopstars svg').getAttribute('width'), c.querySelector('.stopcard-type svg').getAttribute('width')];
+      }), ['1px', 'rgb(221, 228, 220)', 'rgb(233, 162, 59)', 'rgb(233, 162, 59)', 'rgb(207, 217, 210)', '14', '16']);
+      // Each card's trip facts lead with when you'd get there, in bold and in the place's own time; one line on a desktop.
       assert.deepEqual(await page.locator('.stopcard-when').allTextContents(), getThere);
+      assert.equal(await page.locator('.stopcard-when').first().evaluate(w => getComputedStyle(w).fontWeight), '700');
       assert.equal(getThere[0], 'Get there about 1:26 pm', 'searched at 1:30 pm: the drive counts from 1:00 pm, where the search starts, and takes 26 min');
-      assert.equal(await page.locator('.stopcard-line').first().textContent(), `${getThere[0]} · 4.6 stars from 1,840 reviews · adds 4 min · open when you arrive`);
-      if (!phone) assert.deepEqual(await page.locator('.stopcard-line').evaluateAll(ls => ls.map(l => Math.round(l.getBoundingClientRect().height / parseFloat(getComputedStyle(l).lineHeight)))), [1, 1, 1], 'one line each');
+      assert.equal(await page.locator('.stopcard-line').first().textContent(), `${getThere[0]} · adds 4 min · open when you arrive`);
+      if (!phone) assert.deepEqual(await page.locator('.stopcard-line').evaluateAll(ls => ls.map(l => { const c = getComputedStyle(l); return Math.round((l.getBoundingClientRect().height - parseFloat(c.paddingTop) - parseFloat(c.borderTopWidth)) / parseFloat(c.lineHeight)); })), [1, 1, 1], 'one line each');
       assert.equal(await text(page, '#stopWhere'), `Around 1:30 pm you'll be ${stopsAhead.position.near}. Best matches for "tacos" on the road ahead of there:`);
       assert.equal(stopsAhead.position.near, '249 mi past Gas 8');
       assert.equal(await text(page, '#stopResults .stopfoot'), 'Places you\'d reach between 1:00 and 2:00 pm, ranked by rating, reviews and added drive time.');

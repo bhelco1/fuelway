@@ -87,17 +87,23 @@ const MOUNTAIN = -420; // utcOffsetMinutes in winter
 // the 60 miles past where the driver is at the asked time, unless the route ends sooner; or 'behind' (16 mi behind the
 // search's origin, the window's start). `extra`: seconds the visit adds to the drive. Each dropped place would rank in the top 3 if it were kept; Edge BBQ
 // adds exactly 15 minutes, which is not over the limit, so it is kept.
+// `listing`: the Google Maps fields a card shows (price, type, accessibility), some missing, as Google leaves them out.
+const usd = units => ({ currencyCode: 'USD', units: String(units) });
 const STOP_PLACES = [
-  { id: 'popular', name: 'Popular Tacos', at: 0.3, rating: 4.6, n: 1840, extra: 240, hours: daily(6, 23) },
+  { id: 'popular', name: 'Popular Tacos', at: 0.3, rating: 4.6, n: 1840, extra: 240, hours: daily(6, 23),
+    listing: { priceRange: { startPrice: usd(10), endPrice: usd(20) }, priceLevel: 'PRICE_LEVEL_INEXPENSIVE', primaryTypeDisplayName: { text: 'Taco restaurant', languageCode: 'en' }, accessibilityOptions: { wheelchairAccessibleEntrance: true } } },
   { id: 'tiny', name: 'Tiny Tacos', at: 0.4, rating: 4.9, n: 12, extra: 120, hours: daily(6, 23) },
-  { id: 'mystery', name: 'Mystery Tacos', at: 0.5, rating: 4.4, n: 600, extra: 60, hours: null },
+  { id: 'mystery', name: 'Mystery Tacos', at: 0.5, rating: 4.4, n: 600, extra: 60, hours: null,
+    listing: { primaryTypeDisplayName: { text: 'Mexican restaurant', languageCode: 'en' }, accessibilityOptions: { wheelchairAccessibleEntrance: false } } },
   { id: 'behind', name: 'Behind Diner', at: 'behind', rating: 4.9, n: 2000, extra: 60, hours: daily(0, 23) },
-  { id: 'edge', name: 'Edge BBQ', at: 0.65, rating: 4.7, n: 500, extra: 15 * 60, hours: daily(6, 23) },
+  { id: 'edge', name: 'Edge BBQ', at: 0.65, rating: 4.7, n: 500, extra: 15 * 60, hours: daily(6, 23),
+    listing: { priceRange: { startPrice: usd(50) }, primaryTypeDisplayName: { text: 'Barbecue restaurant', languageCode: 'en' }, accessibilityOptions: { wheelchairAccessibleEntrance: true } } },
   { id: 'far', name: 'Far Grill', at: 0.6, rating: 4.9, n: 5000, extra: 15 * 60 + 1, hours: daily(6, 23) },
   { id: 'closed', name: 'Supper Club', at: 0.7, rating: 4.8, n: 3000, extra: 60, hours: daily(17, 22) },
   { id: 'gone', name: 'Gone Grill', at: 0.8, rating: 4.9, n: 4000, extra: 60, hours: daily(6, 23), status: 'CLOSED_PERMANENTLY' },
 ];
-const NEAR_FUEL = { id: 'nearfuel', name: 'Pump-side Tacos', rating: 4.5, n: 900, extra: 180, hours: daily(6, 23) };
+const NEAR_FUEL = { id: 'nearfuel', name: 'Pump-side Tacos', rating: 4.5, n: 900, extra: 180, hours: daily(6, 23),
+  listing: { priceLevel: 'PRICE_LEVEL_MODERATE', accessibilityOptions: { wheelchairAccessibleEntrance: true } } };
 const EARLIER = { id: 'earlier', name: 'Early Bird Tacos', rating: 4.8, n: 1000, extra: 120, hours: daily(6, 23) };
 const GEO_MILES = PTS.slice(1).reduce((a, p, i) => a + haversineMiles(PTS[i], p), 0);
 const AHEAD_MILES = 60, ROUTE_SCALE = ROUTE_MILES / GEO_MILES, CONSISTENT_MILES = GEO_MILES * 1.05;
@@ -127,7 +133,7 @@ function stopsReply(body, { mph, nearFuel, earlier, timed }) {
   return {
     places: fixtures.map(f => ({ id: f.id, displayName: { text: f.name }, formattedAddress: `1 Main St, Town ${f.id}, ID 83702, USA`,
       location: { latitude: f.point[0], longitude: f.point[1] }, rating: f.rating, userRatingCount: f.n, businessStatus: f.status || 'OPERATIONAL',
-      utcOffsetMinutes: MOUNTAIN, ...(f.hours && { currentOpeningHours: f.hours }) })),
+      utcOffsetMinutes: MOUNTAIN, ...(f.hours && { currentOpeningHours: f.hours }), ...f.listing })),
     routingSummaries: fixtures.map(f => {
       const fr = f.at === 'behind' ? 0 : f.at, [s0, s1] = f.after != null ? [f.after, base.seconds + f.extra - f.after] : split(base.seconds, fr, f.extra);
       const m0 = base.meters * fr + extraMeters(f) / 2, m1 = base.meters * (1 - fr) + extraMeters(f) / 2;
