@@ -54,16 +54,16 @@ src/renderer/        The Fuelway UI (Leaflet map, bundled)
   weather.js         Weather on the map: sentence, balloons, tags
   stops.js           Stops along the way: the Add a stop box, results, add and remove
   openhours.js       Open when you get there: the line on each fuel stop row
-test/                122 tests (node:test, no network): 84 logic + 5 conformance + 33 screen tests
+test/                123 tests (node:test, no network): 84 logic + 5 conformance + 34 screen tests
 ```
 
 ## Commands
 
 ```
 npm install          # once: needed for the screen tests and to run/build the app
-npm test             # all 122 tests (screen tests use your installed Google Chrome)
+npm test             # all 123 tests (screen tests use your installed Google Chrome)
 npm run test:unit    # the 84 logic and 5 conformance tests (no install needed)
-npm run test:ui      # just the 33 screen tests
+npm run test:ui      # just the 34 screen tests
 npm run lint         # ESLint
 npm start            # run in development
 npm run dist:mac     # build dist/mac-arm64/Fuelway.app (copies in the built-in key first)
@@ -116,7 +116,13 @@ To remove the feature entirely:
 
 ## Weather on the map (removable)
 
-After a trip is planned, one sentence above the map says whether the weather on the way is fine for the chosen departure, and offers a better time when there is one. Balloons on the map show the forecast where you'll be when you get there, bad stretches of road are drawn thicker, and each stop row gets a weather tag and its local arrival time. Every time is the local time where it happens, with its zone's short name ("PST", "MST", "CST", "EST"; outside the US the offset, e.g. "GMT+9") when that differs from the start's zone, like an airline ticket; a trip in one zone shows no labels. Zones come from the forecast at each point; a spot between points takes the nearest point's. The **Leave on** day and **At** time above the sentence set the whole trip's times, the stop rows' times and the Add a stop times included. They offer **Now** first, the default (the moment you planned the trip, or the moment you choose Now again; adding a stop keeps it), then every half hour from then to 6:00 pm on the fifth day, where the forecast fetched for the trip ends. Any of them is scored from that one forecast, with no new requests to Google. The better-time button still suggests only 6 am, 9 am, noon, 3 pm or 6 pm. They stay while the weather loads and when it can't load (for example, once the daily limit is reached): then the message shows under them, the times are in this device's time zone, and the rows get their times but no weather. Forecasts come from Google's Weather API; US warnings and advisories come from the National Weather Service, which needs no key.
+After a trip is planned, one sentence above the map says whether the weather on the way is fine for the chosen departure, and offers a better time when there is one. Bad stretches of road are drawn thicker, and each stop row gets its local arrival time. The rest is quiet when the weather is, going by the worst weather on the trip:
+
+- **Clear all the way:** just the sentence. No balloons on the map, no legend, no weather tags on the rows.
+- **Some weather** (or no forecast yet somewhere): the sentence and the legend, and balloons on the map and weather tags on the rows only where it isn't clear. That goes for the start and the arrival too: each gets a balloon only if its own weather isn't clear.
+- **Bad enough to postpone:** everything. A balloon over the start, each stop and the arrival, and over the worst moment when it is somewhere else, showing the forecast where you'll be when you get there; a weather tag on every row.
+
+Choosing another departure redraws it for that departure's weather. Every time is the local time where it happens, with its zone's short name ("PST", "MST", "CST", "EST"; outside the US the offset, e.g. "GMT+9") when that differs from the start's zone, like an airline ticket; a trip in one zone shows no labels. Zones come from the forecast at each point; a spot between points takes the nearest point's. The **Leave on** day and **At** time above the sentence set the whole trip's times, the stop rows' times and the Add a stop times included. They offer **Now** first, the default (the moment you planned the trip, or the moment you choose Now again; adding a stop keeps it), then every half hour from then to 6:00 pm on the fifth day, where the forecast fetched for the trip ends. Any of them is scored from that one forecast, with no new requests to Google. The better-time button still suggests only 6 am, 9 am, noon, 3 pm or 6 pm. They stay while the weather loads and when it can't load (for example, once the daily limit is reached): then the message shows under them, the times are in this device's time zone, and the rows get their times but no weather. Forecasts come from Google's Weather API; US warnings and advisories come from the National Weather Service, which needs no key.
 
 The switch is `weather` in `src/core/features.js`. Set it to `false` and the weather is gone, with no other change: its code isn't called, nothing is fetched, and its markup stays hidden.
 
@@ -176,7 +182,7 @@ To remove the feature entirely:
 12. Docs: take Stops out of "Project layout" and "Tests" above, delete this section, and update the test counts here, in `CLAUDE.md` and in `handoff-testpulse-1.md`. `docs/stops-api-notes.md`, the mockup and the dev plan are planning records and can stay. Removing tests changes what CI reports to testpulse (see `CLAUDE.md`).
 13. Leftovers that stay on purpose: the kept re-plan (`fuelway:replan` keeps the trip on screen, `fuelway:replan-failed`) in `app.js`, the recent-trips cache in `app.js` (it serves any re-plan back to a trip made in the last 30 minutes), the kept forecast in `weather.js` and the `fuelway:departure` event it sends (with the forecast's `zones`), and `holdReplans` in `test/ui.test.js`'s `open`; extra stops in the planner (`extraStops` in `planner.js` and `trip.js`, still behind the `stops` switch, with the planner's fill-ups at them, the `fillUp` check in `trip.js` and the last leg timed from a fill-up), in `routelink.js` and `timeline.js` (with `stoppedAt`); the extra-stop rows in `app.js` (with their fill-up line and under-the-reserve note, and fill-ups counted in the cost and gallons lines, the FUEL STOPS card, its `#countNote` and the status line); extra stops in `weather.js`; the stops search and the fill-up stations in `test/fake-google.js`. Each does nothing when a trip has no extra stops.
 
-Removal leaves 97 tests (77 logic and conformance, 20 screen).
+Removal leaves 98 tests (77 logic and conformance, 21 screen).
 
 ## What you saved (removable)
 
@@ -193,7 +199,7 @@ To remove the feature entirely:
 6. In `test/ui.test.js`, delete everything from `// ---------- what you saved (plan 9.3)` up to `// ---------- stops along the way (row C3)`.
 7. Docs: delete the "What you saved" line under "How stops are chosen", `savings.js` from "Project layout", "what the plan saves…" and "what you saved" from "Tests", and this section; update the test counts here and in `CLAUDE.md`. Removing tests changes what CI reports to testpulse (see `CLAUDE.md`).
 
-Removal leaves 120 tests (88 logic and conformance, 32 screen).
+Removal leaves 121 tests (88 logic and conformance, 33 screen).
 
 ## Open when you get there (removable)
 
@@ -215,4 +221,4 @@ To remove the feature entirely:
 7. Docs: delete the hours line under "How stops are chosen", `openhours.js` from "Project layout", the hours items from "Tests", and this section; update the test counts here and in `CLAUDE.md`. Removing tests changes what CI reports to testpulse (see `CLAUDE.md`).
 8. Leftover that stays on purpose: the `now` option of `planFullTrip` in `trip.js` (the planning moment, also used for prices' age).
 
-Removal leaves 119 tests (87 logic and conformance, 32 screen).
+Removal leaves 120 tests (87 logic and conformance, 33 screen).
