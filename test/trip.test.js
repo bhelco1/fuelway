@@ -7,7 +7,8 @@ const { haversineMiles, buildRoute, projectMile, pointAtMile, METERS_PER_MILE } 
 const { findStops } = require('../src/core/stops');
 const { buildTimeline, placeLabel } = require('../src/core/timeline');
 const { createHash } = require('node:crypto');
-const { START, PTS, MPH, INPUT, fakeGoogle } = require('./fake-google');
+const { START, PTS, MPH, INPUT, MIXED_HOURS, MOUNTAIN, ALL_DAY, daily, fakeGoogle } = require('./fake-google');
+const { openAt } = require('../src/core/hours');
 
 
 test('trip: full plan is internally consistent (fuel, money, time)', async () => {
@@ -164,6 +165,31 @@ test('trip: search for a stop, add the best pick, re-plan: its detour and minute
   assert.equal(placeLabel(tl, i), 'Popular Tacos');
 });
 
+test('trip: open when you get there: leaving at noon, the third fuel stop is not one closed when the car gets there, from the departure asked for or else now; with every station closed the plan is as without hours', async () => {
+  const NOON = '2026-12-07T12:00:00-07:00', noon = Date.parse(NOON), updateTime = new Date().toISOString();
+  const plan = (input, fake, opts = {}) => planFullTrip(input, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime, ...fake }).fetchImpl, ...opts });
+  const OFF = { weather: true, stops: true, savings: true, openHours: false };
+  const g = fakeGoogle({ updateTime, stationHours: MIXED_HOURS });
+  // Planned at 9 am to leave at noon: the departure asked for counts, not the planning moment.
+  const on = await planFullTrip({ ...INPUT, departure: NOON }, { apiKey: 'k', fetchImpl: g.fetchImpl, now: Date.parse('2026-12-07T09:00:00-07:00') });
+  assert.ok(g.calls.stationMasks.every(m => m.endsWith(',places.currentOpeningHours,places.utcOffsetMinutes')), 'the station search asks for hours');
+  const off = await plan({ ...INPUT, departure: NOON }, { stationHours: MIXED_HOURS }, { features: OFF });
+  const arrival = s => noon + s.arriveAfterSeconds * 1000;
+  // Off, the stops carry no hours; the fake's "Gas 10" is the 10th station of its search, which MIXED_HOURS gives 5 am to 10 pm.
+  const listed = s => ({ currentOpeningHours: MIXED_HOURS(s, Number(s.name.split(' ')[1])), utcOffsetMinutes: MOUNTAIN });
+  const closed = off.stops.filter(s => openAt(listed(s), arrival(s)) === false);
+  assert.deepEqual(closed.map(s => s.name), ['Gas 10'], 'without hours the third stop is reached after it closes at 10 pm');
+  assert.ok(on.stops.every(s => openAt(s, arrival(s)) === true), 'with hours every stop is open when the car gets there');
+  assert.notEqual(on.stops[2].id, off.stops[2].id);
+  const fromNow = await plan(INPUT, { stationHours: MIXED_HOURS }, { now: noon });
+  assert.deepEqual(fromNow.stops.map(s => s.id), on.stops.map(s => s.id), 'no departure: it leaves now');
+  // Every station closes at 10 pm: the third stop is closed whatever is picked, so it is picked as without hours.
+  const night = { stationHours: () => daily(5, 22) };
+  const allClosed = await plan({ ...INPUT, departure: NOON }, night);
+  assert.equal(openAt(allClosed.stops[2], arrival(allClosed.stops[2])), false);
+  assert.deepEqual(allClosed.stops.map(s => s.id), (await plan({ ...INPUT, departure: NOON }, night, { features: OFF })).stops.map(s => s.id));
+});
+
 // Fill up at a food stop (plan 5.6). The fake's fill-up stations sit around the stop: the nearest priced one within a mile is
 // fill-near (0.6 mi); fill-cheaper (0.9 mi) and fill-out (1.05 mi) are cheaper, and fill-unpriced (0.2 mi) sells only diesel.
 // Planner searches are counted by their progress lines, so whatever else the fake was asked is the fill-up's searches.
@@ -177,13 +203,15 @@ async function fillPlan(extraStops, fake = {}, features) {
 const fuelStops = t => t.stops.filter(s => s.kind !== 'stop');
 
 test('trip: a food stop fills up at the nearest priced station within a mile, with one search; later fuel stops follow from the full tank, and it shows as one stop', async () => {
-  const near = { fillUpNear: PTS[FILL_AT] };
+  // Open when you get there (plan 9.2): the stations here are open all day, so nothing changes but that the fill-up keeps its hours.
+  const near = { fillUpNear: PTS[FILL_AT], stationHours: () => ALL_DAY };
   const { t, fillSearches } = await fillPlan([extraAt(FILL_AT)], near);
   assert.equal(fillSearches, 1, 'one extra station search for the one stop that fills up');
   const stop = t.stops.find(s => s.kind === 'stop'), [first, later] = fuelStops(t);
   assert.equal(stop.fillUp.status, 'filled', 'fillUp is on when the stop does not say');
   assert.deepEqual([stop.fillUp.station.id, stop.fillUp.price], ['fill-near', 3.49], 'nearest priced inside the mile, not the cheaper one farther in or outside it');
   assert.ok(Math.abs(stop.fillUp.distanceMiles - 0.6) < 0.01);
+  assert.deepEqual([stop.fillUp.station.currentOpeningHours, stop.fillUp.station.utcOffsetMinutes], [ALL_DAY, MOUNTAIN], 'for its row');
   // What you saved (plan 9.3): the same search gives the fill-up's typical price, the median of its 4 fresh prices (a fake
   // station at $3.00 and the three priced fill-up ones). Its $3.49 is dearer than that, so the trip shows no saving.
   assert.equal(stop.fillUp.nearbyCount, 4);

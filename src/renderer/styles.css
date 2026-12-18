@@ -81,6 +81,9 @@ a{color:var(--green)}
 #sendLegs .qr svg{display:block;max-width:100%;height:auto;margin:6px auto 10px;shape-rendering:crispEdges;background:#fff}
 #sendLegs .open{display:block;background:var(--green);color:#fff;text-decoration:none;font-weight:600;border-radius:8px;padding:13px;margin-top:8px}
 #sendLegs .copied{font-size:12px;color:var(--green);margin-left:8px}
+/* ---------- Open when you get there (src/renderer/openhours.js): remove this block with it ---------- */
+.stop .openhours{margin:6px 0 0;font-size:12px;color:var(--muted)}
+.stop .openhours.closed{color:#a63f26;font-weight:600}
 /* ---------- Stops along the way (src/renderer/stops.js): remove this block with it. Sizes and colours from docs/mockup-weather-stops.dc.html ---------- */
 .addstop{margin-top:20px}
 .addstop h2{margin:0 0 4px}

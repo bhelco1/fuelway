@@ -341,3 +341,31 @@ test('planner: savings: each fuel stop keeps its search\'s median fresh price; s
   assert.ok(at(30, 3, [{ kind: 'stop', fillUp: { status: 'over-half' } }]).saved > 1, 'a stop that does not fill buys nothing');
   assert.equal(savings({ stops: [] }), null);
 });
+
+test('planner: open when you get there: a station closed at its estimated arrival, in its own time zone, is passed over for one open or with hours not listed; kept when it is the only one; the arrival counts the stops before', async () => {
+  const { route, lngPerMile } = straightRoute(400);
+  const MOUNTAIN = -420, ALL_DAY = { periods: [{ open: { day: 0, hour: 0, minute: 0 } }] };
+  const daily = (open, close) => ({ periods: Array.from({ length: 7 }, (_, day) => ({ open: { day, hour: open, minute: 0 }, close: { day, hour: close, minute: 0 } })) });
+  const hours = (s, h) => (h ? { ...s, currentOpeningHours: h, utcOffsetMinutes: MOUNTAIN } : s);
+  const cheap = hours(stationAt(270, { lngPerMile, id: 'cheap', price: 3.19 }), daily(5, 22)); // closes at 10 pm Mountain
+  const allDay = hours(stationAt(255, { lngPerMile, id: 'allday', price: 4.29 }), ALL_DAY);
+  const unlisted = stationAt(255, { lngPerMile, id: 'unlisted', price: 4.29 });
+  const at = (iso, minutes = 15) => ({ departure: Date.parse(iso), secPerMile: 60, stopMinutes: minutes }); // 60 mph
+  const pick = async (stations, openHours, r = route) => (await planTrip({ route: r, start, tankGal: 15, mpg: 25, reserve: 0.25, findStations: allStations(stations), openHours })).stops.map(s => s.id);
+  // Leaving at 6 pm, the cheap one is reached about 10:30 pm, when it is closed (5:30 am in UTC, when it would be open).
+  const evening = at('2026-12-07T18:00:00-07:00');
+  assert.deepEqual(await pick([cheap, allDay], evening), ['allday'], 'closed at arrival: the open one instead');
+  assert.deepEqual(await pick([cheap, unlisted], evening), ['unlisted'], 'hours not listed are never passed over');
+  assert.deepEqual(await pick([cheap], evening), ['cheap'], 'the only one is kept: hours never fail a plan');
+  assert.deepEqual(await pick([cheap, allDay], at('2026-12-07T09:00:00-07:00')), ['cheap'], 'leaving at 9 am it is open');
+  assert.deepEqual(await pick([cheap, allDay], undefined), ['cheap'], 'without hours, as before');
+  const plan = await planTrip({ route, start, tankGal: 15, mpg: 25, reserve: 0.25, findStations: allStations([cheap, allDay]), openHours: evening });
+  assert.deepEqual([plan.stops[0].currentOpeningHours, plan.stops[0].utcOffsetMinutes], [ALL_DAY, MOUNTAIN], 'the stop keeps its hours for its row');
+  // Two stops, leaving at noon: the second's cheap station is reached about 9 pm plus the first stop's minutes; 90 of them
+  // make it 10:30 pm, closed.
+  const { route: long, lngPerMile: lpm } = straightRoute(700);
+  const second = [hours(stationAt(270, { lngPerMile: lpm, id: 'first', price: 3.5 }), ALL_DAY),
+    hours(stationAt(540, { lngPerMile: lpm, id: 'cheap2', price: 3.19 }), daily(5, 22)), hours(stationAt(520, { lngPerMile: lpm, id: 'allday2', price: 4.29 }), ALL_DAY)];
+  assert.deepEqual(await pick(second, at('2026-12-07T12:00:00-07:00', 15), long), ['first', 'cheap2']);
+  assert.deepEqual(await pick(second, at('2026-12-07T12:00:00-07:00', 90), long), ['first', 'allday2']);
+});
