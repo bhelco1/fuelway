@@ -30,6 +30,9 @@ test('phone bridge: built-in key vs saved key, bad keys rejected, inputs remembe
     testKey: async k => { if (k === 'BAD') throw new Error('Your Google API key was not accepted.'); },
     planFullTrip: async (input, { apiKey }) => { keysUsed.push(apiKey); return { stops: [] }; },
     createTileSession: async () => ({ session: 's', expiry: 0 }),
+    // Place picker: suggestions and details get the key like every other call; a failure is a message, not a crash.
+    suggestPlaces: async (text, token, { apiKey, features }) => { keysUsed.push(apiKey); if (text === 'boom') throw new Error('Google map service error: boom'); return [{ placeId: 'p', main: text, secondary: token, on: features.placePicker }]; },
+    pickPlace: async (placeId, token, { apiKey }) => { keysUsed.push(apiKey); return { lat: 1, lng: 2, address: placeId + token, placeId }; },
   });
   assert.deepEqual(await bridge.getSettings(), { hasKey: true, builtIn: true, keyHint: '', lastInputs: null });
   assert.deepEqual(await bridge.setKey('BAD'), { ok: false, error: 'Your Google API key was not accepted.' });
@@ -43,6 +46,10 @@ test('phone bridge: built-in key vs saved key, bad keys rejected, inputs remembe
   await bridge.setKey('');
   await bridge.planTrip({ origin: 'Provo' });
   assert.equal(keysUsed[1], 'BUILTIN', 'clearing the saved key falls back to built-in');
+  assert.deepEqual(await bridge.autocomplete('Las', 'T1'), { ok: true, result: [{ placeId: 'p', main: 'Las', secondary: 'T1', on: true }] });
+  assert.deepEqual(await bridge.placeDetails('p', 'T1'), { ok: true, result: { lat: 1, lng: 2, address: 'pT1', placeId: 'p' } });
+  assert.deepEqual(await bridge.autocomplete('boom', 'T2'), { ok: false, error: 'Google map service error: boom' });
+  assert.deepEqual(keysUsed.slice(2), ['BUILTIN', 'BUILTIN', 'BUILTIN']);
 });
 
 test('phone bridge: location permission denied, GPS errors, and success', async () => {

@@ -180,6 +180,7 @@ $('planner').onsubmit = async e => {
   const input = Object.fromEntries(FIELDS.map(k => [k, getField(k)]));
   ['reserve', 'startFraction', 'stopMinutes'].forEach(k => input[k] = Number(input[k]));
   Object.assign(input, car);
+  if (window.fuelwayPlaces) Object.assign(input, await window.fuelwayPlaces.forPlan()); // Place picker: picks, a GPS destination
   input.backupPrice = Number(input.backupPrice) || 0;
   if (here) input.originLatLng = here;
   await plan(input);
@@ -260,6 +261,7 @@ document.addEventListener('fuelway:replan', e => { if (lastPlanned) plan({ ...la
 // ---------- current location (phones only) ----------
 let here = null;
 $('origin').addEventListener('input', () => { here = null; });
+window.fuelwayHere = { get: () => here, set: at => { here = at; } }; // for the place picker's swap (places.js)
 if (api.getLocation) {
   $('locate').hidden = false;
   $('locate').onclick = async () => {
@@ -275,6 +277,6 @@ if (api.getLocation) {
 // ---------- start ----------
 refreshSettings().then(s => {
   if (s.hasKey) loadTiles();
-  if (s.lastInputs) FIELDS.forEach(k => { const v = s.lastInputs[k]; if (v != null && v !== 0 && !(k === 'origin' && v === 'Current location')) setField(k, v); });
+  if (s.lastInputs) FIELDS.forEach(k => { const v = s.lastInputs[k]; if (v != null && v !== 0 && !((k === 'origin' || k === 'destination') && v === 'Current location')) setField(k, v); });
   if (!s.hasKey) openSettings();
 });

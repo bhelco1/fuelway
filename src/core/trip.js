@@ -9,6 +9,7 @@ const { planTrip, addTimes } = require('./planner');
 const { buildRouteLinks } = require('./routelink'); // Send to phone
 const { fillUpStation } = require('./stops'); // Fill up at a food stop (plan 5.6)
 const { savings } = require('./savings'); // What you saved (plan 9.3)
+const { pickedPlace } = require('./places'); // Place picker (bug #100)
 const FEATURES = require('./features');
 
 // An ISO 8601 date-time such as 2026-12-06T09:00 or 2026-12-06T09:00:00-07:00; anything else is dropped.
@@ -40,13 +41,14 @@ async function planFullTrip(input, { apiKey, fetchImpl, progress = () => {}, sle
   const extraStops = features.stops ? checkExtraStops(input.extraStops) : [];
   const client = createClient({ apiKey, fetchImpl, sleep });
   progress('Finding your starting point and destination…');
-  // On phones the start can be the device's GPS position instead of typed text.
-  const here = input.originLatLng;
+  // On phones the start can be the device's GPS position instead of typed text. With the place picker, either end can be a
+  // place picked from the suggestions (no lookup), and the destination the GPS position after a swap.
+  const gps = p => p && Number.isFinite(p.lat) && Number.isFinite(p.lng) && { name: 'your location', address: 'Current location', lat: p.lat, lng: p.lng };
+  const picker = features.placePicker === true;
+  const end = (text, at, picked) => at || picked || geocode(client, text);
   const [from, to] = await Promise.all([
-    here && Number.isFinite(here.lat) && Number.isFinite(here.lng)
-      ? Promise.resolve({ name: 'your location', address: 'Current location', lat: here.lat, lng: here.lng })
-      : geocode(client, input.origin),
-    geocode(client, input.destination),
+    end(input.origin, gps(input.originLatLng), picker && pickedPlace(input.originPlace, 'starting location')),
+    end(input.destination, picker && gps(input.destinationLatLng), picker && pickedPlace(input.destinationPlace, 'destination')),
   ]);
   progress('Getting the driving route…');
   const r = await computeRoute(client, from, to);

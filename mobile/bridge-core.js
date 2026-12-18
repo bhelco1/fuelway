@@ -4,7 +4,7 @@
 const FEATURES = require('../src/core/features');
 const { createCarsApi } = require('../src/core/cars');
 
-function createBridge({ storage, geolocation, planFullTrip, testKey, createTileSession, weatherFor, findStops, bundledKey = '', now = () => Date.now(), features = FEATURES }) {
+function createBridge({ storage, geolocation, planFullTrip, testKey, createTileSession, weatherFor, findStops, suggestPlaces, pickPlace, bundledKey = '', now = () => Date.now(), features = FEATURES }) {
   const store = {
     get(k) { try { return storage.getItem(k); } catch { return null; } },
     set(k, v) { try { v == null ? storage.removeItem(k) : storage.setItem(k, v); } catch { /* storage unavailable */ } },
@@ -50,6 +50,15 @@ function createBridge({ storage, geolocation, planFullTrip, testKey, createTileS
     async findStops(trip, request) {
       try { return { ok: true, result: await findStops(trip, request, { apiKey: getKey(), features }) }; }
       catch (err) { return { ok: false, error: (err && err.message) || 'Something went wrong finding places to stop.' }; }
+    },
+    // Place picker: suggestions as you type and the place picked; the key stays here.
+    async autocomplete(text, sessionToken) {
+      try { return { ok: true, result: await suggestPlaces(text, sessionToken, { apiKey: getKey(), features }) }; }
+      catch (err) { return { ok: false, error: (err && err.message) || 'Could not get suggestions.' }; }
+    },
+    async placeDetails(placeId, sessionToken) {
+      try { return { ok: true, result: await pickPlace(placeId, sessionToken, { apiKey: getKey(), features }) }; }
+      catch (err) { return { ok: false, error: (err && err.message) || 'Could not look up that place.' }; }
     },
     async mapSession() {
       const key = getKey();

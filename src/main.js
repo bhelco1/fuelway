@@ -8,6 +8,7 @@ const { weatherFor } = require('./core/weather');
 const { findStops } = require('./core/stops');
 const features = require('./core/features');
 const { createCarsApi } = require('./core/cars');
+const { suggestPlaces, pickPlace } = require('./core/places'); // Place picker
 
 const configPath = () => path.join(app.getPath('userData'), 'config.json');
 
@@ -108,6 +109,15 @@ ipcMain.handle('weather:for', async (_e, trip) => {
 ipcMain.handle('stops:find', async (_e, trip, request) => {
   try { return { ok: true, result: await findStops(trip, request, { apiKey: getKey(), features }) }; }
   catch (err) { return { ok: false, error: (err && err.message) || 'Something went wrong finding places to stop.' }; }
+});
+// Place picker: suggestions as you type and the place picked; the key stays in this process.
+ipcMain.handle('places:suggest', async (_e, text, sessionToken) => {
+  try { return { ok: true, result: await suggestPlaces(text, sessionToken, { apiKey: getKey(), features }) }; }
+  catch (err) { return { ok: false, error: (err && err.message) || 'Could not get suggestions.' }; }
+});
+ipcMain.handle('places:details', async (_e, placeId, sessionToken) => {
+  try { return { ok: true, result: await pickPlace(placeId, sessionToken, { apiKey: getKey(), features }) }; }
+  catch (err) { return { ok: false, error: (err && err.message) || 'Could not look up that place.' }; }
 });
 
 app.whenReady().then(() => {
