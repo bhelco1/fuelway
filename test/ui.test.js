@@ -544,19 +544,34 @@ test('ui: fuelway:replan re-plans the last trip with the extra detail, and does 
 });
 
 // ---------- what you saved (plan 9.3) ----------
-// The sentence comes from the trip's savings, which the core leaves out when there is no saving to show.
-test('ui: what you saved: one sentence after the purchase line, in whole dollars, at desktop and phone width; none without a saving', async () => {
+// The line comes from the trip's savings, which the core leaves out when there is no saving to show. It sits in the
+// COST AT THE PUMP card under the gallons (Bobby, 2026-12-18), not in the purchase line.
+test('ui: what you saved: one line under the gallons in the COST AT THE PUMP card, in whole dollars, at desktop and phone width; none without a saving or after an error', async () => {
   assert.ok(sample.savings && sample.savings.saved >= 1, 'the sample trip has a saving');
-  const line = `That's about $${Math.round(sample.savings.saved)} less than filling up at typical prices near your stops.`;
+  const line = `$${Math.round(sample.savings.saved).toLocaleString('en-US')} less than typical prices near your stops`;
+  const saved = page => page.evaluate(() => {
+    const s = document.getElementById('saved'), g = document.getElementById('gallons'), card = s.closest('.stat');
+    const r = s.getBoundingClientRect(), gr = g.getBoundingClientRect(), cr = card.getBoundingClientRect();
+    return { text: s.textContent, hidden: s.hidden, shown: !s.hidden && r.height > 0, primary: card === g.closest('.stat.primary'), below: r.top >= gr.bottom - 1,
+      inside: r.left >= cr.left && r.right <= cr.right && r.bottom <= cr.bottom, color: getComputedStyle(s).color, gColor: getComputedStyle(g).color,
+      size: getComputedStyle(s).fontSize, gSize: getComputedStyle(g).fontSize };
+  });
   for (const viewport of [DESKTOP, PHONE]) {
-    const { page, context, errors } = await open({ results: [{ result: sample }, { result: { ...longTrip, savings: null } }], phone: viewport === PHONE }, viewport);
+    const { page, context, errors } = await open({ results: [{ result: sample }, { result: { ...longTrip, savings: null } }, { result: sample }, { error: 'No route found.' }], phone: viewport === PHONE }, viewport);
     await fill(page); await page.click('#submit'); await page.waitForSelector('.stop .legtime');
+    const s = await saved(page);
+    assert.equal(s.text, line);
+    assert.ok(s.shown && s.primary && s.below && s.inside, JSON.stringify(s));
+    assert.equal(s.color, s.gColor, 'the same colour as the gallons line'); assert.equal(s.size, s.gSize, 'and the same size');
     const purchase = await text(page, '#purchase');
     assert.match(purchase, /^You'll spend about \$[\d.]+ on [\d.]+ gallons of regular/);
-    assert.ok(purchase.endsWith(' at the stops above. The trip burns ' + sample.gallonsUsed.toFixed(1) + ' gallons in all, including what you start with. ' + line), purchase);
+    assert.ok(purchase.endsWith(' at the stops above. The trip burns ' + sample.gallonsUsed.toFixed(1) + ' gallons in all, including what you start with.'), purchase);
     await page.click('#submit'); await page.waitForFunction(n => document.getElementById('count').textContent === n, String(longTrip.stops.length));
-    assert.doesNotMatch(await text(page, '#purchase'), /typical prices/, 'no saving, no sentence');
+    assert.ok((await saved(page)).hidden, 'no saving, no line');
     assert.match(await text(page, '#status'), /^Trip ready/, 'and the trip shows as usual');
+    await page.click('#submit'); await page.waitForFunction(() => !document.getElementById('saved').hidden);
+    await page.click('#submit'); await page.waitForSelector('#status.error');
+    assert.ok((await saved(page)).hidden, 'an error leaves no line');
     assert.deepEqual(errors, [], 'no script errors');
     await context.close();
   }
