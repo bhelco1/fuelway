@@ -83,7 +83,7 @@
       </div>
       <div class="mapwrap"><div id="map" aria-label="Trip route map"></div><div class="maplabel" id="maplabel">A new route is waiting. Where will you go?</div></div>
       <div class="panel below">
-        <div class="titleline"><h2>Your fuel plan</h2><div class="titleactions"><button type="button" class="textbutton" id="sendPhone" hidden>📱 Send to phone</button><button type="button" class="textbutton" id="print">Print plan ↗</button></div></div>
+        <div class="titleline"><h2>Your fuel plan</h2><div class="titleactions"><button type="button" class="textbutton" id="sendPhone" hidden>📱 Send to phone</button></div></div>
         <div id="stops"><div class="empty"><h3>Start full. Stop with room to spare.</h3><p>Enter your trip to find gas stations, with today's prices, along your driving route.</p></div></div>
         <div id="purchase" class="help"></div>
       </div>
@@ -134,11 +134,10 @@
 <!-- Send to phone (self-contained: remove this block, the #sendPhone button, src/core/routelink.js and the routeLinks line in trip.js to take it out) -->
 <div class="modal" id="sendPanel" hidden>
   <div class="panel sheet" role="dialog" aria-labelledby="sendTitle">
-    <div class="print-only" id="sendPrintHead"></div>
     <h2 id="sendTitle">Send this trip to your phone</h2>
     <p class="help" id="sendHow"></p>
     <div id="sendLegs"></div>
-    <div class="row-end"><button type="button" class="ghost" id="printSend" hidden>🖨 Print codes</button><button type="button" class="ghost" id="closeSend">Done</button></div>
+    <div class="row-end"><button type="button" class="ghost" id="closeSend">Done</button></div>
   </div>
 </div>
 <script src="vendor/qrcode.js"></script>

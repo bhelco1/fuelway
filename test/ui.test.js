@@ -123,8 +123,7 @@ async function open(cfg, viewport = DESKTOP, { realStops, realWeather } = {}) {
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(c => {
-    window.__calls = { plan: [], mapSession: 0, setKey: [], copy: [], print: [], weather: [], stops: [] };
-    window.print = () => window.__calls.print.push(document.body.className);
+    window.__calls = { plan: [], mapSession: 0, setKey: [], copy: [], weather: [], stops: [] };
     let planCount = 0, weatherCount = 0, stopsCount = 0;
     window.fuelway = {
       getSettings: async () => ({ hasKey: c.hasKey !== false || window.__keySaved === true, builtIn: true, keyHint: '', lastInputs: c.lastInputs || null }),
@@ -160,7 +159,7 @@ async function open(cfg, viewport = DESKTOP, { realStops, realWeather } = {}) {
       platform: c.phone ? 'phone' : 'desktop',
       copyText: async t => { window.__calls.copy.push(t); return true; },
     };
-    if (c.phone) { delete window.fuelway.copyText; window.fuelway.canPrint = false; window.fuelway.getLocation = async () => ({ ok: true, lat: 40.25, lng: -111.65 }); }
+    if (c.phone) { delete window.fuelway.copyText; window.fuelway.getLocation = async () => ({ ok: true, lat: 40.25, lng: -111.65 }); }
   }, cfg);
   if (cfg.clock) await page.clock.install(cfg.clock === true ? undefined : { time: cfg.clock }); // time flows on its own; a test can jump it with fastForward
   if (cfg.fixedNow) await page.clock.setFixedTime(cfg.fixedNow); // Stops: the moment a trip is planned, its departure when weather is off
@@ -204,16 +203,14 @@ test('ui: a planned trip shows distance, total time, stops, prices, leg times an
   await context.close();
 });
 
-test('ui: location button hidden on desktop; phone shows it, plans from GPS, hides Print', async () => {
+test('ui: location button hidden on desktop; phone shows it, plans from GPS', async () => {
   const desk = await open({ results: [{ result: sample }] });
   assert.equal(await desk.page.isVisible('#locate'), false, 'no location button on desktop');
-  assert.equal(await desk.page.isVisible('#print'), true);
   await desk.context.close();
 
   const phone = await open({ phone: true, results: [{ result: sample }] }, PHONE);
   const { page } = phone;
   assert.equal(await page.isVisible('#locate'), true);
-  assert.equal(await page.isVisible('#print'), false, 'no Print on phones');
   await fill(page); await page.click('#locate');
   assert.equal(await page.inputValue('#origin'), 'Current location');
   await page.click('#submit'); await page.waitForSelector('.stop .legtime');
@@ -278,21 +275,7 @@ test('ui: send to phone (desktop) shows a QR code and copies the trip link', asy
   await page.waitForFunction(() => window.__calls.copy.length === 1);
   assert.equal((await page.evaluate(() => window.__calls.copy))[0], sample.routeLinks[0].url, 'copies exactly the trip link');
   assert.match(await text(page, '#sendLegs .copied'), /Copied/);
-  // Print codes: only the codes, trip header and stop lists go to paper.
-  assert.equal(await page.isVisible('#printSend'), true);
-  await page.click('#printSend');
-  assert.deepEqual(await page.evaluate(() => window.__calls.print), ['print-qr'], 'printed once, in codes-only mode');
-  await page.emulateMedia({ media: 'print' });
-  assert.equal(await page.isVisible('#planner'), false, 'trip form not printed');
-  assert.equal(await page.isVisible('.stats'), false, 'stats not printed');
-  assert.equal(await page.isVisible('#sendLegs .qr svg'), true, 'QR code printed');
-  assert.equal(await page.isVisible('#sendLegs .copy'), false, 'no Copy link button on paper');
-  assert.equal(await page.isVisible('#closeSend'), false);
-  assert.match(await text(page, '#sendPrintHead'), /^Fuelway: .+ → .+ · printed /);
-  assert.equal(await page.locator('#sendLegs .legstops li').count(), sample.stops.length, 'every fuel stop listed on paper');
-  await page.emulateMedia({ media: 'screen' });
   await page.click('#closeSend'); assert.equal(await page.isVisible('#sendPanel'), false);
-  assert.equal(await page.evaluate(() => document.body.classList.contains('print-qr')), false, 'closing ends codes-only print mode');
   await page.click('#submit'); await page.waitForSelector('#status.error');
   assert.equal(await page.isVisible('#sendPhone'), false, 'no stale route to send after a failed plan');
   await context.close();
@@ -304,7 +287,6 @@ test('ui: send to phone (phone app) opens Google Maps directly, no QR code', asy
   assert.match(await text(page, '#sendPhone'), /Open in Google Maps/);
   await page.click('#sendPhone');
   assert.equal(await page.locator('#sendLegs .qr').count(), 0);
-  assert.equal(await page.isVisible('#printSend'), false, 'no printing from the phone app');
   const a = page.locator('#sendLegs a.open');
   assert.equal(await a.count(), 1);
   assert.equal(await a.getAttribute('href'), sample.routeLinks[0].url);
@@ -568,7 +550,7 @@ test('ui: stops: an empty box, off-road, nothing found and a failed search each 
   } finally { await two.context.close(); }
 });
 
-test('ui: stops: adding a place re-plans with it as an extra stop: its own row with Remove, not counted or priced as fuel; Send to phone and the printed sheets include it in trip order; Remove restores the previous plan exactly', async () => {
+test('ui: stops: adding a place re-plans with it as an extra stop: its own row with Remove, not counted or priced as fuel; Send to phone includes it in trip order; Remove restores the previous plan exactly', async () => {
   await stopFixtures();
   const stop = withStop.stops.find(s => s.kind === 'stop'), fuel = withStop.stops.filter(s => s.kind !== 'stop');
   for (const [viewport, phone] of [[DESKTOP, false], [PHONE, true]]) {
@@ -607,23 +589,15 @@ test('ui: stops: adding a place re-plans with it as an extra stop: its own row w
       assert.equal(await active(page), 'stopadd', 'the keyboard is back on the card it pressed');
       assert.equal(await page.locator('#map path.leaflet-interactive[fill="#216451"]').count(), 1, 'the stop on the map');
 
-      // Send to phone: the route link is the re-planned trip's, with the stop in order; the printed sheet names it.
+      // Send to phone: the route link is the re-planned trip's, with the stop in order.
       assert.match(withStop.routeLinks[0].url, new RegExp(`waypoints=${stop.lat.toFixed(5)}%2C${stop.lng.toFixed(5)}%7C`), 'the stop is the first waypoint');
       await page.click('#sendPhone'); await page.waitForSelector('#sendPanel:not([hidden])');
       if (phone) assert.equal(await page.getAttribute('#sendLegs a.open', 'href'), withStop.routeLinks[0].url);
       else {
         await page.click('#sendLegs .copy'); await page.waitForFunction(() => window.__calls.copy.length === 1);
         assert.equal((await page.evaluate(() => window.__calls.copy))[0], withStop.routeLinks[0].url);
-        const items = await page.locator('#sendLegs .legstops li').evaluateAll(ls => ls.map(l => [l.className === 'extra' ? '+' : String(l.value), l.textContent]));
-        assert.deepEqual(items, [['+', 'Your stop: Popular Tacos, 1 Main St, Town popular, ID 83702, USA'], ...fuel.map((s, i) => [String(i + 1), s.address ? `${s.name}, ${s.address}` : s.name])], 'in trip order, fuel stops numbered as in the plan');
-        await page.click('#closeSend');
-        await page.emulateMedia({ media: 'print' });
-        assert.equal(await row.isVisible(), true, 'the printed plan has the stop\'s row');
-        assert.equal(await page.isVisible('.stopremove'), false, 'without its Remove button');
-        assert.equal(await page.isVisible('#addStop'), false, 'and without the box');
-        await page.emulateMedia({ media: 'screen' });
       }
-      if (phone) await page.click('#closeSend');
+      await page.click('#closeSend');
 
       // Remove: the trip as it was before the stop, on every count.
       if (phone) await row.locator('.stopremove').click(); else { await row.locator('.stopremove').focus(); await page.keyboard.press('Enter'); }
@@ -1519,7 +1493,7 @@ test('ui: stops: removing the stop just added brings back the trip from before i
 });
 
 // ---------- fill up at a food stop (row C6; Bobby: "if we are stopping for food, I am for sure going to fuel up there as well") ----------
-test('ui: stops: a food stop fills up: its row shows the fill-up, the FUEL STOPS card and status line count it, and the totals and purchase include it; just past the reserve point it is the fuel stop and its row says it arrives under the reserve; above half a tank it says no fill-up is needed and Fill up anyway fills it (#77); Skip the fill-up re-plans to the trip without it, keeping the screen; Fill up here brings it back from the recent trips; one stop in Send to phone and print', async () => {
+test('ui: stops: a food stop fills up: its row shows the fill-up, the FUEL STOPS card and status line count it, and the totals and purchase include it; just past the reserve point it is the fuel stop and its row says it arrives under the reserve; above half a tank it says no fill-up is needed and Fill up anyway fills it (#77); Skip the fill-up re-plans to the trip without it, keeping the screen; Fill up here brings it back from the recent trips; one stop in Send to phone', async () => {
   await stopFixtures();
   const stop = withFill.stops.find(s => s.kind === 'stop'), fuel = withFill.stops.filter(s => s.kind !== 'stop'), f = stop.fillUp;
   const skipFuel = withSkip.stops.filter(s => s.kind !== 'stop');
@@ -1571,15 +1545,8 @@ test('ui: stops: a food stop fills up: its row shows the fill-up, the FUEL STOPS
       else {
         await page.click('#sendLegs .copy'); await page.waitForFunction(() => window.__calls.copy.length === 1);
         assert.equal((await page.evaluate(() => window.__calls.copy))[0], url);
-        const items = await page.locator('#sendLegs .legstops li').evaluateAll(ls => ls.map(l => l.textContent));
-        assert.deepEqual(items, ['Your stop: Popular Tacos, 1 Main St, Town popular, ID 83702, USA', ...fuel.map(s => (s.address ? `${s.name}, ${s.address}` : s.name))], 'the printed leg names the place once');
-        await page.click('#closeSend');
-        await page.emulateMedia({ media: 'print' });
-        assert.equal(await row.locator('.fillup').isVisible(), true, 'the printed plan has the fill-up');
-        assert.equal(await toggle.isVisible(), false, 'without its button');
-        await page.emulateMedia({ media: 'screen' });
       }
-      if (phone) await page.click('#closeSend');
+      await page.click('#closeSend');
 
       // Skip the fill-up: while it re-plans the trip stays as it was and only the pressed button is busy; then it is the trip
       // planned with fillUp false.
@@ -1660,11 +1627,8 @@ test('ui: stops: a food stop fills up: its row shows the fill-up, the FUEL STOPS
       assert.equal(await text(page, '#total'), usd(overFuel[0].cost), 'nothing bought at the place');
       if (!phone) {
         await page.click('#sendPhone'); await page.waitForSelector('#sendPanel:not([hidden])');
-        assert.doesNotMatch(await text(page, '#sendPanel'), /fill/i, 'Send to phone and its printed sheet claim no fill-up');
+        assert.doesNotMatch(await text(page, '#sendPanel'), /fill/i, 'Send to phone claims no fill-up');
         await page.click('#closeSend');
-        await page.emulateMedia({ media: 'print' });
-        assert.deepEqual([await row.locator('.fillup').isVisible(), await toggle.isVisible()], [true, false], 'the printed plan says why, without the button');
-        await page.emulateMedia({ media: 'screen' });
       }
       // Fill up anyway: a re-plan with the stop's fillUp 'always'.
       await toggle.click(); await page.waitForFunction(() => window.__release);

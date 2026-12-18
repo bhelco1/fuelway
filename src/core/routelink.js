@@ -31,7 +31,7 @@ function link(origin, destination, stops, { withStopIds = true } = {}) {
 /**
  * @param {{from:{lat,lng,placeId?,name?}, to:{lat,lng,placeId?,name?}, stops:Array<{lat,lng,id?,name?}>}} trip
  * @returns {Array<{label:string, url:string, stopCount:number, start:{name}, end:{name}, stops:Array<{name,address}>}>}
- *   one link per leg (usually just one); names are for the printed sheet
+ *   one link per leg (usually just one), with the names and trip-wide stop numbers of its start, end and stops
  */
 function buildRouteLinks(trip, { maxWaypoints = MAX_STOPS_PER_LINK } = {}) {
   const points = [trip.from, ...trip.stops.map(s => ({ lat: s.lat, lng: s.lng, placeId: s.id, name: s.name, address: s.address })), trip.to];

@@ -251,8 +251,6 @@ async function plan(input, { keep = false } = {}) {
 }
 // Feature files ask for a re-plan of the trip on screen with extra inputs, e.g. { departure }.
 document.addEventListener('fuelway:replan', e => { if (lastPlanned) plan({ ...lastPlanned, ...e.detail }, { keep: true }); });
-$('print').onclick = () => window.print();
-if (api.canPrint === false) $('print').hidden = true;
 
 // ---------- current location (phones only) ----------
 let here = null;
