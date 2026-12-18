@@ -7,6 +7,7 @@ const { createTileSession } = require('./core/google');
 const { weatherFor } = require('./core/weather');
 const { findStops } = require('./core/stops');
 const features = require('./core/features');
+const { createCarsApi } = require('./core/cars');
 
 const configPath = () => path.join(app.getPath('userData'), 'config.json');
 
@@ -66,6 +67,16 @@ ipcMain.handle('settings:setKey', async (_e, key) => {
   try { await testKey(key); setKey(key); return { ok: true }; }
   catch (err) { return { ok: false, error: err.message }; }
 });
+// Saved cars (plan 9.4), kept in the config beside lastInputs.
+const cars = createCarsApi({
+  read: () => readConfig().cars || null,
+  write: state => { const cfg = readConfig(); cfg.cars = state; writeConfig(cfg); },
+  lastInputs: () => readConfig().lastInputs || null,
+});
+ipcMain.handle('cars:get', () => cars.getCars());
+ipcMain.handle('cars:save', (_e, draft, id) => cars.saveCar(draft, id));
+ipcMain.handle('cars:delete', (_e, id) => cars.deleteCar(id));
+ipcMain.handle('cars:choose', (_e, id) => cars.chooseCar(id));
 ipcMain.handle('features:get', () => ({ ...features }));
 ipcMain.handle('clipboard:write', (_e, text) => { clipboard.writeText(String(text || '')); return true; });
 let tileSession = null; // { key, session, expiry }

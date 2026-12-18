@@ -84,6 +84,15 @@ a{color:var(--green)}
 /* ---------- Open when you get there (src/renderer/openhours.js): remove this block with it ---------- */
 .stop .openhours{margin:6px 0 0;font-size:12px;color:var(--muted)}
 .stop .openhours.closed{color:#a63f26;font-weight:600}
+/* ---------- Saved cars (src/renderer/cars.js): remove this block with it. Sizes and colours from the design canvas, handoff v2 item 1 ---------- */
+.carpick{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px}
+.carline{margin:6px 0 0;font-size:13px;line-height:1.5;color:#536660}
+.carnote{margin-top:2px}
+#carTitle.first{margin-bottom:6px}
+.carwhy{margin:0 0 16px;font-size:13px;line-height:1.5;color:#536660}
+.carerror{margin:6px 0 0;font-size:12px;line-height:1.4;font-weight:600;color:#a63f26}
+#carForm input[aria-invalid="true"]{border-color:#a63f26}
+.cardelete{margin-right:auto;color:#a63f26!important}
 /* ---------- Stops along the way (src/renderer/stops.js): remove this block with it. Sizes and colours from docs/mockup-weather-stops.dc.html ---------- */
 .addstop{margin-top:20px}
 .addstop h2{margin:0 0 4px}

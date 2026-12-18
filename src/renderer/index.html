@@ -29,17 +29,14 @@
       <div class="field"><label for="origin">Starting location</label><input id="origin" required placeholder="City, address, or ZIP code"><button type="button" class="textbutton" id="locate" hidden style="margin-top:8px">⌖ Use my current location</button></div>
       <div class="field"><label for="destination">Destination</label><input id="destination" required placeholder="e.g. Las Vegas, Nevada"></div>
       <div class="section">YOUR VEHICLE</div>
-      <div class="pair">
-        <div><label for="tank">Tank size · US gal</label><input id="tank" type="number" min="1" max="500" step="0.1" value="18" required></div>
-        <div><label for="mpg">Mileage · MPG</label><input id="mpg" type="number" min="1" max="150" step="0.1" value="25" required></div>
+      <!-- Saved cars (removable: this block, the #carSheet block, the cars.js script tag, src/renderer/cars.js and the cars block in styles.css; see README) -->
+      <label for="car">Car</label>
+      <div class="carpick">
+        <select id="car" aria-describedby="carFacts carNote"></select>
+        <button type="button" class="ghost" id="carEdit" hidden>Edit</button>
       </div>
-      <fieldset class="fuelpick" id="fuel">
-        <legend>Fuel type</legend>
-        <label><input type="radio" name="fuel" value="regular" checked><span>Regular</span></label>
-        <label><input type="radio" name="fuel" value="midgrade"><span>Mid-grade</span></label>
-        <label><input type="radio" name="fuel" value="premium"><span>Premium</span></label>
-        <label><input type="radio" name="fuel" value="diesel"><span>Diesel</span></label>
-      </fieldset>
+      <p class="carline" id="carFacts"></p>
+      <p class="carline carnote" id="carNote" hidden></p>
       <div class="pair" style="margin-top:15px">
         <div><label for="reserve">Fuel reserve</label>
           <select id="reserve"><option value="0.15">15% of tank</option><option value="0.2">20% of tank</option><option value="0.25" selected>25% of tank</option><option value="0.35">35% of tank</option></select></div>
@@ -129,6 +126,26 @@
     <div class="row-end"><button type="button" class="ghost" id="closeSettings">Cancel</button><button id="saveKey">Save &amp; test key</button></div>
   </form>
 </div>
+<!-- Saved cars: Add a car / Edit car (removable with the car picker above) -->
+<div class="modal" id="carSheet" hidden>
+  <form class="panel sheet" id="carForm" role="dialog" aria-modal="true" aria-labelledby="carTitle" novalidate>
+    <h2 id="carTitle">Add a car</h2>
+    <p class="carwhy" id="carWhy" hidden>Fuelway needs its tank size and MPG to work out where you'll need fuel.</p>
+    <div class="field"><label for="carName">Name</label><input id="carName" placeholder="e.g. Truck" maxlength="30" autocomplete="off"><p class="carerror" id="carNameError" hidden></p></div>
+    <div class="pair">
+      <div><label for="carTank">Tank size · US gal</label><input id="carTank" type="number" min="1" max="500" step="0.1"><p class="carerror" id="carTankError" hidden></p></div>
+      <div><label for="carMpg">Mileage · MPG</label><input id="carMpg" type="number" min="1" max="150" step="0.1"><p class="carerror" id="carMpgError" hidden></p></div>
+    </div>
+    <fieldset class="fuelpick">
+      <legend>Fuel type</legend>
+      <label><input type="radio" name="carFuel" value="regular" checked><span>Regular</span></label>
+      <label><input type="radio" name="carFuel" value="midgrade"><span>Mid-grade</span></label>
+      <label><input type="radio" name="carFuel" value="premium"><span>Premium</span></label>
+      <label><input type="radio" name="carFuel" value="diesel"><span>Diesel</span></label>
+    </fieldset>
+    <div class="row-end"><button type="button" class="ghost cardelete" id="carDelete" hidden>Delete</button><button type="button" class="ghost" id="carCancel">Cancel</button><button id="carSave">Save</button></div>
+  </form>
+</div>
 <script src="vendor/leaflet.js"></script>
 <script src="app.js"></script>
 <!-- Send to phone (self-contained: remove this block, the #sendPhone button, src/core/routelink.js and the routeLinks line in trip.js to take it out) -->
@@ -146,5 +163,6 @@
 <script src="stops.js"></script>
 <!-- Open when you get there (removable: this tag, src/renderer/openhours.js and its block in styles.css) -->
 <script src="openhours.js"></script>
+<script src="cars.js"></script>
 </body>
 </html>

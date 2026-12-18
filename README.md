@@ -1,6 +1,6 @@
 # Fuelway
 
-Road trip fuel planner. Enter where you're starting, where you're going, your tank size and MPG. Fuelway finds the driving route, picks real gas stations along it before you drop to your reserve, and totals the trip using each station's **current listed price** from Google Maps.
+Road trip fuel planner. Enter where you're starting and where you're going, and pick your car (its tank size, MPG and fuel type are saved with it). Fuelway finds the driving route, picks real gas stations along it before you drop to your reserve, and totals the trip using each station's **current listed price** from Google Maps.
 
 Runs as a standalone desktop app on macOS and Windows. Needs an internet connection and a Google Maps Platform API key.
 
@@ -50,20 +50,22 @@ src/core/            All planning logic, no dependencies (tested)
   weatherscore.js    Weather levels, worst moment, better departure, the sentence
   weather.js         Weather API forecasts + NWS alerts for a trip
   stops.js           Stops along the way: where you'll be, one search ahead, ranking
+  cars.js            Saved cars: the list, the chosen car, checks, "My car" from the last trip
 src/renderer/        The Fuelway UI (Leaflet map, bundled)
   weather.js         Weather on the map: sentence, balloons, tags
   stops.js           Stops along the way: the Add a stop box, results, add and remove
+  cars.js            Saved cars: the Car picker, Add a car and Edit car
   openhours.js       Open when you get there: the line on each fuel stop row
-test/                123 tests (node:test, no network): 84 logic + 5 conformance + 34 screen tests
+test/                127 tests (node:test, no network): 86 logic + 5 conformance + 36 screen tests
 ```
 
 ## Commands
 
 ```
 npm install          # once: needed for the screen tests and to run/build the app
-npm test             # all 123 tests (screen tests use your installed Google Chrome)
-npm run test:unit    # the 84 logic and 5 conformance tests (no install needed)
-npm run test:ui      # just the 34 screen tests
+npm test             # all 127 tests (screen tests use your installed Google Chrome)
+npm run test:unit    # the 86 logic and 5 conformance tests (no install needed)
+npm run test:ui      # just the 36 screen tests
 npm run lint         # ESLint
 npm start            # run in development
 npm run dist:mac     # build dist/mac-arm64/Fuelway.app (copies in the built-in key first)
@@ -72,8 +74,8 @@ npm run dist:win     # build dist/Fuelway-1.0.0-win.zip (copies in the built-in 
 
 ## Tests
 
-- **Logic (84):** route math, price handling, Google request/response formats, retries, the fuel planner (fill-ups at food stops only at half a tank or less; what the plan saves against each stop's typical nearby price; stations closed when you'd get there passed over, in their own time zone), whole trips against a fake Google (fuel, money and time all add up; API-call budget; no fuel stop closed when you get there; with the feature switches off, the same plan, the same station fields and no other service asked), map tile sessions, weather forecasts against a fake Weather API (paging, units, call budget, cache, failures), US Weather Service warnings against a fake NWS (which alerts count, when, degrading when they can't be checked), stops along the way against a fake Places search (position at a time, drop rules, added drive time, ranking, call budget, each card's Google Maps facts and their missing-data rules), time zones along a route and their labels, the phone bridge (keys, GPS permissions, weather, stops), and the desktop build's key step.
-- **Screens (33):** the real UI in Chrome with fake data, at desktop and phone sizes: results, errors, what you saved, open when you get there (following the departure chosen), first-run Settings, phone-only controls, map retry, re-planning on a feature's request, weather on the trip map (departure picker with Now and every half hour, sentence and switch button, balloons, bad stretch, stop tags, failures, the departure kept when the weather can't load), stops along the way (the Add a stop box, results and each card's listing, each message, adding and removing a stop, its row, balloon and place in Send to phone), and times across time zones (labels, the "Around" times where you'll be, the note without a forecast); every "Around" time can be searched, one inside a fuel stop from that stop, a leave-time change that moves an added stop more than 30 minutes asks once in a bottom sheet, and the picker shows the whole time beside a query field still wide enough to type in.
+- **Logic (86):** route math, price handling, Google request/response formats, retries, the fuel planner (fill-ups at food stops only at half a tank or less; what the plan saves against each stop's typical nearby price; stations closed when you'd get there passed over, in their own time zone), whole trips against a fake Google (fuel, money and time all add up; API-call budget; no fuel stop closed when you get there; with the feature switches off, the same plan, the same station fields and no other service asked), map tile sessions, weather forecasts against a fake Weather API (paging, units, call budget, cache, failures), US Weather Service warnings against a fake NWS (which alerts count, when, degrading when they can't be checked), stops along the way against a fake Places search (position at a time, drop rules, added drive time, ranking, call budget, each card's Google Maps facts and their missing-data rules), time zones along a route and their labels, saved cars (the checks on a car, its summary line, "My car" made once from the last trip), the phone bridge (keys, GPS permissions, weather, stops, saved cars kept between launches), and the desktop build's key step.
+- **Screens (36):** the real UI in Chrome with fake data, at desktop and phone sizes: results, errors, what you saved, open when you get there (following the departure chosen), saved cars (the Car picker, Add a car and Edit car with their messages, Delete, a brand-new user asked for a car first, a returning user's "My car"), first-run Settings, phone-only controls, map retry, re-planning on a feature's request, weather on the trip map (departure picker with Now and every half hour, sentence and switch button, balloons, bad stretch, stop tags, failures, the departure kept when the weather can't load), stops along the way (the Add a stop box, results and each card's listing, each message, adding and removing a stop, its row, balloon and place in Send to phone), and times across time zones (labels, the "Around" times where you'll be, the note without a forecast); every "Around" time can be searched, one inside a fuel stop from that stop, a leave-time change that moves an added stop more than 30 minutes asks once in a bottom sheet, and the picker shows the whole time beside a query field still wide enough to type in.
 - **CI:** GitHub Actions (`.github/workflows/ci.yml`) runs all three groups on every push, pull request and weekly, and reports them to [Testament](https://testament.helcolabs.com) as `core` (unit), `trip` (integration) and `ui` (component).
 - **Live check:** `./check-key.sh` makes real Google calls, one to each of the four APIs (costs a few requests; the Weather API check asks for one hour at one place). Run it before handing out a new build.
 
@@ -149,7 +151,7 @@ To remove the weather entirely:
 12. Docs: take the Weather API out of "Get a Google API key", "What it costs", "Built-in key", "Project layout" and "Tests" above, delete this section, and update the test counts here and in `CLAUDE.md`. `docs/weather-api-notes.md`, the `docs/mockup-weather-*.dc.html` mockups and the dev plan are planning records and can stay. Removing tests changes what CI reports to testpulse (see `CLAUDE.md`).
 13. Leftovers that stay on purpose: the `fuelway:planned` view (map and rows), `fuelway:replan` and `fuelway:replan-failed` in `app.js`, `departure` in `trip.js`, and `getFeatures` / `features:get` in the bridges. Stops along the way uses them too. `src/renderer/stops.js` keeps its listeners for `fuelway:departure` and `fuelway:weather-cleared` (and its `fuelway:set-departure` request, which nothing then hears; without a picker it is never sent); with nothing sending them, it uses the trip's departure or the moment the trip was planned, and this device's time zone, with its note saying so. The time-zone helpers in `src/core/timeline.js` stay with it.
 
-Removal leaves 90 tests (73 logic and conformance, 17 screen). Open when you get there keeps working without it, from the trip's departure or the moment it was planned.
+Removal leaves 94 tests (75 logic and conformance, 19 screen). Open when you get there keeps working without it, from the trip's departure or the moment it was planned.
 
 ## Stops along the way (removable)
 
@@ -182,7 +184,7 @@ To remove the feature entirely:
 12. Docs: take Stops out of "Project layout" and "Tests" above, delete this section, and update the test counts here, in `CLAUDE.md` and in `handoff-testpulse-1.md`. `docs/stops-api-notes.md`, the mockup and the dev plan are planning records and can stay. Removing tests changes what CI reports to testpulse (see `CLAUDE.md`).
 13. Leftovers that stay on purpose: the kept re-plan (`fuelway:replan` keeps the trip on screen, `fuelway:replan-failed`) in `app.js`, the recent-trips cache in `app.js` (it serves any re-plan back to a trip made in the last 30 minutes), the kept forecast in `weather.js` and the `fuelway:departure` event it sends (with the forecast's `zones`), and `holdReplans` in `test/ui.test.js`'s `open`; extra stops in the planner (`extraStops` in `planner.js` and `trip.js`, still behind the `stops` switch, with the planner's fill-ups at them, the `fillUp` check in `trip.js` and the last leg timed from a fill-up), in `routelink.js` and `timeline.js` (with `stoppedAt`); the extra-stop rows in `app.js` (with their fill-up line and under-the-reserve note, and fill-ups counted in the cost and gallons lines, the FUEL STOPS card, its `#countNote` and the status line); extra stops in `weather.js`; the stops search and the fill-up stations in `test/fake-google.js`. Each does nothing when a trip has no extra stops.
 
-Removal leaves 98 tests (77 logic and conformance, 21 screen).
+Removal leaves 102 tests (79 logic and conformance, 23 screen).
 
 ## What you saved (removable)
 
@@ -199,7 +201,7 @@ To remove the feature entirely:
 6. In `test/ui.test.js`, delete everything from `// ---------- what you saved (plan 9.3)` up to `// ---------- stops along the way (row C3)`.
 7. Docs: delete the "What you saved" line under "How stops are chosen", `savings.js` from "Project layout", "what the plan saves…" and "what you saved" from "Tests", and this section; update the test counts here and in `CLAUDE.md`. Removing tests changes what CI reports to testpulse (see `CLAUDE.md`).
 
-Removal leaves 121 tests (88 logic and conformance, 33 screen).
+Removal leaves 125 tests (90 logic and conformance, 35 screen).
 
 ## Open when you get there (removable)
 
@@ -221,4 +223,23 @@ To remove the feature entirely:
 7. Docs: delete the hours line under "How stops are chosen", `openhours.js` from "Project layout", the hours items from "Tests", and this section; update the test counts here and in `CLAUDE.md`. Removing tests changes what CI reports to testpulse (see `CLAUDE.md`).
 8. Leftover that stays on purpose: the `now` option of `planFullTrip` in `trip.js` (the planning moment, also used for prices' age).
 
-Removal leaves 120 tests (87 logic and conformance, 33 screen).
+Removal leaves 124 tests (89 logic and conformance, 35 screen).
+
+## Saved cars (removable)
+
+Under YOUR VEHICLE, **Car** picks one of your saved cars (in the order you added them, then **Add new…**), with **Edit** beside it and a line saying what the car is, e.g. "26 gal · 17 MPG · Diesel". **Add a car** and **Edit car** ask for a name (up to 30 characters, not one you already use), the tank size (1–500 US gal), the MPG (1–150) and the fuel type, and say under each field what is wrong. **Delete** in Edit car removes the car at once and chooses the first car left. The chosen car is remembered between launches. A plan sends the chosen car's `tank`, `mpg` and `fuel`, exactly as the form's own fields did before, so the planner and every other feature are unchanged.
+
+The list is kept by each device's bridge beside the last trip's inputs (`cars` in the desktop config, `fuelway.cars` in the phone's storage), through `getCars`, `saveCar`, `deleteCar` and `chooseCar` on `window.fuelway`; the rules are in `src/core/cars.js`. On first launch with this feature, someone who has planned before gets their last tank, MPG and fuel as one car, "My car", chosen, with the line "Your last settings are saved as My car. Edit to rename it." until they edit, add or delete a car. A brand-new user sees only "Add new…"; pressing **Plan my trip** opens **Add your car first**, and Save adds the car and plans the trip.
+
+To remove the feature entirely:
+1. Delete `src/core/cars.js` and `src/renderer/cars.js`.
+2. In `src/main.js`, delete the `createCarsApi` require line and the block from `// Saved cars (plan 9.4)` through the `cars:choose` handler. In `src/preload.js`, delete the `getCars`, `saveCar`, `deleteCar` and `chooseCar` lines.
+3. In `mobile/bridge-core.js`, delete the `createCarsApi` require line, the `// Saved cars` comment and the `const cars = …` line after it, and the `getCars`, `saveCar`, `deleteCar` and `chooseCar` methods (the `json` helper can stay).
+4. In `src/renderer/index.html`, replace the block marked `Saved cars` (the `Car` label to `#carNote`) with the Tank size, Mileage · MPG and Fuel type fields as they were before this feature (`git log -S carFacts` finds the commit), and delete the `#carSheet` block and the `cars.js` script tag.
+5. In `src/renderer/app.js`, put `'tank', 'mpg', 'fuel'` back in `FIELDS` with the fuel radio handling in `getField`/`setField`, delete the three `Saved cars` lines in the `#planner` submit handler and the `Object.assign(input, car)` line, and convert `tank` and `mpg` with `Number` again (the same commit shows the old lines).
+6. In `src/renderer/styles.css`, delete the `Saved cars` block, from its marker up to the `Stops along the way` marker.
+7. In `test/core.test.js` and `test/mobile.test.js`, delete the tests after the `Saved cars (plan 9.4)` comments.
+8. In `test/ui.test.js`: delete the `../src/core/cars` require, `TEST_CARS` and its comment, the `carsStored`/`createCarsApi`/`__cars` lines in `open` and the four car methods of the fake `window.fuelway`; delete everything from `// ---------- saved cars (plan 9.4)` through the second test whose name starts with `ui: saved cars`; give `fill` back its `#tank` 21.4 and `#mpg` 18; and restore the old form checks in the first test, `ui: last trip's settings come back…` and the fill-up test (`#tank` 50), from the same commit.
+9. Docs: take Saved cars out of the opening line, "Project layout" and "Tests" above, delete this section, and update the test counts here and in `CLAUDE.md`. Removing tests changes what CI reports to testpulse (see `CLAUDE.md`).
+
+Removal leaves 123 tests (84 logic and 5 conformance, 34 screen).
