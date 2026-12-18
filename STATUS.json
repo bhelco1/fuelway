@@ -53,16 +53,16 @@
     {
       "id": "10",
       "name": "Places you can trust: pick places as you type, swap start and destination",
-      "status": "active"
+      "status": "done"
     }
   ],
-  "now": "Building 10.1: pick places as you type, and swap start and destination. Phase 9 done and tried by Bobby on desktop and phone.",
+  "now": "Phase 10 done: pick places as you type, swap start and destination, temperatures on a clear trip (132 tests). New builds from a6775fc.",
   "next": [
-    "Merge 10.1 after review, then new builds",
+    "Bobby: install the a6775fc build on his Pixel and try the place suggestions with real Google",
     "D1r: share the builds",
     "Later: bug #100 (weather every 50 mi), live trip mode, gas-desert warnings"
   ],
   "waitingOnBobby": [
-    "Decide: on a clear trip, add a temperature line under \"Dry roads the whole way\"?"
+    "Try the place suggestions and swap on a real trip (desktop and Pixel)"
   ]
 }

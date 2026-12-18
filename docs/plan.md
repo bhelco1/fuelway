@@ -13,7 +13,7 @@ Phases as worked through with Bobby. Status here is mirrored by `STATUS.json`.
 | 7 | Weather on the trip map (go-or-wait sentence, balloons at each stop, play the drive) | done (dev plan, Phase B) |
 | 8 | Stops along the way (food by craving and time, fill up where you eat) | done (2026-12-18): Bobby tried it with real data (C4) |
 | 9 | For drivers who wing it: open at arrival, what you saved, saved cars, quiet weather | done (2026-12-18); Bobby tried it on desktop and phone |
-| 10 | Places you can trust: pick places as you type, swap start and destination | active (2026-12-18) |
+| 10 | Places you can trust: pick places as you type, swap start and destination | done (2026-12-18); Bobby to try it with real Google |
 
 ## Phase 4: project setup
 
@@ -59,7 +59,11 @@ Also decided on 2026-12-17: remove Play the drive and printing (Print plan, and 
 
 Bug #100 showed a typed place is resolved silently: "Las Angeles" became the Griffith Observatory.
 
-- [ ] **10.1 Pick places as you type, and swap start and destination** (Bobby, 2026-12-18; built in the app's style, no design round). Suggestions under Starting location and Destination as you type, like Google Maps; a picked place is planned exactly, unpicked text plans as today. A ⇅ button swaps the two, including a phone's current location. Billing: Autocomplete (New) with a session token ending in Place Details (New) asking only `location,formattedAddress` (Essentials): the first 12 suggestion requests of a search are billed (10,000 free a month), then free; the details call is 10,000 free a month. Never ask details for `displayName` (Pro, and the session then bills at Enterprise + Atmosphere).
+- [x] **10.1 Pick places as you type, and swap start and destination** (#103) (Bobby, 2026-12-18; built in the app's style, no design round). Suggestions under Starting location and Destination as you type, like Google Maps; a picked place is planned exactly, unpicked text plans as today. A ⇅ button swaps the two, including a phone's current location. Billing: Autocomplete (New) with a session token ending in Place Details (New) asking only `location,formattedAddress` (Essentials): the first 12 suggestion requests of a search are billed (10,000 free a month), then free; the details call is 10,000 free a month. Never ask details for `displayName` (Pro, and the session then bills at Enterprise + Atmosphere).
+- [x] **Temperatures on a clear trip** (#104; Bobby, 2026-12-18, after he read quiet weather as "the weather isn't showing up"). A clear trip's sentence ends with the low and high temperature at the hours you'd be at each point: "Good to go. Dry roads the whole way · 22–46°F"; before the far-ahead note when there is one.
+- [x] **Bugs fixed:** #105 (status line after a swap, caught in review, fixed in #103) and #106 (a re-plan could reuse a trip planned for another departure; #107).
+
+Not yet tried against real Google (fakes only): the place suggestions and their details call. Enter with the list open picks the first suggestion (worker's choice). Known limits: picks aren't restored on relaunch (the text plans as typed), and a swap made while a pick's details call is pending drops that pick.
 
 ## Future ideas
 
@@ -104,3 +108,4 @@ Until then, in this order: run the app on a phone (Phase 5); put a daily quota c
 - 2026-12-18, overnight: Phase 9 done: What you saved (#92), place cards like Google Maps (#93), saved cars (#94), quiet weather (#95), open when you get there (#96); 127 tests. Apps built from 4a4295a (Mac signed and zipped, Windows zip, APK).
 - 2026-12-18: #98 (what you saved in the cost card) and #99 (find an open station) merged; Bobby tried Phase 9 on desktop and phone. Bug #100 (weather checked only every 50 mi, so nearly the same trip can get opposite verdicts) filed and left for later (Bobby). Phase 10 started: 10.1 place typeahead and swap.
 - 2026-12-18: Phase 8 done: Bobby confirmed Add a stop works on real trips (C4).
+- 2026-12-18, evening: Phase 10 done: place typeahead and swap (#103), temperatures on a clear trip (#104), bug #106 fixed (#107); 132 tests. Apps built from a6775fc (Mac signed and zipped, Windows zip, APK).
