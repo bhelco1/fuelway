@@ -5,6 +5,7 @@ const { METERS_PER_MILE, sliceRoute, projectMile } = require('./geo');
 const { stationPrice, median } = require('./prices');
 const { WEIGHTS } = require('./stops');
 const { nearbyPrices } = require('./savings'); // What you saved (plan 9.3)
+const { openAt, hoursOf } = require('./hours'); // Open when you get there (plan 9.2)
 
 class PlanError extends Error {}
 
@@ -32,6 +33,10 @@ function choose(candidates) {
  *   none was found (the stop's row then says so and the plan fuels as if there were no fill-up). It fills only when the tank
  *   arrives at half or less (#77), unless the stop's fillUp is 'always' (the driver's "Fill up anyway") or it is the fuel stop
  *   under the reserve grace (#61); otherwise its fillUp is { status: 'over-half' } and the plan fuels as if it were off.
+ * @param {object} [o.openHours]  Open when you get there (plan 9.2): { departure (ms), secPerMile, stopMinutes }. A candidate
+ *   known to be closed when the car would reach it is dropped while another in that search (open, or hours not listed)
+ *   remains; with none, the choice is as without hours. The arrival is estimated as addTimes times the trip: the route's
+ *   seconds per mile over the miles driven, plus the minutes at the stops before. Each fuel stop keeps its station's hours.
  */
 // Each stop has two miles (#32): `mile`, miles driven to it (road plus detours, for fuel), and `routeMile`, where it projects onto
 // the route polyline (the scale the trip timeline, the stops search and the map use). A detour adds to `mile`, not `routeMile`.
@@ -85,6 +90,16 @@ async function planTrip(o) {
   // A stop with a fill-up is the fuel stop if the tank reaches it no more than reserveGraceMiles of fuel past the reserve
   // point (Bobby, #61), and never past empty: the driver arrives a little under the reserve instead of stopping twice.
   const graceMi = Math.min(WEIGHTS.reserveGraceMiles, reserveMi);
+
+  // Open when you get there (plan 9.2): when the car reaches candidate `c` of the search from `pos`, in ms.
+  const oh = o.openHours;
+  const stopSeconds = s => 60 * (s.kind !== 'stop' ? oh.stopMinutes : s.fillUp && s.fillUp.status === 'filled' ? Math.max(s.minutes, oh.stopMinutes) : s.minutes);
+  const arrivalAt = c => {
+    let seconds = oh.secPerMile * (drivenMi + c.drive + detoursTo(c.along)) + stops.reduce((a, s) => a + stopSeconds(s), 0);
+    for (let j = next; j < extras.length && extras[j].mile <= c.along; j++) seconds += 60 * extras[j].minutes;
+    return oh.departure + seconds * 1000;
+  };
+  const openOnes = list => { const open = oh ? list.filter(c => openAt(c, arrivalAt(c)) !== false) : list; return open.length ? open : list; };
   for (;;) {
     // The next stop with a fill-up comes first if the tank reaches it within that grace; else, as without one: done if the
     // destination is in reach, otherwise a fuel stop.
@@ -130,8 +145,9 @@ async function planTrip(o) {
         candidates.push({ ...s, along: mile, offMiles, drive, listed: stationPrice(s.fuelPrices, fuel, now) });
       }
       // A fuel stop before a stop with a fill-up: one past it would refill a full tank, so take one past it only if none is before.
-      const before = k >= 0 ? candidates.filter(c => c.along < extras[k].mile) : candidates;
-      if (candidates.length) { picked = choose(before.length ? before : candidates); break; }
+      const pool = openOnes(candidates);
+      const before = k >= 0 ? pool.filter(c => c.along < extras[k].mile) : pool;
+      if (candidates.length) { picked = choose(before.length ? before : pool); break; }
     }
     if (!picked) throw new PlanError(`No gas station could be found between mile ${Math.round(pos)} and mile ${Math.round(reach)} that you can safely reach. Try a smaller reserve or a different route.`);
 
@@ -156,6 +172,7 @@ async function planTrip(o) {
       driveSeconds: !refilled && Number.isFinite(picked.driveSeconds) && picked.driveSeconds > 0 ? picked.driveSeconds : null,
       arrivalGallons: arrivalMi / mpg, arrivalFraction: arrivalMi / rangeMi,
       gallons, price, priceSource, updateTime, cost: gallons * price, ...nearbyPrices(searched, fuel, now),
+      ...(oh && hoursOf(picked)),
     });
     visited.add(picked.id);
     drivenMi += legMiles; pos = picked.along; loc = { lat: picked.lat, lng: picked.lng }; lastOff = picked.offMiles;

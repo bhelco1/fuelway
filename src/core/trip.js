@@ -33,7 +33,8 @@ function checkExtraStops(list) {
 }
 
 // `features` (the switches in features.js) decides which optional features may run; with one off, its code is never called.
-async function planFullTrip(input, { apiKey, fetchImpl, progress = () => {}, sleep, features = FEATURES } = {}) {
+// `now` is the planning moment (ms): prices' age and, with no departure asked for, when the trip leaves.
+async function planFullTrip(input, { apiKey, fetchImpl, progress = () => {}, sleep, features = FEATURES, now = Date.now() } = {}) {
   // A hand-edited switch like 'false' or 0 must not quietly count as on (or off).
   for (const [name, on] of Object.entries(features)) if (typeof on !== 'boolean') throw new TypeError(`Feature switch "${name}" must be true or false.`);
   const extraStops = features.stops ? checkExtraStops(input.extraStops) : [];
@@ -51,19 +52,25 @@ async function planFullTrip(input, { apiKey, fetchImpl, progress = () => {}, sle
   const r = await computeRoute(client, from, to);
   const points = decode(r.encodedPolyline);
   const route = buildRoute(points, r.meters);
-  const findStations = (pts, origin) => searchStations(client, pts, origin);
+  const findStations = (pts, origin) => searchStations(client, pts, origin, { hours: features.openHours });
   // Fill up at a food stop (plan 5.6): `fillUp` is on unless set to false; one station search per stop that may fill up (the
   // planner then decides whether the tank is low enough, #77).
   // fillUpAt is the station picked, or null when none with a price lies near enough (the plan then fuels as if it were off).
   const planned = await Promise.all(extraStops.map(async e => {
     if (e.fillUp === false) return e;
-    return { ...e, fillUpAt: await fillUpStation(e, route, { findStations, fuel: input.fuel }) };
+    return { ...e, fillUpAt: await fillUpStation(e, route, { findStations, fuel: input.fuel, now }) };
   }));
+  const stopMinutes = Number.isFinite(Number(input.stopMinutes)) && input.stopMinutes !== '' ? Number(input.stopMinutes) : 15;
+  // Open when you get there (plan 9.2): leaving at the departure asked for, else now, at the route's average speed.
+  const openHours = features.openHours && {
+    departure: validDeparture(input.departure) ? Date.parse(input.departure) : now,
+    secPerMile: route.totalMiles > 0 && r.seconds > 0 ? r.seconds / route.totalMiles : 60, stopMinutes,
+  };
   const plan = await planTrip({
     route, start: from,
     tankGal: Number(input.tank), mpg: Number(input.mpg), reserve: Number(input.reserve),
     startFraction: Number(input.startFraction ?? 1), fuel: input.fuel, backupPrice: Number(input.backupPrice) || 0,
-    findStations, progress, extraStops: planned,
+    findStations, progress, extraStops: planned, now, ...(openHours && { openHours }),
   });
   // Real drive time for the last leg (last fuel stop or fill-up at a stop -> destination); estimated if this call fails.
   let finalSeconds = null;
@@ -73,7 +80,6 @@ async function planFullTrip(input, { apiKey, fetchImpl, progress = () => {}, sle
     progress('Timing the last leg…');
     try { finalSeconds = (await computeRoute(client, { lat: at.lat, lng: at.lng }, to)).seconds; } catch { finalSeconds = null; }
   }
-  const stopMinutes = Number.isFinite(Number(input.stopMinutes)) && input.stopMinutes !== '' ? Number(input.stopMinutes) : 15;
   const timed = addTimes(plan, { routeSeconds: r.seconds, routeMiles: route.totalMiles, finalSeconds, stopMinutes });
   return {
     from, to, seconds: r.seconds, routeMiles: route.totalMiles, points, ...timed, routeLinks: buildRouteLinks({ from, to, stops: timed.stops }),

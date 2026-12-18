@@ -3,6 +3,7 @@
 
 const { encode } = require('./polyline');
 const { ApiError } = require('./http');
+const { HOURS_FIELDS, hoursOf } = require('./hours'); // Open when you get there (plan 9.2)
 
 const PLACES_SEARCH = 'https://places.googleapis.com/v1/places:searchText';
 const COMPUTE_ROUTES = 'https://routes.googleapis.com/directions/v2:computeRoutes';
@@ -33,7 +34,9 @@ const STATION_FIELDS = 'places.id,places.displayName,places.formattedAddress,pla
 
 // Gas stations along a stretch of road. `points` is that stretch ([lat,lng]); `origin` is where the car is now.
 // Each result includes driveMeters: Google's driving distance from origin to the station.
-async function searchStations(client, points, origin) {
+// `hours` (Open when you get there, plan 9.2) also asks for opening hours, at no extra cost (the search is already billed at
+// Enterprise + Atmosphere); a station whose hours are listed then carries currentOpeningHours and utcOffsetMinutes.
+async function searchStations(client, points, origin, { hours = false } = {}) {
   const data = await client.post(PLACES_SEARCH, {
     textQuery: 'gas station',
     includedType: 'gas_station',
@@ -41,7 +44,7 @@ async function searchStations(client, points, origin) {
     pageSize: 20,
     searchAlongRouteParameters: { polyline: { encodedPolyline: encode(points) } },
     routingParameters: { origin: { latitude: origin.lat, longitude: origin.lng }, travelMode: 'DRIVE' },
-  }, STATION_FIELDS);
+  }, hours ? `${STATION_FIELDS},${HOURS_FIELDS}` : STATION_FIELDS);
   const places = data.places || [], summaries = data.routingSummaries || [];
   return places.map((p, i) => {
     const legs = (summaries[i] && summaries[i].legs) || [];
@@ -56,6 +59,7 @@ async function searchStations(client, points, origin) {
       driveMeters: legs[0] && Number.isFinite(legs[0].distanceMeters) ? legs[0].distanceMeters : null,
       driveSeconds: legs[0] ? parseSeconds(legs[0].duration) : null,
       status: p.businessStatus || 'OPERATIONAL',
+      ...(hours && hoursOf(p)),
     };
   }).filter(s => Number.isFinite(s.lat) && Number.isFinite(s.lng) && s.status === 'OPERATIONAL');
 }

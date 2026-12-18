@@ -23,8 +23,11 @@ const ROUTE_MILES = 880, MPH = 63;
 // `fillUpNear` ([lat, lng], a food stop, plan 5.6) adds the FILL_UP stations around it to any gas-station search that passes
 // within 3 miles of it; `fillUpOnly` keeps just the named ones. calls.stationLines holds each gas-station search's polyline.
 // `routeMiles` sets the whole route's length; CONSISTENT_MILES matches the fake's own legs, which total far less than 880 (#32).
-function fakeGoogle({ failLastLeg = false, updateTime, mph = MPH, nearFuel = null, earlier = false, failStops = null, timed = null, fillUpNear = null, fillUpOnly = null, routeMiles = ROUTE_MILES } = {}) {
-  const calls = { geocode: [], route: [], routeTo: [], stations: 0, stationLines: [], urls: [], stops: [] };
+// `stationHours` (Open when you get there, plan 9.2), (station, i) => opening hours or null, gives gas stations hours, in
+// Mountain time, when the field mask asks for them (MIXED_HOURS: not listed, 5 am to 10 pm, 24 hours, in turn).
+// calls.stationMasks holds each gas-station search's field mask.
+function fakeGoogle({ failLastLeg = false, updateTime, mph = MPH, nearFuel = null, earlier = false, failStops = null, timed = null, fillUpNear = null, fillUpOnly = null, routeMiles = ROUTE_MILES, stationHours = null } = {}) {
+  const calls = { geocode: [], route: [], routeTo: [], stations: 0, stationLines: [], stationMasks: [], urls: [], stops: [] };
   const fetchImpl = async (url, opts) => {
     calls.urls.push(String(url));
     const body = JSON.parse(opts.body);
@@ -50,13 +53,17 @@ function fakeGoogle({ failLastLeg = false, updateTime, mph = MPH, nearFuel = nul
       calls.stations++;
       const line = decode(body.searchAlongRouteParameters.polyline.encodedPolyline), seg = line.filter((_, i) => i % 15 === 0);
       calls.stationLines.push(line);
+      const mask = opts.headers['X-Goog-FieldMask'];
+      calls.stationMasks.push(mask);
+      const hoursOf = (g, i) => (stationHours && mask.includes('places.currentOpeningHours') && stationHours(g, i)) || null;
       const o = body.routingParameters.origin, at = updateTime || new Date().toISOString();
       const fill = fillUpNear && line.some(p => haversineMiles(p, fillUpNear) <= 3)
         ? FILL_UP.filter(f => !fillUpOnly || fillUpOnly.includes(f.id)).map(f => ({ ...f, point: [fillUpNear[0] + f.miles / 69, fillUpNear[1]] })) : [];
       const gas = [...seg.map((p, i) => ({ id: 'st' + p.join(), name: 'Gas ' + i, point: p, type: 'REGULAR_UNLEADED', price: { units: '3', nanos: (i * 37 % 90) * 1e7 } })), ...fill];
       return jsonResponse(200, {
-        places: gas.map(g => ({ id: g.id, displayName: { text: g.name }, location: { latitude: g.point[0], longitude: g.point[1] },
-          fuelOptions: { fuelPrices: [{ type: g.type, price: g.price, updateTime: at }] } })),
+        places: gas.map((g, i) => ({ id: g.id, displayName: { text: g.name }, location: { latitude: g.point[0], longitude: g.point[1] },
+          fuelOptions: { fuelPrices: [{ type: g.type, price: g.price, updateTime: at }] },
+          ...(hoursOf(g, i) && { currentOpeningHours: hoursOf(g, i), utcOffsetMinutes: MOUNTAIN }) })),
         routingSummaries: gas.map(({ point: p }) => { const mi = haversineMiles([o.latitude, o.longitude], p) * 1.05; return { legs: [{ distanceMeters: mi * METERS_PER_MILE, duration: Math.round(mi / mph * 3600) + 's' }, { distanceMeters: 1000, duration: '60s' }] }; }),
       });
     }
@@ -83,6 +90,8 @@ function fakeDrive(a, b, mph = MPH) {
 // Opening hours: every day from `open` to `close` (24-hour clock), in the place's local time.
 const daily = (open, close) => ({ periods: Array.from({ length: 7 }, (_, day) => ({ open: { day, hour: open, minute: 0 }, close: { day, hour: close, minute: 0 } })) });
 const MOUNTAIN = -420; // utcOffsetMinutes in winter
+const ALL_DAY = { periods: [{ open: { day: 0, hour: 0, minute: 0 } }] }; // Google's form for open 24 hours
+const MIXED_HOURS = (g, i) => [null, daily(5, 22), ALL_DAY][i % 3];
 // One fixture for each rule in plan 5.4. `at`: where along the last 60 route miles of the searched stretch (0 start, 1 end):
 // the 60 miles past where the driver is at the asked time, unless the route ends sooner; or 'behind' (16 mi behind the
 // search's origin, the window's start). `extra`: seconds the visit adds to the drive. Each dropped place would rank in the top 3 if it were kept; Edge BBQ
@@ -144,4 +153,4 @@ function stopsReply(body, { mph, nearFuel, earlier, timed }) {
 
 const INPUT = { origin: 'Provo, UT', destination: 'Albany, OR', tank: 21.4, mpg: 18, reserve: 0.25, fuel: 'regular', startFraction: 1, stopMinutes: 15 };
 
-module.exports = { START, END, PTS, ROUTE_MILES, CONSISTENT_MILES, MPH, INPUT, STOP_PLACES, fakeGoogle, fakeDrive };
+module.exports = { START, END, PTS, ROUTE_MILES, CONSISTENT_MILES, MPH, INPUT, STOP_PLACES, MOUNTAIN, ALL_DAY, MIXED_HOURS, daily, fakeGoogle, fakeDrive };
