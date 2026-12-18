@@ -27,7 +27,7 @@ The weather on the map uses the Weather API: one call per forecast page of 24 ho
 - Among stations in the last ~30 miles of that reach, it picks the **cheapest** listed price for your fuel type.
 - A station known to be closed when you'd get there (from the departure you asked for, else now) is passed over while another in that search is open or doesn't list its hours; if every one is closed, it picks as if hours didn't count. Hours never stop a plan (see "Open when you get there").
 - If a station has no listed price (or it's older than 10 days), Fuelway uses the median of nearby stations' prices, then your backup price, and labels it as an estimate.
-- Under the plan, one sentence says what it saves against typical prices near your stops (see "What you saved").
+- In the COST AT THE PUMP card, one line says what the plan saves against typical prices near your stops (see "What you saved").
 - If no station can be reached safely, it tells you, rather than producing a plan you can't drive.
 
 ## Project layout
@@ -188,15 +188,15 @@ Removal leaves 102 tests (79 logic and conformance, 23 screen).
 
 ## What you saved (removable)
 
-Under the fuel plan, after the line that says what you'll spend, one sentence says how the plan compares with filling up at typical prices near your stops, e.g. "That's about $11 less than filling up at typical prices near your stops." in whole dollars. For each place you buy fuel (each fuel stop, and each fill-up at a food stop), the typical price is the median listed price of the stations that stop's own search found, counting only prices 10 days old or less (the same rule as the plan's prices). The typical cost is each place's gallons at its median; the saving is that less the cost at the pump. The sentence shows only when the saving is $1.00 or more and every place you buy fuel has a median from at least 3 priced stations; otherwise there is no sentence, never a "you'd pay more" and never a guess. It makes no requests: it uses the stations the plan already searched.
+In the COST AT THE PUMP card, under the gallons bought, one small line says how the plan compares with filling up at typical prices near your stops, e.g. "$11 less than typical prices near your stops", in whole dollars. For each place you buy fuel (each fuel stop, and each fill-up at a food stop), the typical price is the median listed price of the stations that stop's own search found, counting only prices 10 days old or less (the same rule as the plan's prices). The typical cost is each place's gallons at its median; the saving is that less the cost at the pump. The line shows only when the saving is $1.00 or more and every place you buy fuel has a median from at least 3 priced stations; otherwise there is no line, never a "you'd pay more" and never a guess. It makes no requests: it uses the stations the plan already searched.
 
-The switch is `savings` in `src/core/features.js`. Set it to `false` and the sentence is gone: the trip has no `savings`, and the plan is otherwise the same.
+The switch is `savings` in `src/core/features.js`. Set it to `false` and the line is gone: the trip has no `savings`, and the plan is otherwise the same.
 
 To remove the feature entirely:
 1. Delete `src/core/savings.js`.
 2. In `src/core/features.js`, delete `savings: true` from the switches.
 3. In `src/core/planner.js`, delete the `nearbyPrices` require line, `, nearbyMedian = null, nearbyCount = 0` from the fill-up's fields and `, nearbyMedian, nearbyCount` after `cost: gallons * price` in its `fillUp`, and `, ...nearbyPrices(searched, fuel, now)` from the fuel stop. In `src/core/stops.js`, delete the `nearbyPrices` require line and make `fillUpStation` end `return best;`. In `src/core/trip.js`, delete the `savings` require line and the `...(features.savings && …)` line in the return.
-4. In `src/renderer/app.js`, delete the block marked `What you saved`, two lines after the purchase line.
+4. In `src/renderer/app.js`, delete the comment marked `What you saved` and the two `$('saved')` lines after it (under the gallons line), and the `$('saved')` line in `clearResults`. In `src/renderer/index.html`, delete `<small id="saved" hidden></small>` from the COST AT THE PUMP card; in `src/renderer/styles.css`, delete the `.stat #saved` line.
 5. In `test/planner.test.js`, delete the `savings` require, `'nearbyMedian', 'nearbyCount'` from the fill-up's keys and the test `planner: savings: …` with its comment. In `test/trip.test.js`, delete `, savings: true` from `OFF_STOPS`, `'savings'` and `'nearbyMedian', 'nearbyCount'` from the key lists, the What you saved comment and the three lines after it in the fill-up test, and `'nearbyMedian', 'nearbyCount', 'savings'` from the snapshot's left-out keys (and its comment). In `test/flags-off.test.js`, delete `, savings: false` from `OFF`, make the first plan `const shipped = await …`, and delete the two asserts about `savings`.
 6. In `test/ui.test.js`, delete everything from `// ---------- what you saved (plan 9.3)` up to `// ---------- stops along the way (row C3)`.
 7. Docs: delete the "What you saved" line under "How stops are chosen", `savings.js` from "Project layout", "what the plan saves…" and "what you saved" from "Tests", and this section; update the test counts here and in `CLAUDE.md`. Removing tests changes what CI reports to testpulse (see `CLAUDE.md`).

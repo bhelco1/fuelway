@@ -62,6 +62,7 @@ $('settingsForm').onsubmit = async e => {
 function clearResults() {
   ['distance', 'count', 'total', 'totalTime'].forEach(id => $(id).textContent = '—');
   $('countNote').hidden = true;
+  $('saved').hidden = true; $('saved').textContent = '';
   $('timeNote').textContent = 'Driving plus fuel stops';
   $('duration').textContent = 'Your route, by road'; $('range').textContent = 'With a reserve built in';
   $('gallons').textContent = "Using each station's price";
@@ -118,6 +119,9 @@ function render(t, input) {
   $('range').textContent = `Up to ${Math.floor(longest)} mi between stops`;
   $('total').textContent = money(t.pumpCost);
   $('gallons').textContent = bought ? `${t.gallonsBought.toFixed(1)} gal bought${t.allPricesListed ? ' · all live prices' : ''}` : 'No fuel stops needed';
+  // What you saved (plan 9.3; removable: these two lines, see README). The core sends savings only when there is one to show.
+  $('saved').textContent = t.savings ? `$${Math.round(t.savings.saved).toLocaleString('en-US')} less than typical prices near your stops` : '';
+  $('saved').hidden = !t.savings;
   $('maplabel').textContent = `${t.from.address} → ${t.to.address}`;
 
   // The stop rows feature files may add to (fuelway:planned's view.rows): index counts within each kind.
@@ -151,8 +155,6 @@ function render(t, input) {
   $('purchase').textContent = bought
     ? `You'll spend about ${money(t.pumpCost)} on ${t.gallonsBought.toFixed(1)} gallons of ${FUEL_NAMES[input.fuel] || input.fuel} at the stops above. The trip burns ${t.gallonsUsed.toFixed(1)} gallons in all, including what you start with.`
     : `You can make it on what's in the tank. The trip burns about ${t.gallonsUsed.toFixed(1)} gallons.`;
-  // What you saved (plan 9.3; removable: this block, see README). The core sends savings only when there is one to show.
-  if (t.savings) $('purchase').textContent += ` That's about $${Math.round(t.savings.saved).toLocaleString('en-US')} less than filling up at typical prices near your stops.`;
 
   if (layer) {
     const line = L.polyline(t.points, { color: '#216451', weight: 5 }).addTo(layer);
