@@ -43,7 +43,7 @@
     {
       "id": "8",
       "name": "Stops along the way",
-      "status": "active"
+      "status": "done"
     },
     {
       "id": "9",
@@ -59,7 +59,7 @@
   "now": "Building 10.1: pick places as you type, and swap start and destination. Phase 9 done and tried by Bobby on desktop and phone.",
   "next": [
     "Merge 10.1 after review, then new builds",
-    "Finish C4 with Bobby, then D1r: share the builds",
+    "D1r: share the builds",
     "Later: bug #100 (weather every 50 mi), live trip mode, gas-desert warnings"
   ],
   "waitingOnBobby": [
