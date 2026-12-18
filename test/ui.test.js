@@ -1061,7 +1061,8 @@ test('ui: stops: every "Around" time can be searched; 12:30 pm, inside a fuel st
   // The fake's route as long as its legs (#32), so a filled stop's estimated time matches the search's. Leaving Mon 8:00 am
   // Mountain, the first fuel stop (Gas 10) runs from 12:27 to 12:42 pm.
   const dep = mountain(8, 0), at = mountain(12, 30);
-  const fake = more => fakeGoogle({ updateTime: '2026-12-01T00:00:00Z', routeMiles: CONSISTENT_MILES, ...more }).fetchImpl;
+  const pricedAt = new Date().toISOString(); // one instant for every plan here; fresh, since prices over 10 days old are dropped
+  const fake = more => fakeGoogle({ updateTime: pricedAt, routeMiles: CONSISTENT_MILES, ...more }).fetchImpl;
   const trip = await planFullTrip({ ...INPUT, departure: new Date(dep).toISOString() }, { apiKey: 'k', fetchImpl: fake() });
   const fuel = trip.stops[0], leave = fuel.arriveAfterSeconds + trip.stopMinutes * 60;
   assert.ok(at > dep + fuel.arriveAfterSeconds * 1000 && at <= dep + leave * 1000, '12:30 pm is while stopped at the first fuel stop');

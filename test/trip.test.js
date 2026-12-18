@@ -83,7 +83,7 @@ const extraAt = (i, more = {}) => ({ id: 'X' + i, name: 'Place ' + i, address: '
   driveMeters: 1000, driveSeconds: 60, backMeters: 1000, backSeconds: 60, detourMeters: 1609.344, detourSeconds: 120, ...more });
 
 test('trip: no extra stops, an empty list, or the switch off all give today\'s trip exactly; bad stops are refused', async () => {
-  const updateTime = '2026-12-01T00:00:00Z';
+  const updateTime = new Date().toISOString();
   const plan = (input, features) => planFullTrip(input, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime }).fetchImpl, features });
   const base = await plan(INPUT);
   // Snapshot of the trip as it was before extra stops existed (main at ef223ce).
@@ -110,7 +110,7 @@ test('trip: no extra stops, an empty list, or the switch off all give today\'s t
 });
 
 test('trip: extra stops ride along in trip order, in the totals and in the Send-to-phone links, split at 9 per link', async () => {
-  const updateTime = '2026-12-01T00:00:00Z';
+  const updateTime = new Date().toISOString();
   const base = await planFullTrip(INPUT, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime }).fetchImpl });
   const extras = [100, 300, 500, 700, 900, 1100, 1300, 1500, 1560].map(i => extraAt(i));
   const t = await planFullTrip({ ...INPUT, extraStops: [...extras].reverse() }, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime }).fetchImpl });
@@ -139,7 +139,7 @@ test('trip: extra stops ride along in trip order, in the totals and in the Send-
 });
 
 test('trip: search for a stop, add the best pick, re-plan: its detour and minutes are in the totals, and the timeline shows it as a stop', async () => {
-  const updateTime = '2026-12-01T00:00:00Z';
+  const updateTime = new Date().toISOString();
   const departure = '2026-12-07T09:00:00-07:00';
   const base = await planFullTrip({ ...INPUT, departure }, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime }).fetchImpl });
   const found = await findStops(base, { query: 'tacos', at: Date.parse(departure) + 2 * 3600 * 1000 }, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime }).fetchImpl });
@@ -167,7 +167,7 @@ test('trip: search for a stop, add the best pick, re-plan: its detour and minute
 // Fill up at a food stop (plan 5.6). The fake's fill-up stations sit around the stop: the nearest priced one within a mile is
 // fill-near (0.6 mi); fill-cheaper (0.9 mi) and fill-out (1.05 mi) are cheaper, and fill-unpriced (0.2 mi) sells only diesel.
 // Planner searches are counted by their progress lines, so whatever else the fake was asked is the fill-up's searches.
-const FILL_AT = 950, updated = '2026-12-01T00:00:00Z', departure = '2026-12-07T09:00:00-07:00';
+const FILL_AT = 950, updated = new Date().toISOString(), departure = '2026-12-07T09:00:00-07:00';
 async function fillPlan(extraStops, fake = {}, features) {
   const g = fakeGoogle({ updateTime: updated, ...fake });
   let planner = 0;
@@ -199,13 +199,14 @@ test('trip: a food stop fills up at the nearest priced station within a mile, wi
   assert.deepEqual(new URL(t.routeLinks[0].url).searchParams.get('waypoints').split('|'), t.stops.map(s => `${s.lat.toFixed(5)},${s.lng.toFixed(5)}`), 'one waypoint for it');
 
   // Off is C1's plan exactly: a snapshot of this trip taken on main at 1dc460a, before fill-ups existed, with no searches. Stops
-  // have since gained routeMile (#32), left out of the hash.
+  // have since gained routeMile (#32), left out of the hash; so is updateTime, the price date, which is the day the test runs
+  // (prices over 10 days old are dropped). Hash recomputed at 1dc460a without updateTime.
   const c1 = await fillPlan([extraAt(FILL_AT, { fillUp: false })]);
   assert.equal(c1.fillSearches, 0);
   assert.deepEqual(c1.t.stops.map(s => s.id), ['st41.703,-115.588', 'X950', 'st43.191,-119.556', 'st44.79471,-123.83257']);
   assert.deepEqual([c1.t.miles, c1.t.totalSeconds, c1.t.pumpCost], [772.9581925076174, 48426, 130.17884094485217]);
-  const c1Then = JSON.stringify(c1.t, (k, v) => (k === 'routeMile' ? undefined : v));
-  assert.equal(createHash('sha256').update(c1Then).digest('hex').slice(0, 16), '8b7b4ba12b88584e');
+  const c1Then = JSON.stringify(c1.t, (k, v) => (k === 'routeMile' || k === 'updateTime' ? undefined : v));
+  assert.equal(createHash('sha256').update(c1Then).digest('hex').slice(0, 16), '8aa4e0f5d4ad7b8a');
   // Removing the stop gives back the plan from before it.
   const before = await fillPlan([]), removed = await fillPlan([]);
   assert.deepEqual(removed.t, before.t);

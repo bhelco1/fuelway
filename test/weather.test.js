@@ -15,9 +15,11 @@ const HOUR = 3600000, MIN = 60000;
 // Mon 7 Dec 2026, 5:20 am in Denver (MST, UTC-7). The last candidate departure is Fri 11 Dec, 6 pm MST = 12 Dec 01:00 UTC.
 const NOW = Date.parse('2026-12-07T12:20:00Z');
 const LAST_DEPARTURE = Date.parse('2026-12-12T01:00:00Z');
+// Price timestamps: one fixed instant per run, so re-plans compare exactly; fresh, since prices over 10 days old are dropped.
+const PRICED_AT = new Date().toISOString();
 const START = { lat: 40.23, lng: -111.66 }; // fake-google's start, rounded to 0.01°
 const noSleep = async () => {};
-const tripOnce = planFullTrip(INPUT, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime: '2026-12-07T00:00:00Z' }).fetchImpl });
+const tripOnce = planFullTrip(INPUT, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime: PRICED_AT }).fetchImpl });
 // Each test gets its own copy, so one test's changes can't hide another's.
 const planned = async () => structuredClone(await tripOnce);
 const run = (trip, fake, opts = {}) => weatherFor(trip, { apiKey: 'KEY', fetchImpl: fake.fetchImpl, now: NOW, sleep: noSleep, cache: createForecastCache(), ...opts });
@@ -99,7 +101,7 @@ test('weather: call budget: ≤ 30 points, one chain per point, ≤ 6 at a time,
   // #52: re-plans reuse every forecast that still reaches far enough; only places not fetched yet are asked for.
   const seen = [...chains];
   const replan = async (input, google = {}) => {
-    const next = await planFullTrip(input, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime: '2026-12-07T00:00:00Z', ...google }).fetchImpl });
+    const next = await planFullTrip(input, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime: PRICED_AT, ...google }).fetchImpl });
     const step = fakeWeather({ now: NOW }), had = new Set(seen);
     const result = await run(next, step, { cache });
     assert.equal(result.status, 'ok');
