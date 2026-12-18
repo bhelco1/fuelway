@@ -11,6 +11,7 @@ const { buildRoute, sliceRoute, projectMile, pointAtMile, haversineMiles, METERS
 const { stationPrice } = require('./prices');
 const { nearbyPrices } = require('./savings');
 const { buildTimeline, anchorsOf, positionAt, stoppedAt, placeLabel, townOf } = require('./timeline');
+const { openAt, hoursOf } = require('./hours');
 const FEATURES = require('./features');
 
 // Ranking and limits (D7: start with these, tune after use).
@@ -36,7 +37,6 @@ const STOP_FIELDS = 'places.id,places.displayName,places.formattedAddress,places
   + 'places.currentOpeningHours,places.utcOffsetMinutes,places.businessStatus,'
   + 'places.priceRange,places.priceLevel,places.primaryTypeDisplayName,places.accessibilityOptions,routingSummaries';
 const OFF_ROAD = "You're not on the road at that time with this departure. Pick another time.";
-const WEEK = 7 * 1440;
 
 const parseSeconds = d => (typeof d === 'string' ? parseFloat(d) : Number(d));
 const toMs = t => (t instanceof Date ? t.getTime() : typeof t === 'string' ? Date.parse(t) : Number(t));
@@ -44,26 +44,6 @@ const leg = l => {
   const meters = l && Number(l.distanceMeters), seconds = l && parseSeconds(l.duration);
   return Number.isFinite(meters) && Number.isFinite(seconds) ? { meters, seconds } : null;
 };
-
-// Open at `arrival` (ms) by the place's listed hours: true, false, or null when hours or its UTC offset aren't listed.
-// currentOpeningHours holds the next seven days in the place's local time, special hours included; an empty list means
-// never open; an open with no close is always open.
-function openAt(place, arrival) {
-  const hours = place.currentOpeningHours, offset = place.utcOffsetMinutes;
-  if (!hours || !Array.isArray(hours.periods) || !Number.isFinite(offset)) return null;
-  const local = new Date(arrival + offset * 60000);
-  const m = local.getUTCDay() * 1440 + local.getUTCHours() * 60 + local.getUTCMinutes();
-  const at = p => p.day * 1440 + (p.hour || 0) * 60 + (p.minute || 0);
-  for (const p of hours.periods.slice(0, 50)) {
-    if (!p || !p.open) continue;
-    if (!p.close) return true;
-    const o = at(p.open);
-    let c = at(p.close);
-    if (c <= o) c += WEEK;
-    if ((m >= o && m < c) || (m + WEEK >= o && m + WEEK < c)) return true;
-  }
-  return false;
-}
 
 // What a card shows above the trip facts, as a Google Maps listing does (canvas handoff v2, item 2): the rating to one
 // decimal and in stars rounded to the nearest half, the review count, the price, the place type, a wheelchair-accessible
@@ -260,7 +240,7 @@ async function fillUpStation(stop, route, { findStations, fuel, now = Date.now()
   for (const s of found) {
     const listed = stationPrice(s.fuelPrices, fuel, now), distanceMiles = haversineMiles([stop.lat, stop.lng], [s.lat, s.lng]);
     if (!listed || !(distanceMiles <= WEIGHTS.nearFuelMiles) || (best && best.distanceMiles <= distanceMiles)) continue;
-    best = { station: { id: s.id, name: s.name, address: s.address, lat: s.lat, lng: s.lng }, distanceMiles, price: listed.price, updateTime: listed.updateTime };
+    best = { station: { id: s.id, name: s.name, address: s.address, lat: s.lat, lng: s.lng, ...hoursOf(s) }, distanceMiles, price: listed.price, updateTime: listed.updateTime };
   }
   return best && { ...best, ...nearbyPrices(found, fuel, now) }; // What you saved (plan 9.3)
 }
