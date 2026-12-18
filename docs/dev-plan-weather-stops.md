@@ -226,7 +226,7 @@ Status: `todo`, `active`, `review`, `done`, `blocked (reason)`.
 | C1 | Planner `extraStops` per 5.3, and `routelink.js` waypoints. | `planner.js`, `trip.js`, `routelink.js`, tests | Acceptance in 5.3; existing planner tests unchanged and green | done |
 | C2 | `stops.js` (core) per 5.4, fake results added to `test/fake-google.js`, bridge method. | `src/core/stops.js`, bridge files, tests | Acceptance in 5.4 | done |
 | C3 | `src/renderer/stops.js`: the box, results, add/remove, stop row in the plan, inclusion in Send to phone and the printed sheet. | renderer files, UI tests | UI tests both sizes; removing a stop restores the previous plan exactly | done |
-| C4 | Real-key check with Bobby; README "Stops along the way (removable)". | README | Bobby's go-ahead | todo |
+| C4 | Real-key check with Bobby; README "Stops along the way (removable)". | README | Bobby's go-ahead | done |
 | C5 | Fill up at a food stop, core, per 5.6: `fillUp`, the station search near the stop, the planner treating it as a fuel stop. | `trip.js`, `planner.js`, `google.js` if needed, tests | Acceptance in 5.6 (core parts) | done |
 | C6 | Fill up at a food stop, screen: the row's fill-up line and Skip/Fill toggle, balloon, Send to phone and print. | renderer files, UI tests | Acceptance in 5.6 (screen parts); UI tests both sizes | done |
 
@@ -283,3 +283,4 @@ Radar, precipitation tiles or any weather map layer beyond 5.5's balloons and ro
 - 2026-12-08: Bobby's LA to New York test found the query field squeezed by the #72 fix (#76), a 5.2-gallon fill-up 43 minutes in (#77), an unexplained added stop (#78, not seen again on re-test) and no way to leave now (#79). Decisions: "Now" plus every half hour (5.5); fill up at food stops only at half a tank or less (5.6). #71 confirmed on a real trip.
 - 2026-12-08: Bobby confirmed #76, #77 and #79 on his phone, and found #78's cause: a stop added for one departure stays when the leave time changes, at a new time, with nothing said. Decision: keep it and flag it when it moves outside the window it was found for (5.4).
 - 2026-12-09: Bobby asked the designer about #78 (canvas page Moved-Stops). He chose its option 2: a bottom sheet only when a stop moves more than 30 min, asked once per stop, measured from the stop's arrival when added. It replaces the row note (PR #85, reworked).
+- 2026-12-18: C4 done. Bobby used Add a stop on real trips with real Google data, desktop and phone: "add a stop works, mark it done". The README section "Stops along the way (removable)" was already in place.
