@@ -8,10 +8,11 @@ const { planFullTrip } = require('../src/core/trip');
 const { weatherFor, createForecastCache } = require('../src/core/weather');
 const { findStops } = require('../src/core/stops');
 const { formatTime } = require('../src/core/timeline');
-const { INPUT, CONSISTENT_MILES, MIXED_HOURS, daily, fakeGoogle } = require('./fake-google');
+const { INPUT, SUGGESTIONS, CONSISTENT_MILES, MIXED_HOURS, daily, fakeGoogle } = require('./fake-google');
 const { fakeWeather } = require('./fake-weather');
 const { jsonResponse } = require('./helpers');
 const { createCarsApi } = require('../src/core/cars');
+const { suggestPlaces, pickPlace } = require('../src/core/places');
 
 let chromium;
 try { ({ chromium } = require('playwright-core')); } catch { /* reported below */ }
@@ -118,8 +119,8 @@ const stopFixtures = () => (stopsBuilt = stopsBuilt || (async () => {
 // Saved cars go through the real core (src/core/cars.js) in Node: `cfg.cars` is what the bridge has stored (by default one
 // car with INPUT's tank, MPG and fuel; null: nothing stored yet, so cfg.lastInputs may become "My car"). It survives a reload.
 const TEST_CARS = { cars: [{ id: 'c1', name: 'Test car', tank: INPUT.tank, mpg: INPUT.mpg, fuel: INPUT.fuel }], chosen: 'c1', note: false };
-async function open(cfg, viewport = DESKTOP, { realStops, realWeather } = {}) {
-  const context = await browser.newContext({ viewport, bypassCSP: true, ...(cfg.timezoneId && { timezoneId: cfg.timezoneId }) });
+async function open(cfg, viewport = DESKTOP, { realStops, realWeather, realPlaces } = {}) {
+  const context = await browser.newContext({ viewport, bypassCSP: true, ...(cfg.touch && { hasTouch: true }), ...(cfg.timezoneId && { timezoneId: cfg.timezoneId }) });
   await context.route('https://tile.googleapis.com/**', r => r.fulfill({ status: 204 })); // no real map traffic
   const page = await context.newPage();
   let carsStored = cfg.cars === undefined ? TEST_CARS : cfg.cars;
@@ -127,10 +128,11 @@ async function open(cfg, viewport = DESKTOP, { realStops, realWeather } = {}) {
   await page.exposeFunction('__cars', (method, args) => cars[method](...args));
   if (realStops) await page.exposeFunction('__findStops', realStops);
   if (realWeather) await page.exposeFunction('__weatherFor', realWeather);
+  if (realPlaces) await page.exposeFunction('__places', realPlaces);
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(c => {
-    window.__calls = { plan: [], mapSession: 0, setKey: [], copy: [], weather: [], stops: [] };
+    window.__calls = { plan: [], mapSession: 0, setKey: [], copy: [], weather: [], stops: [], places: [] };
     let planCount = 0, weatherCount = 0, stopsCount = 0;
     window.fuelway = {
       getSettings: async () => ({ hasKey: c.hasKey !== false || window.__keySaved === true, builtIn: true, keyHint: '', lastInputs: c.lastInputs || null }),
@@ -165,6 +167,9 @@ async function open(cfg, viewport = DESKTOP, { realStops, realWeather } = {}) {
         const s = (c.stops || [])[stopsCount++] || (c.stops || []).at(-1);
         return !s || s.error ? { ok: false, error: s ? s.error : 'No stops in this test.' } : { ok: true, result: s.result };
       },
+      // Place picker: answered in Node by the real core over the fake Google when the test passes realPlaces.
+      autocomplete: async (text, token) => { window.__calls.places.push(['autocomplete', text, token]); return { ok: true, result: window.__places ? await window.__places('autocomplete', [text, token]) : [] }; },
+      placeDetails: async (placeId, token) => { window.__calls.places.push(['details', placeId, token]); return window.__places ? { ok: true, result: await window.__places('details', [placeId, token]) } : { ok: false, error: 'No places in this test.' }; },
       mapSession: async () => { const n = ++window.__calls.mapSession; return n <= (c.mapFailures || 0) ? { ok: false, error: 'Map tiles unavailable. Enable "Map Tiles API".' } : { ok: true, session: 'S', key: 'K' }; },
       onProgress: () => {},
       platform: c.phone ? 'phone' : 'desktop',
@@ -370,6 +375,166 @@ test('ui: last trip\'s settings come back on reopen, except a GPS start', async 
   assert.equal(await page.inputValue('#reserve'), '0.35'); assert.equal(await page.inputValue('#startFraction'), '0.5');
   assert.equal(await page.inputValue('#backupPrice'), '4.25'); assert.equal(await page.inputValue('#stopMinutes'), '30');
   await context.close();
+});
+
+// ---------- place picker (bug #100): remove the tests whose names start with `ui: place picker` with src/renderer/places.js
+const PICKER = { weather: false, stops: false, placePicker: true };
+// Place suggestions and details through the real core over the fake Google, in Node. `hold` (text => promise) keeps the
+// answer for that text back until the promise resolves, as a slow network would.
+function placesOver(fake, hold = new Map()) {
+  const opts = { apiKey: 'k', fetchImpl: fake.fetchImpl, features: PICKER };
+  return async (method, [a, token]) => {
+    if (hold.has(a)) await hold.get(a);
+    return method === 'autocomplete' ? suggestPlaces(a, token, opts) : pickPlace(a, token, opts);
+  };
+}
+const optionTexts = (page, list) => page.$$eval(`#${list} li`, lis => lis.map(li => [li.querySelector('.placemain').textContent, li.querySelector('.placesecondary').textContent]));
+const typeFast = (page, sel, t) => page.type(sel, t, { delay: 40 }); // well under the 250 ms pause between keys
+const SETTLE = 450; // past the 250 ms pause and the answer
+const until = async (check, ms = 5000) => { const end = Date.now() + ms; while (!check()) { if (Date.now() > end) throw new Error('timed out'); await new Promise(r => setTimeout(r, 20)); } };
+const place = id => { const p = SUGGESTIONS.find(s => s.placeId === id); return { name: p.main, address: p.address, lat: p.location.latitude, lng: p.location.longitude, placeId: id }; };
+const PLACE_KEYS = ['originPlace', 'destinationPlace', 'destinationLatLng'];
+
+test('ui: place picker: suggestions come 250 ms after typing stops, from 3 characters: one request for fast typing, none for text already asked in that search; main text bold, the rest muted; ↑/↓ and Enter pick, Esc closes, Enter with the list closed plans; a pick ends its session (same token on the details, a new one after) and plans from its place; editing it drops it; an answer for older text never replaces a newer list', async () => {
+  const fake = fakeGoogle(), hold = new Map();
+  const { page, context, errors } = await open({ features: PICKER, results: [{ result: sample }] }, DESKTOP, { realPlaces: placesOver(fake, hold) });
+  await page.waitForSelector('#swapEnds', { state: 'visible' });
+  const asked = () => fake.calls.autocomplete.map(c => c.body.input), tokens = () => fake.calls.autocomplete.map(c => c.body.sessionToken);
+
+  await page.click('#origin');
+  await typeFast(page, '#origin', 'Pr');
+  await page.waitForTimeout(SETTLE);
+  assert.deepEqual(asked(), [], 'under 3 characters nothing is asked');
+  await typeFast(page, '#origin', 'ovo');
+  await page.waitForSelector('#originList li');
+  assert.deepEqual(asked(), ['Provo'], 'fast typing: one request, for the text when typing stopped');
+  assert.deepEqual([await page.getAttribute('#origin', 'role'), await page.getAttribute('#origin', 'aria-expanded'), await page.getAttribute('#origin', 'aria-controls'), await page.getAttribute('#originList', 'role')],
+    ['combobox', 'true', 'originList', 'listbox']);
+  assert.deepEqual(await optionTexts(page, 'originList'), [['Provo', 'UT, USA'], ['Los Angeles', 'CA, USA'], ['Las Vegas', 'NV, USA'], ['Las Cruces', 'NM, USA'], ['Albany', 'OR, USA']], 'up to 5, as Google ranks them');
+  assert.deepEqual(await page.$eval('#originList li', li => [getComputedStyle(li.querySelector('.placemain')).fontWeight, getComputedStyle(li.querySelector('.placesecondary')).color]), ['700', 'rgb(104, 124, 116)']);
+  for (const key of ['ArrowDown', 'ArrowDown', 'ArrowUp']) await page.keyboard.press(key);
+  assert.deepEqual(await page.$$eval('#originList li', lis => lis.map(li => li.getAttribute('aria-selected'))), ['true', 'false', 'false', 'false', 'false']);
+  assert.equal(await page.getAttribute('#origin', 'aria-activedescendant'), 'originOption0');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.inputValue('#origin'), 'Provo, UT, USA', 'the field shows the main and secondary text');
+  assert.equal(await page.isVisible('#originList'), false);
+  await until(() => fake.calls.details.length === 1);
+  assert.deepEqual(fake.calls.details[0], { placeId: 'pid-provo', sessionToken: tokens()[0], fields: 'location,formattedAddress', fieldMask: undefined }, 'the details end the same session');
+
+  // Destination: a search's repeated text is not asked again; the mouse picks; after a pick a new search has a new token.
+  await page.click('#destination');
+  await typeFast(page, '#destination', 'Las V');
+  await page.waitForSelector('#destinationList li');
+  await typeFast(page, '#destination', 'e');
+  await page.waitForTimeout(SETTLE);
+  await page.keyboard.press('Backspace');
+  await page.waitForTimeout(SETTLE);
+  assert.deepEqual(asked(), ['Provo', 'Las V', 'Las Ve'], '"Las V" again is answered from the search\'s own list');
+  assert.deepEqual(await optionTexts(page, 'destinationList').then(o => o[0]), ['Las Vegas', 'NV, USA']);
+  assert.ok(tokens()[1] !== tokens()[0] && tokens()[2] === tokens()[1], 'one token per field per search');
+  await page.click('#destinationList li >> nth=0');
+  assert.equal(await page.inputValue('#destination'), 'Las Vegas, NV, USA');
+  await until(() => fake.calls.details.length === 2);
+  assert.equal(fake.calls.details[1].sessionToken, tokens()[1]);
+  await page.press('#destination', 'ControlOrMeta+A');
+  await typeFast(page, '#destination', 'Albany');
+  await page.waitForSelector('#destinationList li');
+  assert.equal(asked()[3], 'Albany');
+  assert.ok(![tokens()[0], tokens()[1]].includes(tokens()[3]), 'a search after a pick has a new session token');
+  await page.keyboard.press('Enter');
+  await until(() => fake.calls.details.length === 3);
+  // Editing the picked text drops the pick, even when it is typed back as it was.
+  await page.press('#destination', 'End'); await typeFast(page, '#destination', 'x'); await page.keyboard.press('Backspace');
+  assert.equal(await page.inputValue('#destination'), 'Albany, OR, USA');
+  await page.waitForSelector('#destinationList li');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.isVisible('#destinationList'), false, 'Esc closes the list');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.stop .legtime');
+  const [sent] = await page.evaluate(() => window.__calls.plan);
+  assert.deepEqual(sent.originPlace, place('pid-provo'), 'the start is planned from its pick');
+  assert.equal(sent.destination, 'Albany, OR, USA');
+  assert.equal('destinationPlace' in sent, false, 'the edited destination is planned as typed text');
+
+  // A slow answer for older text arrives after the list for newer text: the newer list stays.
+  let release;
+  hold.set('Las', new Promise(r => { release = r; }));
+  await page.fill('#destination', '');
+  await typeFast(page, '#destination', 'Las');
+  await page.waitForTimeout(SETTLE);
+  await typeFast(page, '#destination', ' C');
+  await page.waitForSelector('#destinationList li');
+  release();
+  await until(() => asked().includes('Las'));
+  await page.waitForTimeout(100);
+  assert.deepEqual((await optionTexts(page, 'destinationList'))[0], ['Las Cruces', 'NM, USA']);
+  // No GPS position at either end: a swap clears the status line, which no longer describes the form.
+  assert.match(await text(page, '#status'), /^Trip ready/);
+  await page.click('#swapEnds');
+  assert.equal(await text(page, '#status'), '');
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('ui: place picker: on a phone Use my current location stays the first way to set the start, the list fits 390 px and a tap picks; ⇅ swaps the text, the picks and the GPS position, and the trip goes the other way; with the switch off there is no list, no ⇅ and no request, and the trip input is as before', async () => {
+  const fake = fakeGoogle();
+  const { page, context, errors } = await open({ phone: true, touch: true, features: PICKER, results: [{ result: sample }] }, PHONE, { realPlaces: placesOver(fake) });
+  await page.waitForSelector('#swapEnds', { state: 'visible' });
+  assert.equal(await page.getAttribute('#swapEnds', 'aria-label'), 'Swap start and destination');
+  const [locate, swap, dest] = await Promise.all(['#locate', '#swapEnds', '#destination'].map(s => page.locator(s).boundingBox()));
+  assert.ok(locate.y < swap.y && swap.y + swap.height <= dest.y + 1, 'Use my current location sits under the start, ⇅ between the two fields');
+  const onTop = await page.evaluate(() => ['locate', 'swapEnds', 'destination'].map(id => {
+    const r = document.getElementById(id).getBoundingClientRect(), hit = document.elementFromPoint(r.x + 12, r.y + r.height / 2);
+    return hit && hit.closest('#' + id) ? id : hit && (hit.id || hit.tagName);
+  }));
+  assert.deepEqual(onTop, ['locate', 'swapEnds', 'destination'], 'nothing covers Use my current location, ⇅ or the destination');
+  await page.tap('#locate');
+  await page.waitForFunction(() => document.getElementById('origin').value === 'Current location');
+  await page.tap('#destination');
+  await typeFast(page, '#destination', 'Albany');
+  await page.waitForSelector('#destinationList li');
+  const list = await page.locator('#destinationList').boundingBox();
+  assert.ok(list.x >= 0 && list.x + list.width <= PHONE.width, `the list fits the phone (${list.x}, ${list.width})`);
+  assert.ok((await page.$$eval('#destinationList li', lis => lis.map(li => li.getBoundingClientRect().height))).every(h => h >= 44), 'rows are 44 px touch targets');
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth) <= 0, 'nothing overflows');
+  await page.tap('#destinationList li >> nth=0');
+  await until(() => fake.calls.details.length === 1);
+  assert.equal(await page.inputValue('#destination'), 'Albany, OR, USA');
+
+  const GPS = { lat: 40.25, lng: -111.65 }, ALBANY = place('pid-albany');
+  const plan = async n => {
+    await page.tap('#submit');
+    await page.waitForFunction(k => window.__calls.plan.length === k && !document.getElementById('submit').disabled, n);
+    const sent = (await page.evaluate(() => window.__calls.plan))[n - 1];
+    return [sent.origin, sent.destination, sent.originLatLng || null, ...PLACE_KEYS.map(k => sent[k] || null)];
+  };
+  assert.deepEqual(await plan(1), ['Current location', 'Albany, OR, USA', GPS, null, ALBANY, null]);
+  assert.match(await text(page, '#status'), /^Trip ready/);
+  await page.tap('#swapEnds');
+  assert.deepEqual([await page.inputValue('#origin'), await page.inputValue('#destination')], ['Albany, OR, USA', 'Current location']);
+  assert.equal(await text(page, '#status'), 'Heading to your current location.', 'the status line follows the GPS position');
+  assert.deepEqual(await plan(2), ['Albany, OR, USA', 'Current location', null, ALBANY, null, GPS], 'the pick and the GPS position change ends');
+  await page.tap('#swapEnds');
+  assert.equal(await text(page, '#status'), 'Starting from your current location.');
+  assert.deepEqual(await plan(3), ['Current location', 'Albany, OR, USA', GPS, null, ALBANY, null], 'and back');
+  assert.deepEqual(errors, []);
+  await context.close();
+
+  const offFake = fakeGoogle();
+  const off = await open({ features: { weather: false, stops: false, placePicker: false }, results: [{ result: sample }] }, DESKTOP, { realPlaces: placesOver(offFake) });
+  await fill(off.page);
+  await typeFast(off.page, '#destination', 'Las Angeles');
+  await off.page.waitForTimeout(SETTLE);
+  assert.equal(await off.page.isVisible('#destinationList'), false);
+  assert.equal(await off.page.isVisible('#swapEnds'), false);
+  assert.equal(await off.page.getAttribute('#destination', 'role'), null);
+  await off.page.click('#submit');
+  await off.page.waitForSelector('.stop .legtime');
+  const [sent] = await off.page.evaluate(() => window.__calls.plan);
+  assert.deepEqual(PLACE_KEYS.filter(k => k in sent), []);
+  assert.deepEqual(await off.page.evaluate(() => window.__calls.places), []);
+  assert.deepEqual(offFake.calls.urls, [], 'no request with the switch off');
+  await off.context.close();
 });
 
 // ---------- saved cars (plan 9.4): remove the tests whose names start with `ui: saved cars` with src/renderer/cars.js

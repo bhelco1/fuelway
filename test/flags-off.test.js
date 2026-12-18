@@ -9,7 +9,7 @@ const { findStops } = require('../src/core/stops');
 const { createBridge } = require('../mobile/bridge-core');
 const { INPUT, MIXED_HOURS, fakeGoogle } = require('./fake-google');
 
-const OFF = { weather: false, stops: false, savings: false, openHours: false };
+const OFF = { weather: false, stops: false, savings: false, openHours: false, placePicker: false };
 // The gas-station search's fields before Open when you get there (plan 9.2).
 const STATION_MASK = 'places.id,places.displayName,places.formattedAddress,places.location,places.fuelOptions,places.googleMapsUri,places.businessStatus,routingSummaries';
 const SHIPPED = require('../src/core/features');

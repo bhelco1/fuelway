@@ -1,6 +1,6 @@
 # Fuelway
 
-Road trip fuel planner. Enter where you're starting and where you're going, and pick your car (its tank size, MPG and fuel type are saved with it). Fuelway finds the driving route, picks real gas stations along it before you drop to your reserve, and totals the trip using each station's **current listed price** from Google Maps.
+Road trip fuel planner. Enter where you're starting and where you're going (pick each from Google's suggestions as you type, and swap them with ⇅), and pick your car (its tank size, MPG and fuel type are saved with it). Fuelway finds the driving route, picks real gas stations along it before you drop to your reserve, and totals the trip using each station's **current listed price** from Google Maps.
 
 Runs as a standalone desktop app on macOS and Windows. Needs an internet connection and a Google Maps Platform API key.
 
@@ -17,6 +17,8 @@ The key is stored only on that computer (encrypted with the OS keychain where av
 ### What it costs
 
 Google gives each API a monthly free allowance. A typical trip makes about 2 place lookups, 1 route request, and 1–2 station searches per fuel stop, plus one per stop along the way that fills up. The station search, with fuel prices, is billed as "Places API Text Search Enterprise + Atmosphere", which has the smallest free allowance (1,000/month at the time of writing). Personal use for a few people should stay inside it.
+
+The place picker's suggestions use Places Autocomplete (New) and Place Details (New), billed per session: each field's search has its own session token, and picking a suggestion ends it with one Place Details call that asks only for the place's location and address ("Place Details Essentials", 10,000 free a month). In such a session the first 12 suggestion requests are billed as "Autocomplete Requests" (10,000 free a month) and the rest are free; a search abandoned without a pick bills its requests the same way. Suggestions are asked for only from 3 characters, a quarter of a second after typing stops, and never twice for the same text in one search. A picked place is not looked up again when the trip is planned, so it replaces one of the 2 place lookups above. Asking Place Details for any other field (even the place's name) would bill the pick, and its whole session, at a higher tier, so the name shown comes from the suggestion.
 
 The weather on the map uses the Weather API: one call per forecast page of 24 hours, several pages for each of up to 30 places along the route. Measured over the test fakes, a trip costs about 15 calls for 100 miles, 75–90 for 600 miles, 110–130 for 900 miles, and at most about 210 for the longest trips (30 places, 7 pages each). Forecasts are kept for 30 minutes: in that time, re-planning the same route or adding or removing a stop usually asks only for places not fetched yet, about 6 calls each. The first 10,000 calls a month are free, about 80 trips of 900 miles; after that it's $0.15 per 1,000 at the time of writing. The 2,000-a-day cap in step 4 (about 15 trips of 900 miles) stops a runaway bug from spending more than that in a day. Check current pricing on Google's site, and consider setting quotas or budget alerts in the Cloud console.
 
@@ -43,7 +45,7 @@ src/core/            All planning logic, no dependencies (tested)
   google.js          Routes API + Places API (New) calls
   planner.js         Fuel stop selection and cost math
   trip.js            Glue for one full trip
-  features.js        Feature switches (weather, stops, savings, openHours)
+  features.js        Feature switches (weather, stops, savings, openHours, placePicker)
   savings.js         What you saved: typical prices near each stop against the plan
   hours.js           Opening hours: open at a time, in the place's own time zone
   timeline.js        Sample points, clock times and time zones along a trip
@@ -51,21 +53,23 @@ src/core/            All planning logic, no dependencies (tested)
   weather.js         Weather API forecasts + NWS alerts for a trip
   stops.js           Stops along the way: where you'll be, one search ahead, ranking
   cars.js            Saved cars: the list, the chosen car, checks, "My car" from the last trip
+  places.js          Place picker: suggestions as you type, the place picked, a picked end in a trip
 src/renderer/        The Fuelway UI (Leaflet map, bundled)
   weather.js         Weather on the map: sentence, balloons, tags
   stops.js           Stops along the way: the Add a stop box, results, add and remove
   cars.js            Saved cars: the Car picker, Add a car and Edit car
   openhours.js       Open when you get there: the line on each fuel stop row
-test/                127 tests (node:test, no network): 86 logic + 5 conformance + 36 screen tests
+  places.js          Place picker: the suggestion lists and the ⇅ swap button
+test/                131 tests (node:test, no network): 88 logic + 5 conformance + 38 screen tests
 ```
 
 ## Commands
 
 ```
 npm install          # once: needed for the screen tests and to run/build the app
-npm test             # all 127 tests (screen tests use your installed Google Chrome)
-npm run test:unit    # the 86 logic and 5 conformance tests (no install needed)
-npm run test:ui      # just the 36 screen tests
+npm test             # all 131 tests (screen tests use your installed Google Chrome)
+npm run test:unit    # the 88 logic and 5 conformance tests (no install needed)
+npm run test:ui      # just the 38 screen tests
 npm run lint         # ESLint
 npm start            # run in development
 npm run dist:mac     # build dist/mac-arm64/Fuelway.app (copies in the built-in key first)
@@ -74,8 +78,8 @@ npm run dist:win     # build dist/Fuelway-1.0.0-win.zip (copies in the built-in 
 
 ## Tests
 
-- **Logic (86):** route math, price handling, Google request/response formats, retries, the fuel planner (fill-ups at food stops only at half a tank or less; what the plan saves against each stop's typical nearby price; stations closed when you'd get there passed over, in their own time zone), whole trips against a fake Google (fuel, money and time all add up; API-call budget; no fuel stop closed when you get there; with the feature switches off, the same plan, the same station fields and no other service asked), map tile sessions, weather forecasts against a fake Weather API (paging, units, call budget, cache, failures), US Weather Service warnings against a fake NWS (which alerts count, when, degrading when they can't be checked), stops along the way against a fake Places search (position at a time, drop rules, added drive time, ranking, call budget, each card's Google Maps facts and their missing-data rules), time zones along a route and their labels, saved cars (the checks on a car, its summary line, "My car" made once from the last trip), the phone bridge (keys, GPS permissions, weather, stops, saved cars kept between launches), and the desktop build's key step.
-- **Screens (36):** the real UI in Chrome with fake data, at desktop and phone sizes: results, errors, what you saved, open when you get there (following the departure chosen, and Find an open station), saved cars (the Car picker, Add a car and Edit car with their messages, Delete, a brand-new user asked for a car first, a returning user's "My car"), first-run Settings, phone-only controls, map retry, re-planning on a feature's request, weather on the trip map (departure picker with Now and every half hour, sentence and switch button, balloons, bad stretch, stop tags, failures, the departure kept when the weather can't load), stops along the way (the Add a stop box, results and each card's listing, each message, adding and removing a stop, its row, balloon and place in Send to phone), and times across time zones (labels, the "Around" times where you'll be, the note without a forecast); every "Around" time can be searched, one inside a fuel stop from that stop, a leave-time change that moves an added stop more than 30 minutes asks once in a bottom sheet, and the picker shows the whole time beside a query field still wide enough to type in.
+- **Logic (88):** route math, price handling, Google request/response formats, retries, the fuel planner (fill-ups at food stops only at half a tank or less; what the plan saves against each stop's typical nearby price; stations closed when you'd get there passed over, in their own time zone), whole trips against a fake Google (fuel, money and time all add up; API-call budget; no fuel stop closed when you get there; with the feature switches off, the same plan, the same station fields and no other service asked), map tile sessions, weather forecasts against a fake Weather API (paging, units, call budget, cache, failures), US Weather Service warnings against a fake NWS (which alerts count, when, degrading when they can't be checked), stops along the way against a fake Places search (position at a time, drop rules, added drive time, ranking, call budget, each card's Google Maps facts and their missing-data rules), time zones along a route and their labels, saved cars (the checks on a car, its summary line, "My car" made once from the last trip), the place picker against a fake Places API (the suggestion request with its session token and US region, the details asking only location and address with the same token, a trip from a picked place with no lookup for that end, a GPS destination, swapped ends planning the other way, the switch off), the phone bridge (keys, GPS permissions, weather, stops, place suggestions, saved cars kept between launches), and the desktop build's key step.
+- **Screens (38):** the real UI in Chrome with fake data, at desktop and phone sizes: results, errors, what you saved, open when you get there (following the departure chosen, and Find an open station), saved cars (the Car picker, Add a car and Edit car with their messages, Delete, a brand-new user asked for a car first, a returning user's "My car"), the place picker (suggestions after a pause from 3 characters, one request for fast typing, none for text already asked, an older answer never replacing a newer list, keyboard, mouse and touch picks, a new session after a pick, editing dropping the pick, the list on a phone, ⇅ swapping text, picks and the GPS position, and the switch off), first-run Settings, phone-only controls, map retry, re-planning on a feature's request, weather on the trip map (departure picker with Now and every half hour, sentence and switch button, balloons, bad stretch, stop tags, failures, the departure kept when the weather can't load), stops along the way (the Add a stop box, results and each card's listing, each message, adding and removing a stop, its row, balloon and place in Send to phone), and times across time zones (labels, the "Around" times where you'll be, the note without a forecast); every "Around" time can be searched, one inside a fuel stop from that stop, a leave-time change that moves an added stop more than 30 minutes asks once in a bottom sheet, and the picker shows the whole time beside a query field still wide enough to type in.
 - **CI:** GitHub Actions (`.github/workflows/ci.yml`) runs all three groups on every push, pull request and weekly, and reports them to [Testament](https://testament.helcolabs.com) as `core` (unit), `trip` (integration) and `ui` (component).
 - **Live check:** `./check-key.sh` makes real Google calls, one to each of the four APIs (costs a few requests; the Weather API check asks for one hour at one place). Run it before handing out a new build.
 
@@ -151,7 +155,7 @@ To remove the weather entirely:
 12. Docs: take the Weather API out of "Get a Google API key", "What it costs", "Built-in key", "Project layout" and "Tests" above, delete this section, and update the test counts here and in `CLAUDE.md`. `docs/weather-api-notes.md`, the `docs/mockup-weather-*.dc.html` mockups and the dev plan are planning records and can stay. Removing tests changes what CI reports to testpulse (see `CLAUDE.md`).
 13. Leftovers that stay on purpose: the `fuelway:planned` view (map and rows), `fuelway:replan` and `fuelway:replan-failed` in `app.js`, `departure` in `trip.js`, and `getFeatures` / `features:get` in the bridges. Stops along the way uses them too. `src/renderer/stops.js` keeps its listeners for `fuelway:departure` and `fuelway:weather-cleared` (and its `fuelway:set-departure` request, which nothing then hears; without a picker it is never sent); with nothing sending them, it uses the trip's departure or the moment the trip was planned, and this device's time zone, with its note saying so. The time-zone helpers in `src/core/timeline.js` stay with it.
 
-Removal leaves 94 tests (75 logic and conformance, 19 screen). Open when you get there keeps working without it, from the trip's departure or the moment it was planned.
+Removal leaves 98 tests (77 logic and conformance, 21 screen). Open when you get there keeps working without it, from the trip's departure or the moment it was planned.
 
 ## Stops along the way (removable)
 
@@ -184,7 +188,7 @@ To remove the feature entirely:
 12. Docs: take Stops out of "Project layout" and "Tests" above, delete this section, and update the test counts here, in `CLAUDE.md` and in `handoff-testpulse-1.md`. `docs/stops-api-notes.md`, the mockup and the dev plan are planning records and can stay. Removing tests changes what CI reports to testpulse (see `CLAUDE.md`).
 13. Leftovers that stay on purpose: the kept re-plan (`fuelway:replan` keeps the trip on screen, `fuelway:replan-failed`) in `app.js`, the recent-trips cache in `app.js` (it serves any re-plan back to a trip made in the last 30 minutes), the kept forecast in `weather.js` and the `fuelway:departure` event it sends (with the forecast's `zones`), and `holdReplans` in `test/ui.test.js`'s `open`; extra stops in the planner (`extraStops` in `planner.js` and `trip.js`, still behind the `stops` switch, with the planner's fill-ups at them, the `fillUp` check in `trip.js` and the last leg timed from a fill-up), in `routelink.js` and `timeline.js` (with `stoppedAt`); the extra-stop rows in `app.js` (with their fill-up line and under-the-reserve note, and fill-ups counted in the cost and gallons lines, the FUEL STOPS card, its `#countNote` and the status line); extra stops in `weather.js`; the stops search and the fill-up stations in `test/fake-google.js`. Each does nothing when a trip has no extra stops.
 
-Removal leaves 102 tests (79 logic and conformance, 23 screen).
+Removal leaves 106 tests (81 logic and conformance, 25 screen).
 
 ## What you saved (removable)
 
@@ -201,7 +205,7 @@ To remove the feature entirely:
 6. In `test/ui.test.js`, delete everything from `// ---------- what you saved (plan 9.3)` up to `// ---------- stops along the way (row C3)`.
 7. Docs: delete the "What you saved" line under "How stops are chosen", `savings.js` from "Project layout", "what the plan saves…" and "what you saved" from "Tests", and this section; update the test counts here and in `CLAUDE.md`. Removing tests changes what CI reports to testpulse (see `CLAUDE.md`).
 
-Removal leaves 125 tests (90 logic and conformance, 35 screen).
+Removal leaves 129 tests (92 logic and conformance, 37 screen).
 
 ## Open when you get there (removable)
 
@@ -225,7 +229,7 @@ To remove the feature entirely:
 7. Docs: delete the hours line under "How stops are chosen", `openhours.js` from "Project layout", the hours items from "Tests", and this section; update the test counts here and in `CLAUDE.md`. Removing tests changes what CI reports to testpulse (see `CLAUDE.md`).
 8. Leftovers that stay on purpose: the `now` option of `planFullTrip` in `trip.js` (the planning moment, also used for prices' age), and `fresh` on `fuelway:replan` in `app.js` (a re-plan that skips the recent trips; nothing sets it then).
 
-Removal leaves 124 tests (89 logic and conformance, 35 screen).
+Removal leaves 128 tests (91 logic and conformance, 37 screen).
 
 ## Saved cars (removable)
 
@@ -244,4 +248,26 @@ To remove the feature entirely:
 8. In `test/ui.test.js`: delete the `../src/core/cars` require, `TEST_CARS` and its comment, the `carsStored`/`createCarsApi`/`__cars` lines in `open` and the four car methods of the fake `window.fuelway`; delete everything from `// ---------- saved cars (plan 9.4)` through the second test whose name starts with `ui: saved cars`; give `fill` back its `#tank` 21.4 and `#mpg` 18; and restore the old form checks in the first test, `ui: last trip's settings come back…` and the fill-up test (`#tank` 50), from the same commit.
 9. Docs: take Saved cars out of the opening line, "Project layout" and "Tests" above, delete this section, and update the test counts here and in `CLAUDE.md`. Removing tests changes what CI reports to testpulse (see `CLAUDE.md`).
 
-Removal leaves 123 tests (84 logic and 5 conformance, 34 screen).
+Removal leaves 127 tests (86 logic and 5 conformance, 36 screen).
+
+## Place picker (removable)
+
+Bug #100 showed that typed places were resolved silently: the trip took Google's top Text Search hit, so a typo such as "Las Angeles" planned a trip to Griffith Observatory. Now, under **Starting location** and **Destination**, up to 5 of Google's suggestions appear as you type, as in Google Maps: the place's name in bold, the rest (e.g. "CA, USA") muted. Click or tap one, or pick it with ↑/↓ and Enter; Esc closes the list, and Enter with the list closed plans the trip as before. Picking sets the field to the suggestion's text (e.g. "Los Angeles, CA, USA") and the trip is planned from that place, with no Text Search for that end; the Google Maps link carries its place ID. Editing the text afterwards drops the pick, and the text is then looked up as typed, as before. Text never picked is planned exactly as before. On phones, **Use my current location** stays under the start, the first way to set it.
+
+The **⇅** button between the two fields (labelled "Swap start and destination") swaps the two ends: their text, their picks and the GPS position, so a start at your current location becomes a destination at your current location (the field says "Current location") and back.
+
+Billing is in "What it costs" above. In short: each field's search has its own session token, ended by the pick's one Place Details call, which asks only `location,formattedAddress` (never `displayName` or any other field: that would bill the pick and its session at a higher tier); a new token after a pick or once the field is cleared; suggestions only from 3 characters, 250 ms after typing stops, never twice for the same text in one search; an answer for older text is ignored once newer text is typed.
+
+The switch is `placePicker` in `src/core/features.js`. Off, there are no suggestions, no ⇅ button and no requests, and the trip ignores any picked place or GPS destination: it plans as before. The ⇅ button belongs to this feature: it is turned off and removed with it.
+
+To remove the feature entirely:
+1. Delete `src/core/places.js` and `src/renderer/places.js`.
+2. In `src/core/features.js`, delete `placePicker: true`. In `src/core/trip.js`, delete the `pickedPlace` require line, and put back the start and destination lookup as it was before this feature (`git log -S pickedPlace` finds the commit): the GPS start or `geocode(client, input.origin)`, and `geocode(client, input.destination)`.
+3. In `src/main.js`, delete the `places` require line and the two `places:` handlers with their comment. In `src/preload.js`, delete the `autocomplete` and `placeDetails` lines.
+4. In `mobile/bridge-core.js`, delete `suggestPlaces, pickPlace` from `createBridge`'s parameters and the `autocomplete` and `placeDetails` methods with their comment; in `mobile/bridge.js`, the `places` import and `suggestPlaces, pickPlace` in the `createBridge` call.
+5. In `src/renderer/index.html`, delete the `Place picker` comment, the two `<ul class="placelist">` lists, the `swapRow` line and the `places.js` script tag. In `src/renderer/styles.css`, delete the `Place picker` block, from its marker up to the `Saved cars` marker.
+6. In `src/renderer/app.js`, delete the line marked `Place picker` in the `#planner` submit handler and the `window.fuelwayHere` line. (The check that skips a restored `Current location` destination can stay.)
+7. Tests: in `test/google.test.js` and `test/trip.test.js`, delete the tests after the `Place picker (bug #100)` comments and the requires only they use (`places` and `fakeGoogle` in the first, `FEATURES` and `END` in the second); in `test/mobile.test.js`, the `suggestPlaces`/`pickPlace` fakes and the four place picker lines at the end of the first bridge test; in `test/flags-off.test.js`, `placePicker: false` in `OFF`; in `test/fake-google.js`, the place picker branches of `fetchImpl` (details and autocomplete), the reversed route (`back`), `SUGGESTIONS`, `DETAILS`, `suggestionsFor`, the `autocomplete`/`details` lists in `calls` and the `SUGGESTIONS` export; in `test/ui.test.js`, the `places` require, `SUGGESTIONS` in the fake-google require, `realPlaces`, `cfg.touch` and the `__places` line in `open`, `places: []` in `window.__calls` and the fake `autocomplete` and `placeDetails`, and everything from `// ---------- place picker (bug #100)` up to `// ---------- saved cars (plan 9.4)`.
+8. Docs: take the place picker out of the opening line, "What it costs", "Project layout" and "Tests" above, delete this section, and update the test counts here and in `CLAUDE.md`. Removing tests changes what CI reports to testpulse (see `CLAUDE.md`).
+
+Removal leaves 127 tests (86 logic and 5 conformance, 36 screen).

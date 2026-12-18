@@ -27,10 +27,21 @@ const ROUTE_MILES = 880, MPH = 63;
 // Mountain time, when the field mask asks for them (MIXED_HOURS: not listed, 5 am to 10 pm, 24 hours, in turn).
 // calls.stationMasks holds each gas-station search's field mask.
 function fakeGoogle({ failLastLeg = false, updateTime, mph = MPH, nearFuel = null, earlier = false, failStops = null, timed = null, fillUpNear = null, fillUpOnly = null, routeMiles = ROUTE_MILES, stationHours = null } = {}) {
-  const calls = { geocode: [], route: [], routeTo: [], stations: 0, stationLines: [], stationMasks: [], urls: [], stops: [] };
+  const calls = { geocode: [], route: [], routeTo: [], stations: 0, stationLines: [], stationMasks: [], urls: [], stops: [], autocomplete: [], details: [] };
   const fetchImpl = async (url, opts) => {
     calls.urls.push(String(url));
+    // Place picker: Place Details (New) is a GET with the place ID in the path; Autocomplete (New) a POST.
+    if (opts.method === 'GET' && String(url).startsWith(DETAILS)) {
+      const u = new URL(url), placeId = decodeURIComponent(u.pathname.split('/').pop()), place = SUGGESTIONS.find(p => p.placeId === placeId);
+      calls.details.push({ placeId, sessionToken: u.searchParams.get('sessionToken'), fields: u.searchParams.get('fields'), fieldMask: opts.headers && opts.headers['X-Goog-FieldMask'] });
+      return place ? jsonResponse(200, { location: place.location, formattedAddress: place.address }) : jsonResponse(404, { error: { message: 'Not found' } });
+    }
     const body = JSON.parse(opts.body);
+    if (String(url).includes('places:autocomplete')) {
+      calls.autocomplete.push({ body, fieldMask: opts.headers['X-Goog-FieldMask'] });
+      return jsonResponse(200, { suggestions: suggestionsFor(body.input).map(p => ({ placePrediction: { placeId: p.placeId, text: { text: `${p.main}, ${p.secondary}` },
+        structuredFormat: { mainText: { text: p.main }, secondaryText: { text: p.secondary } } } })) });
+    }
     if (url.includes('computeRoutes')) {
       const o = body.origin.location.latLng;
       calls.route.push(o);
@@ -39,9 +50,11 @@ function fakeGoogle({ failLastLeg = false, updateTime, mph = MPH, nearFuel = nul
       const d = body.destination.location.latLng;
       calls.routeTo.push(d);
       // The whole trip is start to end; any other request (a stops search from the start, too) is a fake drive.
-      const whole = fromStart && d.latitude === END.latitude && d.longitude === END.longitude;
+      // The place picker's swap asks for it the other way, end to start: the same road, reversed.
+      const back = o.latitude === END.latitude && o.longitude === END.longitude && d.latitude === START.latitude && d.longitude === START.longitude;
+      const whole = back || (fromStart && d.latitude === END.latitude && d.longitude === END.longitude);
       const { meters, seconds } = fakeDrive([o.latitude, o.longitude], [d.latitude, d.longitude], mph);
-      return jsonResponse(200, { routes: [{ distanceMeters: whole ? routeMiles * METERS_PER_MILE : meters, duration: (whole ? Math.round(routeMiles / mph * 3600) : seconds) + 's', polyline: { encodedPolyline: encode(PTS) } }] });
+      return jsonResponse(200, { routes: [{ distanceMeters: whole ? routeMiles * METERS_PER_MILE : meters, duration: (whole ? Math.round(routeMiles / mph * 3600) : seconds) + 's', polyline: { encodedPolyline: encode(back ? [...PTS].reverse() : PTS) } }] });
     }
     if (body.searchAlongRouteParameters && !body.includedType) {
       if (failStops) return jsonResponse(failStops, { error: { message: 'Fake stops failure ' + failStops } });
@@ -151,6 +164,21 @@ function stopsReply(body, { mph, nearFuel, earlier, timed }) {
   };
 }
 
+// Place picker: six places, so a reply is cut to five. Those whose name holds what was typed come first.
+const DETAILS = 'https://places.googleapis.com/v1/places/';
+const SUGGESTIONS = [
+  { placeId: 'pid-la', main: 'Los Angeles', secondary: 'CA, USA', address: 'Los Angeles, CA, USA', location: { latitude: 34.05, longitude: -118.24 } },
+  { placeId: 'pid-vegas', main: 'Las Vegas', secondary: 'NV, USA', address: 'Las Vegas, NV, USA', location: { latitude: 36.17, longitude: -115.14 } },
+  { placeId: 'pid-cruces', main: 'Las Cruces', secondary: 'NM, USA', address: 'Las Cruces, NM, USA', location: { latitude: 32.32, longitude: -106.76 } },
+  { placeId: 'pid-provo', main: 'Provo', secondary: 'UT, USA', address: 'Provo, UT, USA', location: START },
+  { placeId: 'pid-albany', main: 'Albany', secondary: 'OR, USA', address: 'Albany, OR 97321, USA', location: END },
+  { placeId: 'pid-lancaster', main: 'Lancaster', secondary: 'CA, USA', address: 'Lancaster, CA, USA', location: { latitude: 34.69, longitude: -118.15 } },
+];
+const suggestionsFor = input => {
+  const q = String(input).toLowerCase(), has = p => p.main.toLowerCase().includes(q);
+  return [...SUGGESTIONS.filter(has), ...SUGGESTIONS.filter(p => !has(p))];
+};
+
 const INPUT = { origin: 'Provo, UT', destination: 'Albany, OR', tank: 21.4, mpg: 18, reserve: 0.25, fuel: 'regular', startFraction: 1, stopMinutes: 15 };
 
-module.exports = { START, END, PTS, ROUTE_MILES, CONSISTENT_MILES, MPH, INPUT, STOP_PLACES, MOUNTAIN, ALL_DAY, MIXED_HOURS, daily, fakeGoogle, fakeDrive };
+module.exports = { SUGGESTIONS, START, END, PTS, ROUTE_MILES, CONSISTENT_MILES, MPH, INPUT, STOP_PLACES, MOUNTAIN, ALL_DAY, MIXED_HOURS, daily, fakeGoogle, fakeDrive };

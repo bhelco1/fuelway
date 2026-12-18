@@ -7,8 +7,9 @@ const { haversineMiles, buildRoute, projectMile, pointAtMile, METERS_PER_MILE } 
 const { findStops } = require('../src/core/stops');
 const { buildTimeline, placeLabel } = require('../src/core/timeline');
 const { createHash } = require('node:crypto');
-const { START, PTS, MPH, INPUT, MIXED_HOURS, MOUNTAIN, ALL_DAY, daily, fakeGoogle } = require('./fake-google');
+const { START, END, PTS, MPH, INPUT, MIXED_HOURS, MOUNTAIN, ALL_DAY, daily, fakeGoogle } = require('./fake-google');
 const { openAt } = require('../src/core/hours');
+const FEATURES = require('../src/core/features');
 
 
 test('trip: full plan is internally consistent (fuel, money, time)', async () => {
@@ -40,6 +41,37 @@ test('trip: stays inside the API call budget, and GPS start skips the lookup', a
   const t2 = await planFullTrip({ ...INPUT, origin: 'Current location', originLatLng: { lat: START.latitude, lng: START.longitude } }, { apiKey: 'k', fetchImpl: gps.fetchImpl });
   assert.deepEqual(gps.calls.geocode, ['Albany, OR'], 'only the destination is looked up');
   assert.equal(t2.from.address, 'Current location');
+});
+
+// Place picker (bug #100): remove this test with src/core/places.js.
+test('trip: a picked place plans from where it is, with no Text Search for that end; unpicked text is looked up as before; swapped ends, one a GPS position, plan the other way; with the switch off picks are ignored', async () => {
+  const updateTime = new Date().toISOString(), on = { ...FEATURES, placePicker: true };
+  const albany = { name: 'Albany', address: 'Albany, OR 97321, USA', lat: END.latitude, lng: END.longitude, placeId: 'pid-albany' };
+  const plain = fakeGoogle({ updateTime }), picked = fakeGoogle({ updateTime });
+  const t0 = await planFullTrip(INPUT, { apiKey: 'k', fetchImpl: plain.fetchImpl, features: on });
+  assert.deepEqual(plain.calls.geocode, ['Provo, UT', 'Albany, OR'], 'unpicked text: Text Search for both ends');
+  const t1 = await planFullTrip({ ...INPUT, destination: 'Albany, OR, USA', destinationPlace: albany }, { apiKey: 'k', fetchImpl: picked.fetchImpl, features: on });
+  assert.deepEqual(picked.calls.geocode, ['Provo, UT'], 'the picked destination is not looked up');
+  assert.deepEqual(picked.calls.routeTo[0], END, 'the route ends at the picked place');
+  assert.deepEqual(t1.to, albany);
+  assert.equal(new URL(t1.routeLinks[0].url).searchParams.get('destination_place_id'), 'pid-albany');
+  assert.deepEqual({ ...t1, to: null, routeLinks: null }, { ...t0, to: null, routeLinks: null }, 'the same trip otherwise');
+
+  // Swapped: the picked place is now the start, and the GPS start the destination.
+  const swapped = fakeGoogle({ updateTime });
+  const gps = { lat: START.latitude, lng: START.longitude };
+  const t2 = await planFullTrip({ ...INPUT, origin: 'Albany, OR, USA', destination: 'Current location', originPlace: albany, destinationLatLng: gps }, { apiKey: 'k', fetchImpl: swapped.fetchImpl, features: on });
+  assert.deepEqual(swapped.calls.geocode, [], 'nothing looked up');
+  assert.deepEqual([swapped.calls.route[0], swapped.calls.routeTo[0]], [END, START], 'the route runs the other way');
+  assert.deepEqual([t2.from.placeId, t2.to.address], ['pid-albany', 'Current location']);
+  assert.ok(haversineMiles(t2.points[0], [END.latitude, END.longitude]) < 0.01, 'the road starts at the picked place');
+  assert.ok(t2.stops.length >= 2 && t2.arrivalFraction >= 0.25 - 1e-6, 'a whole fuel plan the other way');
+
+  const off = fakeGoogle({ updateTime });
+  const t3 = await planFullTrip({ ...INPUT, destinationPlace: albany, destinationLatLng: gps }, { apiKey: 'k', fetchImpl: off.fetchImpl, features: { ...on, placePicker: false } });
+  assert.deepEqual(off.calls.geocode, ['Provo, UT', 'Albany, OR'], 'switch off: typed text, as before');
+  assert.deepEqual(t3, t0);
+  await assert.rejects(planFullTrip({ ...INPUT, originPlace: { name: 'X' } }, { apiKey: 'k', fetchImpl: fakeGoogle().fetchImpl, features: on }), /picked starting location must have a latitude/);
 });
 
 test('trip: if timing the last leg fails, the plan still comes back with an estimate', async () => {

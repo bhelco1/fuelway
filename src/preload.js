@@ -7,6 +7,8 @@ contextBridge.exposeInMainWorld('fuelway', {
   planTrip: input => ipcRenderer.invoke('trip:plan', input),
   weatherFor: trip => ipcRenderer.invoke('weather:for', trip),
   findStops: (trip, request) => ipcRenderer.invoke('stops:find', trip, request),
+  autocomplete: (text, sessionToken) => ipcRenderer.invoke('places:suggest', text, sessionToken),
+  placeDetails: (placeId, sessionToken) => ipcRenderer.invoke('places:details', placeId, sessionToken),
   getCars: () => ipcRenderer.invoke('cars:get'),
   saveCar: (draft, id) => ipcRenderer.invoke('cars:save', draft, id),
   deleteCar: id => ipcRenderer.invoke('cars:delete', id),
