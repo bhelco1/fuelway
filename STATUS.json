@@ -1,7 +1,7 @@
 {
   "name": "Fuelway",
   "tagline": "Road-trip fuel planner: where to stop, each station's live price, drive times, route sent to your phone",
-  "updated": "2026-12-17",
+  "updated": "2026-12-18",
   "state": "active",
   "planDoc": "docs/plan.md",
   "phases": [
@@ -48,14 +48,18 @@
     {
       "id": "9",
       "name": "For drivers who wing it",
-      "status": "active"
+      "status": "done"
     }
   ],
-  "now": "Phase 9 under way overnight; Play the drive and printing removed (116 tests).",
+  "now": "Phase 9 done overnight: saved cars, what you saved, open when you get there, quiet weather, Google-style place cards (127 tests). New builds from 4a4295a.",
   "next": [
+    "Bobby: try the new builds on a real trip",
     "Finish C4 with Bobby, then D1r: share the builds",
-    "Phase 9: what you saved, open at arrival, saved cars",
-    "Later: live trip mode (designed, saved)"
+    "Later: live trip mode (designed, saved); gas-desert warnings (documented)"
   ],
-  "waitingOnBobby": []
+  "waitingOnBobby": [
+    "Try the 4a4295a builds (Mac, Windows, APK) on a real trip",
+    "Decide: move \"What you saved\" under the cost card?",
+    "Decide: offer a re-plan when a later departure leaves a closed fuel stop?"
+  ]
 }
