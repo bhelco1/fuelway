@@ -7,6 +7,10 @@
 // with the stop rows) and 'fuelway:cleared', and reads the departure from weather.js's 'fuelway:departure' (detail:
 // { trip, departure }); with weather off it uses the trip's departure, or else the moment the trip was planned.
 // openAt is a copy of core hours.js, so this file stays removable on its own.
+// Find an open station: a fuel stop row closed when you get there also has a button that re-plans the trip once for that
+// departure (app.js's 'fuelway:replan', detail { departure }, marked fresh so it is not a recent trip planned for another
+// departure); the planner then passes over stations closed on arrival. A row still closed after that, for the same departure,
+// says "· no open station nearby" and has no button. A food stop's fill-up gets no button: its station is chosen without hours.
 // With the openHours switch off nothing is drawn.
 (() => {
   const api = window.fuelway;
@@ -14,6 +18,7 @@
   const WEEK = 7 * 1440;
 
   let trip = null, rows = [], plannedAt = null, chosen = null, announced = null, plans = 0;
+  let asked = null, tried = null; // the departure (ms) of this file's re-plan while it runs, and of the last one that came back
 
   // ---------- hours (a copy of core hours.js) ----------
   const known = p => !!p && !!p.currentOpeningHours && Array.isArray(p.currentOpeningHours.periods) && Number.isFinite(p.utcOffsetMinutes);
@@ -52,7 +57,7 @@
   }
   const departure = () => chosen ?? (trip.departure ? Date.parse(trip.departure) : plannedAt);
   function draw() {
-    document.querySelectorAll('.stop .openhours').forEach(x => x.remove());
+    document.querySelectorAll('.stop .openhours, .stop .openfind').forEach(x => x.remove());
     if (!trip) return;
     const fuel = trip.stops.filter(s => s.kind !== 'stop'), extras = trip.stops.filter(s => s.kind === 'stop');
     for (const r of rows) {
@@ -65,13 +70,29 @@
       p.className = 'openhours' + (said.closed ? ' closed' : '');
       p.textContent = said.text;
       (r.el.querySelector('.fillup') || r.el.querySelector('.help')).after(p);
+      if (!said.closed || s.kind === 'stop') continue;
+      if (tried === departure()) { p.textContent += ' · no open station nearby'; continue; }
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'textbutton openfind'; b.textContent = 'Find an open station'; b.disabled = asked !== null;
+      b.setAttribute('aria-label', `Find an open station instead of ${s.name}`);
+      b.onclick = find;
+      p.after(b);
     }
+  }
+  function find() {
+    if (!trip || asked !== null) return;
+    asked = departure();
+    document.querySelectorAll('.stop .openfind').forEach(b => { b.disabled = true; });
+    const ask = new CustomEvent('fuelway:replan', { detail: { departure: new Date(asked).toISOString() } });
+    ask.fresh = true;
+    document.dispatchEvent(ask);
   }
 
   // ---------- events ----------
-  document.addEventListener('fuelway:cleared', () => { trip = null; rows = []; chosen = null; announced = null; plans++; });
+  document.addEventListener('fuelway:cleared', () => { trip = null; rows = []; chosen = null; announced = null; asked = null; tried = null; plans++; });
   document.addEventListener('fuelway:planned', async e => {
     const n = ++plans, t = e.detail;
+    if (asked !== null) { tried = asked; asked = null; }
     if (!e.replan || plannedAt == null) plannedAt = Date.now();
     if (!(await switchedOn) || n !== plans) return;
     trip = t; rows = (e.view && e.view.rows) || [];
@@ -86,5 +107,6 @@
     chosen = d.departure;
     draw();
   });
+  document.addEventListener('fuelway:replan-failed', () => { if (asked === null) return; asked = null; if (trip) draw(); });
   document.addEventListener('fuelway:weather-cleared', () => { chosen = null; announced = null; if (trip) draw(); });
 })();
