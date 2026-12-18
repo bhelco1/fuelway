@@ -93,8 +93,8 @@ a{color:var(--green)}
 .placelist li:hover,.placelist li[aria-selected="true"]{background:#eef2e8}
 .placemain{font-weight:700;color:var(--ink);flex:none;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .placesecondary{font-size:13px;color:var(--muted);min-width:0;overflow:hidden;text-overflow:ellipsis}
-.swaprow{display:flex;justify-content:flex-end;margin:-12px 0 -10px}
-.swapends{width:40px;height:34px;padding:0;font-size:17px;line-height:1;background:#fffefa!important}
+.swaprow{position:relative;height:0} /* takes no room: the button sits at the right of the Destination label, over nothing else */
+.swapends{position:absolute;right:0;top:-9px;z-index:1;width:44px;height:28px;padding:0;font-size:16px;line-height:1;background:#fffefa!important}
 /* ---------- Saved cars (src/renderer/cars.js): remove this block with it. Sizes and colours from the design canvas, handoff v2 item 1 ---------- */
 .carpick{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px}
 .carline{margin:6px 0 0;font-size:13px;line-height:1.5;color:#536660}

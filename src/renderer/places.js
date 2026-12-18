@@ -123,7 +123,7 @@
     }
     // The current location replaces a pick at the start.
     if ($('locate')) $('locate').addEventListener('click', () => { origin.pick = null; origin.picking = null; endSession(origin); close(origin); });
-    $('swapEnds').hidden = false;
+    $('swapRow').hidden = false;
     $('swapEnds').addEventListener('click', swap);
     $('planner').addEventListener('submit', () => fields.forEach(f => { clearTimeout(f.timer); f.seq++; close(f); }));
   });

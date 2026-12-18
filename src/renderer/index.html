@@ -28,7 +28,7 @@
       <h2>Where are you headed?</h2>
       <!-- Place picker: the two suggestion lists and the swap button (removable: these three marked lines, the places.js script tag, src/renderer/places.js and the place picker block in styles.css; see README) -->
       <div class="field"><label for="origin">Starting location</label><input id="origin" required placeholder="City, address, or ZIP code"><ul class="placelist" id="originList" role="listbox" aria-label="Suggested starting locations" hidden></ul><button type="button" class="textbutton" id="locate" hidden style="margin-top:8px">⌖ Use my current location</button></div>
-      <div class="swaprow"><button type="button" class="ghost swapends" id="swapEnds" aria-label="Swap start and destination" title="Swap start and destination" hidden>⇅</button></div>
+      <div class="swaprow" id="swapRow" hidden><button type="button" class="ghost swapends" id="swapEnds" aria-label="Swap start and destination" title="Swap start and destination">⇅</button></div>
       <div class="field"><label for="destination">Destination</label><input id="destination" required placeholder="e.g. Las Vegas, Nevada"><ul class="placelist" id="destinationList" role="listbox" aria-label="Suggested destinations" hidden></ul></div>
       <div class="section">YOUR VEHICLE</div>
       <!-- Saved cars (removable: this block, the #carSheet block, the cars.js script tag, src/renderer/cars.js and the cars block in styles.css; see README) -->

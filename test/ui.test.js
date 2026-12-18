@@ -479,6 +479,11 @@ test('ui: place picker: on a phone Use my current location stays the first way t
   assert.equal(await page.getAttribute('#swapEnds', 'aria-label'), 'Swap start and destination');
   const [locate, swap, dest] = await Promise.all(['#locate', '#swapEnds', '#destination'].map(s => page.locator(s).boundingBox()));
   assert.ok(locate.y < swap.y && swap.y + swap.height <= dest.y + 1, 'Use my current location sits under the start, ⇅ between the two fields');
+  const onTop = await page.evaluate(() => ['locate', 'swapEnds', 'destination'].map(id => {
+    const r = document.getElementById(id).getBoundingClientRect(), hit = document.elementFromPoint(r.x + 12, r.y + r.height / 2);
+    return hit && hit.closest('#' + id) ? id : hit && (hit.id || hit.tagName);
+  }));
+  assert.deepEqual(onTop, ['locate', 'swapEnds', 'destination'], 'nothing covers Use my current location, ⇅ or the destination');
   await page.tap('#locate');
   await page.waitForFunction(() => document.getElementById('origin').value === 'Current location');
   await page.tap('#destination');
