@@ -9,6 +9,7 @@ const { PLACES_SEARCH, computeRoute } = require('./google');
 const { encode, decode } = require('./polyline');
 const { buildRoute, sliceRoute, projectMile, pointAtMile, haversineMiles, METERS_PER_MILE } = require('./geo');
 const { stationPrice } = require('./prices');
+const { nearbyPrices } = require('./savings');
 const { buildTimeline, anchorsOf, positionAt, stoppedAt, placeLabel, townOf } = require('./timeline');
 const FEATURES = require('./features');
 
@@ -220,7 +221,7 @@ async function fillUpStation(stop, route, { findStations, fuel, now = Date.now()
     if (!listed || !(distanceMiles <= WEIGHTS.nearFuelMiles) || (best && best.distanceMiles <= distanceMiles)) continue;
     best = { station: { id: s.id, name: s.name, address: s.address, lat: s.lat, lng: s.lng }, distanceMiles, price: listed.price, updateTime: listed.updateTime };
   }
-  return best;
+  return best && { ...best, ...nearbyPrices(found, fuel, now) }; // What you saved (plan 9.3)
 }
 
 module.exports = { WEIGHTS, DEFAULT_MINUTES, STOP_FIELDS, findStops, openAt, score, fillUpStation };

@@ -403,6 +403,25 @@ test('ui: fuelway:replan re-plans the last trip with the extra detail, and does 
   }
 });
 
+// ---------- what you saved (plan 9.3) ----------
+// The sentence comes from the trip's savings, which the core leaves out when there is no saving to show.
+test('ui: what you saved: one sentence after the purchase line, in whole dollars, at desktop and phone width; none without a saving', async () => {
+  assert.ok(sample.savings && sample.savings.saved >= 1, 'the sample trip has a saving');
+  const line = `That's about $${Math.round(sample.savings.saved)} less than filling up at typical prices near your stops.`;
+  for (const viewport of [DESKTOP, PHONE]) {
+    const { page, context, errors } = await open({ results: [{ result: sample }, { result: { ...longTrip, savings: null } }], phone: viewport === PHONE }, viewport);
+    await fill(page); await page.click('#submit'); await page.waitForSelector('.stop .legtime');
+    const purchase = await text(page, '#purchase');
+    assert.match(purchase, /^You'll spend about \$[\d.]+ on [\d.]+ gallons of regular/);
+    assert.ok(purchase.endsWith(' at the stops above. The trip burns ' + sample.gallonsUsed.toFixed(1) + ' gallons in all, including what you start with. ' + line), purchase);
+    await page.click('#submit'); await page.waitForFunction(n => document.getElementById('count').textContent === n, String(longTrip.stops.length));
+    assert.doesNotMatch(await text(page, '#purchase'), /typical prices/, 'no saving, no sentence');
+    assert.match(await text(page, '#status'), /^Trip ready/, 'and the trip shows as usual');
+    assert.deepEqual(errors, [], 'no script errors');
+    await context.close();
+  }
+});
+
 // ---------- stops along the way (row C3) ----------
 const STOPS_ON = { weather: false, stops: true };
 const MT = 'America/Denver'; // the device's zone in these tests; with weather off the "Around" times are in it

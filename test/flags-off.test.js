@@ -9,14 +9,16 @@ const { findStops } = require('../src/core/stops');
 const { createBridge } = require('../mobile/bridge-core');
 const { INPUT, fakeGoogle } = require('./fake-google');
 
-const OFF = { weather: false, stops: false };
+const OFF = { weather: false, stops: false, savings: false };
 const SHIPPED = require('../src/core/features');
 const FUEL_PLANNER_HOSTS = ['places.googleapis.com', 'routes.googleapis.com'];
 
-test('flags-off: with both switches off a trip plans exactly as with the switches as shipped; a switch not true or false is refused', async () => {
+test('flags-off: with the switches off a trip plans exactly as with the switches as shipped, less What you saved; a switch not true or false is refused', async () => {
   const updateTime = new Date().toISOString();
-  const shipped = await planFullTrip(INPUT, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime }).fetchImpl });
+  const { savings, ...shipped } = await planFullTrip(INPUT, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime }).fetchImpl });
   const off = await planFullTrip(INPUT, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime }).fetchImpl, features: OFF });
+  assert.ok(savings.saved >= 1, 'on, this trip has a saving to show');
+  assert.equal('savings' in off, false, 'off: no saving, so no sentence');
   assert.deepEqual(off, shipped);
   await assert.rejects(planFullTrip(INPUT, { apiKey: 'k', fetchImpl: fakeGoogle().fetchImpl, features: { ...OFF, weather: 'false' } }), /Feature switch "weather" must be true or false/);
   assert.deepEqual(Object.keys(SHIPPED).sort(), Object.keys(OFF).sort(), 'every shipped switch is covered here');

@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { planTrip, addTimes } = require('../src/core/planner');
 const { straightRoute, stationAt } = require('./helpers');
+const { savings } = require('../src/core/savings');
 
 // Fake "Google": returns every station on the route; the planner must filter to reachable ones.
 const allStations = list => async () => list;
@@ -196,7 +197,7 @@ test('planner: a stop with a fill-up fills to full there, later fuel stops follo
   assert.deepEqual(on.stops.map(s => s.id), ['x200'], 'full at mile 200, the last 200 miles need no fuel stop');
   const [x] = on.stops;
   assert.ok(Math.abs(x.legMiles - 202) < 0.3, `road to the stop plus its detour: ${x.legMiles}`);
-  assert.deepEqual(Object.keys(x.fillUp), ['status', 'station', 'distanceMiles', 'price', 'gallons', 'cost']);
+  assert.deepEqual(Object.keys(x.fillUp), ['status', 'station', 'distanceMiles', 'price', 'gallons', 'cost', 'nearbyMedian', 'nearbyCount']);
   assert.deepEqual([x.fillUp.status, x.fillUp.station, x.fillUp.distanceMiles, x.fillUp.price], ['filled', pump.station, 0.35, 3.2]);
   assert.ok(Math.abs(x.fillUp.gallons - x.legMiles / 25) < 1e-9, 'to full: every gallon burned getting there');
   assert.ok(Math.abs(x.fillUp.cost - x.fillUp.gallons * 3.2) < 1e-9);
@@ -309,4 +310,34 @@ test('planner: a food stop fills up only at half a tank or less; above half its 
   assert.ok(grace.stops.every(s => s.kind === 'stop' || s.mile > 160), 'no fuel stop before it');
   const short = await at(140, {}, high);
   assert.deepEqual(short.stops.map(s => [s.id, s.fillUp && s.fillUp.status]), [['x140', 'over-half'], ['st140', undefined], ['st280', undefined]]);
+});
+
+// What you saved (plan 9.3): each place you buy fuel keeps the median fresh price of the stations its search found; the line
+// shows only when the plan is $1 or more under those typical prices and every median comes from at least 3 priced stations.
+test('planner: savings: each fuel stop keeps its search\'s median fresh price; saved counts fuel stops and fill-ups, shown only from $1 and 3 priced stations each', async () => {
+  const { route, lngPerMile } = straightRoute(900);
+  const stale = new Date(Date.now() - 30 * 86400000).toISOString();
+  const stations = [...Array.from({ length: 89 }, (_, i) => stationAt(10 + i * 10, { lngPerMile, price: i % 3 ? 3.5 : 2.9 })),
+    stationAt(5, { lngPerMile, id: 'pricey', price: 9.9 }), stationAt(15, { lngPerMile, id: 'stale', price: 1, updateTime: stale })];
+  const pump = { station: { id: 'pump', name: 'Pump', address: '', lat: 40, lng: -111 + 200 * lngPerMile }, distanceMiles: 0.3, price: 3.2, nearbyMedian: 3.6, nearbyCount: 4 };
+  const plan = await planTrip({ route, start, tankGal: 15, mpg: 25, reserve: 0.25, findStations: allStations(stations), extraStops: [{ ...extra(200, { lngPerMile }), fillUpAt: pump }] });
+  const fuelStops = plan.stops.filter(s => s.kind !== 'stop'), fill = plan.stops[0].fillUp;
+  assert.equal(fill.status, 'filled');
+  assert.ok(fuelStops.length >= 2, `fuel stops ${fuelStops.length}`);
+  for (const s of fuelStops) assert.deepEqual([s.price, s.nearbyMedian, s.nearbyCount], [2.9, 3.5, 90], 'the cheap pick; the median, not the mean, of the 90 fresh prices');
+  assert.deepEqual([fill.nearbyMedian, fill.nearbyCount], [3.6, 4], 'a fill-up keeps the median its own search found');
+  const typical = fuelStops.reduce((a, s) => a + s.gallons * 3.5, fill.gallons * 3.6);
+  const shown = savings(plan);
+  assert.ok(Math.abs(shown.typicalCost - typical) < 1e-9 && Math.abs(shown.saved - (typical - plan.pumpCost)) < 1e-9, 'fuel stops and the fill-up, each at its own median');
+  // Hand-built plans for the rules: $1.00 exactly shows, 99 cents or a dearer plan does not; fewer than 3 priced stations at any
+  // place you buy fuel, the fill-up's included, shows nothing; no fuel bought, nothing.
+  const at = (cost, count = 3, more = []) => savings({ stops: [{ gallons: 10, cost, nearbyMedian: 3.5, nearbyCount: count }, ...more] });
+  assert.ok(Math.abs(at(34).saved - 1) < 1e-9, '$1.00 shows');
+  assert.equal(at(34.01), null, '99 cents does not');
+  assert.equal(at(36), null, 'never "you\'d pay more"');
+  assert.equal(at(30, 2), null, 'two priced stations are not enough');
+  const thin = { kind: 'stop', fillUp: { status: 'filled', gallons: 5, cost: 15, nearbyMedian: 3.5, nearbyCount: 2 } };
+  assert.equal(at(30, 3, [thin]), null, 'nor at a fill-up');
+  assert.ok(at(30, 3, [{ kind: 'stop', fillUp: { status: 'over-half' } }]).saved > 1, 'a stop that does not fill buys nothing');
+  assert.equal(savings({ stops: [] }), null);
 });

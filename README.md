@@ -26,6 +26,7 @@ The weather on the map uses the Weather API: one call per forecast page of 24 ho
 - For each stop, Fuelway searches the last stretch of road you can safely reach. It uses Google's real driving distance to each station, detour included.
 - Among stations in the last ~30 miles of that reach, it picks the **cheapest** listed price for your fuel type.
 - If a station has no listed price (or it's older than 10 days), Fuelway uses the median of nearby stations' prices, then your backup price, and labels it as an estimate.
+- Under the plan, one sentence says what it saves against typical prices near your stops (see "What you saved").
 - If no station can be reached safely, it tells you, rather than producing a plan you can't drive.
 
 ## Project layout
@@ -41,7 +42,8 @@ src/core/            All planning logic, no dependencies (tested)
   google.js          Routes API + Places API (New) calls
   planner.js         Fuel stop selection and cost math
   trip.js            Glue for one full trip
-  features.js        Feature switches (weather, stops)
+  features.js        Feature switches (weather, stops, savings)
+  savings.js         What you saved: typical prices near each stop against the plan
   timeline.js        Sample points, clock times and time zones along a trip
   weatherscore.js    Weather levels, worst moment, better departure, the sentence
   weather.js         Weather API forecasts + NWS alerts for a trip
@@ -49,16 +51,16 @@ src/core/            All planning logic, no dependencies (tested)
 src/renderer/        The Fuelway UI (Leaflet map, bundled)
   weather.js         Weather on the map: sentence, balloons, tags
   stops.js           Stops along the way: the Add a stop box, results, add and remove
-test/                116 tests (node:test, no network): 80 logic + 5 conformance + 31 screen tests
+test/                118 tests (node:test, no network): 81 logic + 5 conformance + 32 screen tests
 ```
 
 ## Commands
 
 ```
 npm install          # once: needed for the screen tests and to run/build the app
-npm test             # all 116 tests (screen tests use your installed Google Chrome)
-npm run test:unit    # the 80 logic and 5 conformance tests (no install needed)
-npm run test:ui      # just the 31 screen tests
+npm test             # all 118 tests (screen tests use your installed Google Chrome)
+npm run test:unit    # the 81 logic and 5 conformance tests (no install needed)
+npm run test:ui      # just the 32 screen tests
 npm run lint         # ESLint
 npm start            # run in development
 npm run dist:mac     # build dist/mac-arm64/Fuelway.app (copies in the built-in key first)
@@ -67,8 +69,8 @@ npm run dist:win     # build dist/Fuelway-1.0.0-win.zip (copies in the built-in 
 
 ## Tests
 
-- **Logic (80):** route math, price handling, Google request/response formats, retries, the fuel planner (fill-ups at food stops only at half a tank or less), whole trips against a fake Google (fuel, money and time all add up; API-call budget; with the feature switches off, the same plan and no other service asked), map tile sessions, weather forecasts against a fake Weather API (paging, units, call budget, cache, failures), US Weather Service warnings against a fake NWS (which alerts count, when, degrading when they can't be checked), stops along the way against a fake Places search (position at a time, drop rules, added drive time, ranking, call budget), time zones along a route and their labels, the phone bridge (keys, GPS permissions, weather, stops), and the desktop build's key step.
-- **Screens (31):** the real UI in Chrome with fake data, at desktop and phone sizes: results, errors, first-run Settings, phone-only controls, map retry, re-planning on a feature's request, weather on the trip map (departure picker with Now and every half hour, sentence and switch button, balloons, bad stretch, stop tags, failures, the departure kept when the weather can't load), stops along the way (the Add a stop box, results, each message, adding and removing a stop, its row, balloon and place in Send to phone), and times across time zones (labels, the "Around" times where you'll be, the note without a forecast); every "Around" time can be searched, one inside a fuel stop from that stop, a leave-time change that moves an added stop more than 30 minutes asks once in a bottom sheet, and the picker shows the whole time beside a query field still wide enough to type in.
+- **Logic (81):** route math, price handling, Google request/response formats, retries, the fuel planner (fill-ups at food stops only at half a tank or less; what the plan saves against each stop's typical nearby price), whole trips against a fake Google (fuel, money and time all add up; API-call budget; with the feature switches off, the same plan and no other service asked), map tile sessions, weather forecasts against a fake Weather API (paging, units, call budget, cache, failures), US Weather Service warnings against a fake NWS (which alerts count, when, degrading when they can't be checked), stops along the way against a fake Places search (position at a time, drop rules, added drive time, ranking, call budget), time zones along a route and their labels, the phone bridge (keys, GPS permissions, weather, stops), and the desktop build's key step.
+- **Screens (32):** the real UI in Chrome with fake data, at desktop and phone sizes: results, errors, what you saved, first-run Settings, phone-only controls, map retry, re-planning on a feature's request, weather on the trip map (departure picker with Now and every half hour, sentence and switch button, balloons, bad stretch, stop tags, failures, the departure kept when the weather can't load), stops along the way (the Add a stop box, results, each message, adding and removing a stop, its row, balloon and place in Send to phone), and times across time zones (labels, the "Around" times where you'll be, the note without a forecast); every "Around" time can be searched, one inside a fuel stop from that stop, a leave-time change that moves an added stop more than 30 minutes asks once in a bottom sheet, and the picker shows the whole time beside a query field still wide enough to type in.
 - **CI:** GitHub Actions (`.github/workflows/ci.yml`) runs all three groups on every push, pull request and weekly, and reports them to [Testament](https://testament.helcolabs.com) as `core` (unit), `trip` (integration) and `ui` (component).
 - **Live check:** `./check-key.sh` makes real Google calls, one to each of the four APIs (costs a few requests; the Weather API check asks for one hour at one place). Run it before handing out a new build.
 
@@ -133,12 +135,12 @@ To remove the weather entirely:
    - in `open`: delete `realWeather` from its parameters with its comment line and the `__weatherFor` `page.exposeFunction` line, `weather: []` from `window.__calls`, `weatherCount`, the fake `weatherFor` and the `if (cfg.clock)` line; make `getFeatures`' default `{ stops: false }`;
    - in the first test: make the options `features: { stops: false }` with no `weather:`, and delete the lines from `// Switches off (gate 8)` through the `weather off: rows have no arrival times` check (the `// Stops off too` lines after them stay);
    - delete everything from `// ---------- weather on the trip map (row B5)` to the end of the file (this takes the `ui: stops:` tests after that marker with it).
-10. In `test/flags-off.test.js`: delete the `weatherFor` require; make `OFF` `{ stops: false }`; in the refused-switch check use `stops: 'false'` and `/Feature switch "stops" must be true or false/`; in the second test, delete the `weatherFor` call, the two `weather` asserts and the `api.weather.gov` assert.
+10. In `test/flags-off.test.js`: delete the `weatherFor` require; make `OFF` `{ stops: false, savings: false }`; in the refused-switch check use `stops: 'false'` and `/Feature switch "stops" must be true or false/`; in the second test, delete the `weatherFor` call, the two `weather` asserts and the `api.weather.gov` assert.
 11. In `check-key.sh`, delete the Weather API check (its `echo` and `curl` lines) and say "three" Google APIs in the first comment.
 12. Docs: take the Weather API out of "Get a Google API key", "What it costs", "Built-in key", "Project layout" and "Tests" above, delete this section, and update the test counts here and in `CLAUDE.md`. `docs/weather-api-notes.md`, the `docs/mockup-weather-*.dc.html` mockups and the dev plan are planning records and can stay. Removing tests changes what CI reports to testpulse (see `CLAUDE.md`).
 13. Leftovers that stay on purpose: the `fuelway:planned` view (map and rows), `fuelway:replan` and `fuelway:replan-failed` in `app.js`, `departure` in `trip.js`, and `getFeatures` / `features:get` in the bridges. Stops along the way uses them too. `src/renderer/stops.js` keeps its listeners for `fuelway:departure` and `fuelway:weather-cleared` (and its `fuelway:set-departure` request, which nothing then hears; without a picker it is never sent); with nothing sending them, it uses the trip's departure or the moment the trip was planned, and this device's time zone, with its note saying so. The time-zone helpers in `src/core/timeline.js` stay with it.
 
-Removal leaves 85 tests (69 logic and conformance, 16 screen).
+Removal leaves 87 tests (70 logic and conformance, 17 screen).
 
 ## Stops along the way (removable)
 
@@ -171,4 +173,21 @@ To remove the feature entirely:
 12. Docs: take Stops out of "Project layout" and "Tests" above, delete this section, and update the test counts here, in `CLAUDE.md` and in `handoff-testpulse-1.md`. `docs/stops-api-notes.md`, the mockup and the dev plan are planning records and can stay. Removing tests changes what CI reports to testpulse (see `CLAUDE.md`).
 13. Leftovers that stay on purpose: the kept re-plan (`fuelway:replan` keeps the trip on screen, `fuelway:replan-failed`) in `app.js`, the recent-trips cache in `app.js` (it serves any re-plan back to a trip made in the last 30 minutes), the kept forecast in `weather.js` and the `fuelway:departure` event it sends (with the forecast's `zones`), and `holdReplans` in `test/ui.test.js`'s `open`; extra stops in the planner (`extraStops` in `planner.js` and `trip.js`, still behind the `stops` switch, with the planner's fill-ups at them, the `fillUp` check in `trip.js` and the last leg timed from a fill-up), in `routelink.js` and `timeline.js` (with `stoppedAt`); the extra-stop rows in `app.js` (with their fill-up line and under-the-reserve note, and fill-ups counted in the cost and gallons lines, the FUEL STOPS card, its `#countNote` and the status line); extra stops in `weather.js`; the stops search and the fill-up stations in `test/fake-google.js`. Each does nothing when a trip has no extra stops.
 
-Removal leaves 92 tests (74 logic and conformance, 18 screen).
+Removal leaves 94 tests (75 logic and conformance, 19 screen).
+
+## What you saved (removable)
+
+Under the fuel plan, after the line that says what you'll spend, one sentence says how the plan compares with filling up at typical prices near your stops, e.g. "That's about $11 less than filling up at typical prices near your stops." in whole dollars. For each place you buy fuel (each fuel stop, and each fill-up at a food stop), the typical price is the median listed price of the stations that stop's own search found, counting only prices 10 days old or less (the same rule as the plan's prices). The typical cost is each place's gallons at its median; the saving is that less the cost at the pump. The sentence shows only when the saving is $1.00 or more and every place you buy fuel has a median from at least 3 priced stations; otherwise there is no sentence, never a "you'd pay more" and never a guess. It makes no requests: it uses the stations the plan already searched.
+
+The switch is `savings` in `src/core/features.js`. Set it to `false` and the sentence is gone: the trip has no `savings`, and the plan is otherwise the same.
+
+To remove the feature entirely:
+1. Delete `src/core/savings.js`.
+2. In `src/core/features.js`, delete `savings: true` from the switches.
+3. In `src/core/planner.js`, delete the `nearbyPrices` require line, `, nearbyMedian = null, nearbyCount = 0` from the fill-up's fields and `, nearbyMedian, nearbyCount` after `cost: gallons * price` in its `fillUp`, and `, ...nearbyPrices(searched, fuel, now)` from the fuel stop. In `src/core/stops.js`, delete the `nearbyPrices` require line and make `fillUpStation` end `return best;`. In `src/core/trip.js`, delete the `savings` require line and the `...(features.savings && …)` line in the return.
+4. In `src/renderer/app.js`, delete the block marked `What you saved`, two lines after the purchase line.
+5. In `test/planner.test.js`, delete the `savings` require, `'nearbyMedian', 'nearbyCount'` from the fill-up's keys and the test `planner: savings: …` with its comment. In `test/trip.test.js`, delete `, savings: true` from `OFF_STOPS`, `'savings'` and `'nearbyMedian', 'nearbyCount'` from the key lists, the What you saved comment and the three lines after it in the fill-up test, and `'nearbyMedian', 'nearbyCount', 'savings'` from the snapshot's left-out keys (and its comment). In `test/flags-off.test.js`, delete `, savings: false` from `OFF`, make the first plan `const shipped = await …`, and delete the two asserts about `savings`.
+6. In `test/ui.test.js`, delete everything from `// ---------- what you saved (plan 9.3)` up to `// ---------- stops along the way (row C3)`.
+7. Docs: delete the "What you saved" line under "How stops are chosen", `savings.js` from "Project layout", "what the plan saves…" and "what you saved" from "Tests", and this section; update the test counts here and in `CLAUDE.md`. Removing tests changes what CI reports to testpulse (see `CLAUDE.md`).
+
+Removal leaves 116 tests (85 logic and conformance, 31 screen).

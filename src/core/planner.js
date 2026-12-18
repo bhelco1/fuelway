@@ -4,6 +4,7 @@
 const { METERS_PER_MILE, sliceRoute, projectMile } = require('./geo');
 const { stationPrice, median } = require('./prices');
 const { WEIGHTS } = require('./stops');
+const { nearbyPrices } = require('./savings'); // What you saved (plan 9.3)
 
 class PlanError extends Error {}
 
@@ -70,8 +71,8 @@ async function planTrip(o) {
       if (e.fillUpAt === null) stops.at(-1).fillUp = { status: 'none' };
       else if (e.overHalf) stops.at(-1).fillUp = { status: 'over-half' };
       else if (e.fillUpAt) {
-        const { station, distanceMiles, price } = e.fillUpAt, gallons = (rangeMi - fuelMi) / mpg;
-        stops.at(-1).fillUp = { status: 'filled', station, distanceMiles, price, gallons, cost: gallons * price };
+        const { station, distanceMiles, price, nearbyMedian = null, nearbyCount = 0 } = e.fillUpAt, gallons = (rangeMi - fuelMi) / mpg;
+        stops.at(-1).fillUp = { status: 'filled', station, distanceMiles, price, gallons, cost: gallons * price, nearbyMedian, nearbyCount };
         fuelMi = rangeMi; refilled = true;
       }
     }
@@ -154,7 +155,7 @@ async function planTrip(o) {
       // Google's time runs from the last fuel stop; after a fill-up on the way the leg starts there, so it is estimated instead.
       driveSeconds: !refilled && Number.isFinite(picked.driveSeconds) && picked.driveSeconds > 0 ? picked.driveSeconds : null,
       arrivalGallons: arrivalMi / mpg, arrivalFraction: arrivalMi / rangeMi,
-      gallons, price, priceSource, updateTime, cost: gallons * price,
+      gallons, price, priceSource, updateTime, cost: gallons * price, ...nearbyPrices(searched, fuel, now),
     });
     visited.add(picked.id);
     drivenMi += legMiles; pos = picked.along; loc = { lat: picked.lat, lng: picked.lng }; lastOff = picked.offMiles;
