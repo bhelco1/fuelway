@@ -196,9 +196,43 @@
     }
     return `Get there about ${many ? `${parts(...local).weekday} ` : ''}${clock(...local)}${label}`;
   }
-  function facts(p) {
-    const rating = p.rating == null ? 'No rating yet' : `${p.rating.toFixed(1)} stars from ${p.reviews.toLocaleString('en-US')} review${p.reviews === 1 ? '' : 's'}`;
-    return `${rating} · adds ${p.addedMinutes} min · ${p.openAtArrival ? 'open when you arrive' : 'hours not listed'}`;
+  const facts = p => `adds ${p.addedMinutes} min · ${p.openAtArrival ? 'open when you arrive' : 'hours not listed'}`;
+  // The Google Maps lines (canvas handoff v2, item 2) from the result's listing (core stops.js placeFacts): the rating, five
+  // stars to the nearest half and the review count, read out as one hidden sentence; " · " and the price; the place type and
+  // " · " and the wheelchair icon, or the icon and "Accessible entrance" with no type; the address.
+  const SVG = 'http://www.w3.org/2000/svg';
+  const svg = (tag, attrs) => { const x = document.createElementNS(SVG, tag); for (const [k, v] of Object.entries(attrs)) x.setAttribute(k, v); return x; };
+  const hidden = (cls, text) => { const x = el('span', cls, text); x.setAttribute('aria-hidden', 'true'); return x; };
+  const STAR = '12,2 15.09,8.26 22,9.27 17,14.14 18.18,21.02 12,17.77 5.82,21.02 7,14.14 2,9.27 8.91,8.26', LEFT = '12,2 8.91,8.26 2,9.27 7,14.14 5.82,21.02 12,17.77';
+  function star(kind) {
+    const x = svg('svg', { width: 14, height: 14, viewBox: '0 0 24 24', 'data-star': kind });
+    x.append(svg('polygon', { class: 'base', points: STAR }), svg('polygon', { class: 'left', points: LEFT }));
+    return x;
+  }
+  function wheelchair() {
+    const x = svg('svg', { role: 'img', 'aria-label': 'Wheelchair-accessible entrance', width: 16, height: 16, viewBox: '0 0 24 24', class: 'stopaccess' });
+    x.append(svg('circle', { cx: 11, cy: 4, r: 1.6 }), ...['M11 7.5v6h6l2.5 5', 'M11 10.5h5', 'M8.2 11.2a5.5 5.5 0 1 0 7.6 6.8'].map(d => svg('path', { d })));
+    return x;
+  }
+  function listing(l) {
+    const rating = el('div', 'stopcard-rating');
+    if (l.rating) {
+      const stars = hidden('stopstars');
+      stars.append(...l.stars.map(star));
+      rating.append(el('span', 'sr', l.label), hidden('stopcard-score', l.rating), stars, hidden('stopcard-count', `(${l.reviews})`));
+    } else rating.append(el('span', 'stopcard-none', 'No reviews yet'));
+    if (l.price) rating.append(hidden('stopcard-dot', '·'), el('span', 'stopcard-price', l.price));
+    const out = [rating];
+    if (l.type || l.accessible) {
+      const type = el('div', 'stopcard-type');
+      if (l.type) type.append(el('span', 'stopcard-kind', l.type));
+      if (l.type && l.accessible) type.append(hidden('stopcard-dot', '·'));
+      if (l.accessible) type.append(wheelchair());
+      if (!l.type) type.append(hidden('stopcard-accwords', 'Accessible entrance'));
+      out.push(type);
+    }
+    out.push(el('div', 'stopcard-address', l.address));
+    return out;
   }
   function drawCards() {
     $('stopCards').replaceChildren(...answer.results.map((p, i) => {
@@ -208,8 +242,8 @@
       head.append(name);
       if (p.best) head.append(el('span', 'stopbest', 'Best pick'));
       const line = el('p', 'stopcard-line');
-      line.append(el('span', 'stopcard-when', arrives(p)), ' · ', el('span', 'stopcard-facts', facts(p)));
-      card.append(head, line);
+      line.append(el('strong', 'stopcard-when', arrives(p)), ' · ', el('span', 'stopcard-facts', facts(p)));
+      card.append(head, ...(p.listing ? listing(p.listing) : []), line);
       if (p.nearFuelStop) card.append(el('p', 'stopcard-combo', `Within a mile of your ${p.nearFuelStop.name} fill-up: one stop instead of two.`));
       const on = added.has(p.id), button = el('button', 'stopadd', on ? 'Added to your trip' : 'Add to trip');
       button.type = 'button'; button.dataset.id = p.id;
