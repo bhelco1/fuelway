@@ -1004,7 +1004,7 @@ test('ui: weather: rows show each place\'s arrival time from the first load; the
       assert.deepEqual(before, ['Mon 6:00 am', 'Mon 9:48 am', 'Mon 12:51 pm PST', 'Mon 5:06 pm PST', 'Mon 5:55 pm PST'], 'the second fuel stop on is in Pacific time, labelled; the start\'s zone is not');
       assert.deepEqual(await page.locator('.stop').evaluateAll(rs => rs.map(r => r.querySelectorAll('.wxclock').length)), [1, 1, 1, 1, 1], 'one time per row');
       if (phone) { await page.focus('#wxSwitch'); await page.keyboard.press('Enter'); } else await page.click('#wxSwitch');
-      await page.waitForFunction(s => document.getElementById('wxSentence').textContent === s, better.sentence);
+      await page.waitForFunction(() => document.getElementById('wxSentence').textContent === 'Good to go. Dry roads the whole way · 40°F');
       assert.deepEqual(await page.locator('.stop .wxclock').allTextContents(), rowClocks(better.departure), 'the rows\' times move to the new departure');
       assert.deepEqual([await page.inputValue('#wxDay'), await page.inputValue('#wxTime')], ['2026-12-07', String(better.departure)], 'the picker shows the new departure');
       assert.equal(await page.isVisible('#wxSwitch'), false, 'nothing better than a clear departure');
@@ -1042,14 +1042,16 @@ test('ui: weather: picking a day and time changes the departure on screen, with 
     assert.equal(await page.evaluate(() => window.__calls.weather[0]), new Date(SIX).toISOString(), 'and the weather is asked for it');
     assert.equal(SIX, wxStormy.defaultDeparture, 'the fixture: planned at the forecast\'s first candidate');
     const wed6 = Date.parse('2026-12-09T13:00:00Z'), wed3 = Date.parse('2026-12-09T22:00:00Z');
-    const at = d => wxStormy.candidates.find(c => c.departure === d);
+    // The stormy fixture is 40°F wherever it is clear, so a clear departure's sentence ends with that.
+    const at = d => wxStormy.candidates.find(c => c.departure === d), shown = d => (at(d).level === 'clear' ? at(d).sentence.replace(/\.$/, ' · 40°F') : at(d).sentence);
+    assert.deepEqual([wed6, wed3].map(d => at(d).level), ['clear', 'clear']);
     await page.selectOption('#wxDay', { label: 'Wed Dec 9' });
     await page.waitForFunction(v => document.getElementById('wxTime').value === v, String(wed6));
-    assert.equal(await text(page, '#wxSentence'), at(wed6).sentence, 'a new day keeps the time of day');
+    assert.equal(await text(page, '#wxSentence'), shown(wed6), 'a new day keeps the time of day');
     assert.deepEqual(await page.locator('.stop .wxclock').allTextContents(), rowClocks(wed6));
     await page.focus('#wxTime');
     await page.selectOption('#wxTime', { label: '3:00 pm' });
-    await page.waitForFunction(s => document.getElementById('wxSentence').textContent === s, at(wed3).sentence);
+    await page.waitForFunction(s => document.getElementById('wxSentence').textContent === s, shown(wed3));
     assert.deepEqual(await page.locator('.stop .wxclock').allTextContents(), rowClocks(wed3));
     assert.equal(await page.locator('.stop .wxclock').first().textContent(), 'Wed 3:00 pm');
     const thu = formatTime(wed3 + sample.totalSeconds * 1000, PACIFIC);
@@ -1059,7 +1061,7 @@ test('ui: weather: picking a day and time changes the departure on screen, with 
     const wed12 = Date.parse('2026-12-09T19:00:00Z'), late = wed12 + sample.totalSeconds * 1000;
     assert.deepEqual([formatTime(late, PACIFIC), formatTime(late, ZONE, { weekday: 'short' })], ['11:55 pm', 'Thu'], 'the fixture crosses midnight only in Provo');
     await page.selectOption('#wxTime', { label: 'Noon' });
-    await page.waitForFunction(s => document.getElementById('wxSentence').textContent === s, at(wed12).sentence);
+    await page.waitForFunction(s => document.getElementById('wxSentence').textContent === s, shown(wed12));
     assert.equal(await text(page, '#wxWhen'), 'LEAVING WED DEC 9 NOON · ARRIVING 11:55 PM PST', 'the same day where it arrives');
     assert.equal(await page.locator('#wxDay option:checked').textContent(), 'Wed Dec 9', 'the picker keeps the chosen day');
     assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.id), 'wxTime', 'focus stays on the control that was used');
@@ -1151,6 +1153,7 @@ test('ui: weather: on a stormy trip, balloons over the start, each fuel stop, th
         drawn: await Promise.all(['.wxb', '.stop .wxtag', 'path.wx-route'].map(sel => page.locator(sel).count())), clocks: await page.locator('.stop .wxclock').count(),
       });
       assert.deepEqual(await quiet(), { shown: [true, true, true, true, false], drawn: [0, 0, 0], clocks: sample.stops.length + 2 }, 'a clear trip is quiet');
+      assert.equal(await text(page, '#wxSentence'), 'Good to go. Dry roads the whole way · 40°F', 'its temperature, one figure when low and high are the same');
       // Back to Now, Mon 6:00 am: the storm brings it all back.
       await page.selectOption('#wxTime', { label: 'Now' });
       await page.waitForFunction(n => document.querySelectorAll('.wxb').length === n, sample.stops.length + 3);
@@ -1159,6 +1162,33 @@ test('ui: weather: on a stormy trip, balloons over the start, each fuel stop, th
       assert.deepEqual(errors, [], 'no script errors');
     } finally { await context.close(); }
   }
+});
+
+test('ui: weather: a clear trip ends its sentence with the low and high temperature at the hours you pass each point, following the departure; none without temperatures', async () => {
+  // Clear all the way; hour i of the forecast is 20.4 + 2i °F everywhere, and has no temperature from hour 48 on.
+  const MILD = (_, i) => ({ tempF: i < 48 ? 20.4 + 2 * i : null });
+  const wxMild = await weatherOver(sample, { weather: MILD });
+  const at = d => wxMild.candidates.find(c => c.departure === d);
+  const fri = Date.parse('2026-12-11T19:00:00Z');
+  assert.deepEqual([SIX, NINE, fri].map(d => at(d).level), ['clear', 'clear', 'clear']);
+  // Leaving 6 am the trip runs from forecast hour 1 to 13: 22–46°F, though the forecast runs from 20 to 114.
+  const temps = d => at(d).points.map(p => p.tempF);
+  assert.deepEqual([Math.min(...temps(SIX)), Math.max(...temps(SIX))], [22.4, 46.4], 'the fixture');
+  assert.ok(temps(fri).every(t => t == null), 'the fixture: no temperatures on Friday');
+  const { page, context, errors } = await open({ phone: true, features: WEATHER_ON, fixedNow: SIX, results: [{ result: sample }], weather: [{ result: wxMild }] }, PHONE);
+  try {
+    await planWithWeather(page); await settled(page);
+    assert.equal(await text(page, '#wxSentence'), 'Good to go. Dry roads the whole way · 22–46°F');
+    await page.selectOption('#wxTime', { label: '9:00 am' });
+    await page.waitForFunction(() => document.getElementById('wxSentence').textContent.endsWith(' · 28–52°F'));
+    assert.equal(await text(page, '#wxSentence'), 'Good to go. Dry roads the whole way · 28–52°F', 'a later departure, a later range');
+    await page.selectOption('#wxDay', { label: 'Fri Dec 11' });
+    await page.selectOption('#wxTime', { label: 'Noon' });
+    await page.waitForFunction(s => document.getElementById('wxSentence').textContent === s, at(fri).sentence);
+    assert.match(at(fri).sentence, /^Good to go\. Dry roads the whole way\./, 'no temperature where no forecast has one');
+    assert.deepEqual(await calls(page), { plan: 1, weather: 1 });
+    assert.deepEqual(errors, [], 'no script errors');
+  } finally { await context.close(); }
 });
 
 test('ui: weather: the bad stretch is drawn thick in its level\'s colour, each stop row gains one tag, Google\'s source line shows, keyboard reaches it all, nothing overflows a phone', async () => {
