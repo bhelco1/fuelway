@@ -9,10 +9,8 @@
 // just redraws from it. Everything drawn here lives in this file's own Leaflet layer group, the #weather box and the
 // times and tags it adds to the rows, so taking the feature out takes all of it out.
 // With the weather switch off nothing is asked for or drawn, and #weather stays hidden.
-// Hook for Play the drive (weatherdrive.js, removable on its own; nothing here depends on it): after every draw, including
-// a departure change, this file announces 'fuelway:weather' (detail: { trip, chosen, view }); when the weather goes away
-// (a new plan, a clear, the switch off) it announces 'fuelway:weather-cleared'. A 'wx-faded' class on #map fades the
-// balloons (styled in the weather block of styles.css).
+// When the weather goes away (a new plan, a clear, the switch off) this file announces 'fuelway:weather-cleared'
+// (Stops along the way listens for it).
 // The departure picker (Leave on, At) is there once a trip is planned, whatever the weather: the departure sets the whole
 // trip's times, not only its weather (#65). It offers "Now" first, then every half hour still ahead to 6 pm on the fifth day,
 // where the weather's candidate departures (and so its forecast) end (#79). "Now" is the moment the trip was planned, or the
@@ -172,8 +170,7 @@
       if (usable(again)) result = again;
     }
     const chosen = usable(result) ? scored(result, kept) : null;
-    // A kept forecast is swapped in one go. Only when there is nothing to swap in does the weather go (and Play the drive
-    // with it, through 'fuelway:weather-cleared'); otherwise its next 'fuelway:weather' replaces the car in place.
+    // A kept forecast is swapped in one go. Only when there is nothing to swap in does the weather go.
     if (keep && !chosen) reset(); else if (state) undraw();
     if (result && result.status === 'off') { reset(); return; }
     if (!chosen) {
@@ -224,7 +221,6 @@
 
     markRows();
     if (state.view.map && window.L) { drawRoute(); drawBalloons(); }
-    document.dispatchEvent(new CustomEvent('fuelway:weather', { detail: { trip: state.trip, chosen: state.chosen, view: state.view } }));
     const zones = chosen.points.map(p => ({ secondsFromStart: p.secondsFromStart, mile: p.mile, timeZone: p.localZone }));
     document.dispatchEvent(new CustomEvent('fuelway:departure', { detail: { trip: state.trip, departure: chosen.departure, zone, zones, loading: false } }));
   }

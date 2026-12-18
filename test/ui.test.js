@@ -39,7 +39,7 @@ const weatherOver = (trip, opts, { twoZones = false, zoneOf = twoZones ? zoneAt 
 const LABEL = { [PACIFIC]: 'PST', 'America/Chicago': 'CST', 'America/New_York': 'EST' };
 const WEATHER_ON = { weather: true, stops: true };
 
-let browser, sample, longTrip, noStops, slow, wxStormy, wxPartial, wxTotal, wxSlow;
+let browser, sample, longTrip, noStops, slow, wxStormy, wxPartial, wxTotal;
 test.before(async () => {
   if (!chromium) throw new Error('playwright-core is not installed. Run `npm install` in ~/Projects/Fuelway first.');
   browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' });
@@ -52,7 +52,6 @@ test.before(async () => {
   // be checked at mile 600 or past mile 800.
   wxPartial = await weatherOver(sample, { fail: ({ lng }) => (between(lng, -119.6, -119.5) || between(lng, -121.1, -121.0) ? 500 : null), alertsFail: ({ lng }) => (lng < -123 || between(lng, -120.4, -120.2) ? 'network' : null) });
   wxTotal = await weatherOver(sample, { fail: () => 500 });
-  wxSlow = await weatherOver(slow, {}, { twoZones: true });
 });
 test.after(async () => { if (browser) await browser.close(); });
 
@@ -163,7 +162,7 @@ async function open(cfg, viewport = DESKTOP, { realStops, realWeather } = {}) {
     };
     if (c.phone) { delete window.fuelway.copyText; window.fuelway.canPrint = false; window.fuelway.getLocation = async () => ({ ok: true, lat: 40.25, lng: -111.65 }); }
   }, cfg);
-  if (cfg.clock) await page.clock.install(cfg.clock === true ? undefined : { time: cfg.clock }); // Play the drive: time flows on its own until a test pauses it and steps it with runFor
+  if (cfg.clock) await page.clock.install(cfg.clock === true ? undefined : { time: cfg.clock }); // time flows on its own; a test can jump it with fastForward
   if (cfg.fixedNow) await page.clock.setFixedTime(cfg.fixedNow); // Stops: the moment a trip is planned, its departure when weather is off
   await page.goto(PAGE);
   return { page, context, errors };
@@ -693,7 +692,7 @@ test('ui: weather: picking a day and time changes the departure on screen, with 
   const requests = [], cache = createForecastCache();
   const realWeather = trip => weatherOver(trip, { weather: STORMY }, { twoZones: true, cache, requests });
   // The fake planner returns its fixture as it is; the real one copies the departure asked for (6:07 am, below) onto the trip.
-  const { page, context, errors } = await open({ features: { ...WEATHER_ON, weatherDrive: true }, fixedNow: SIX, results: [{ result: sample }, { result: { ...withStop, departure: new Date(SIX + 7 * 60000).toISOString() } }], stops: [{ result: stopsLunch }] }, DESKTOP, { realWeather });
+  const { page, context, errors } = await open({ features: WEATHER_ON, fixedNow: SIX, results: [{ result: sample }, { result: { ...withStop, departure: new Date(SIX + 7 * 60000).toISOString() } }], stops: [{ result: stopsLunch }] }, DESKTOP, { realWeather });
   try {
     await planWithWeather(page);
     const fetched = requests.length;
@@ -719,14 +718,12 @@ test('ui: weather: picking a day and time changes the departure on screen, with 
     const thu = formatTime(wed3 + sample.totalSeconds * 1000, PACIFIC);
     assert.equal(thu, '2:55 am', 'the fixture arrives early on Thursday');
     assert.equal(await text(page, '#wxWhen'), `LEAVING WED DEC 9 3:00 PM · ARRIVING ${thu.toUpperCase()} PST NEXT DAY`);
-    assert.equal(await text(page, '#wxDriveTo'), `${thu} PST next day · Albany`, 'play the drive\'s end label too');
     // Leaving Wed noon: 11:55 pm in Albany, already past midnight in Provo. Still the same day in Albany's own zone.
     const wed12 = Date.parse('2026-12-09T19:00:00Z'), late = wed12 + sample.totalSeconds * 1000;
     assert.deepEqual([formatTime(late, PACIFIC), formatTime(late, ZONE, { weekday: 'short' })], ['11:55 pm', 'Thu'], 'the fixture crosses midnight only in Provo');
     await page.selectOption('#wxTime', { label: 'Noon' });
     await page.waitForFunction(s => document.getElementById('wxSentence').textContent === s, at(wed12).sentence);
     assert.equal(await text(page, '#wxWhen'), 'LEAVING WED DEC 9 NOON · ARRIVING 11:55 PM PST', 'the same day where it arrives');
-    assert.equal(await text(page, '#wxDriveTo'), '11:55 pm PST · Albany');
     assert.equal(await page.locator('#wxDay option:checked').textContent(), 'Wed Dec 9', 'the picker keeps the chosen day');
     assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.id), 'wxTime', 'focus stays on the control that was used');
     await idle(page);
@@ -1325,246 +1322,6 @@ test('ui: stops: a leave-time change that moves an added stop more than 30 minut
   }
 });
 
-// ---------- play the drive (row B5b) ----------
-const DRIVE_ON = { weather: true, weatherDrive: true, stops: true };
-// Opens with Playwright's fake clock, plans the stormy trip and stops the clock once the balloons have settled.
-async function openDrive(viewport = DESKTOP, extra = {}) {
-  const opened = await open({ features: DRIVE_ON, results: [{ result: sample }], weather: [{ result: wxStormy }], clock: SIX, ...extra }, viewport);
-  try {
-    await planWithWeather(opened.page); await settled(opened.page);
-    await opened.page.waitForSelector('#wxDrive:not([hidden])'); await opened.page.waitForSelector('.wxcar');
-    await opened.page.clock.pauseAt(await opened.page.evaluate(() => Date.now()) + 1000);
-  } catch (err) { await opened.context.close(); throw err; }
-  return opened;
-}
-const slider = page => page.inputValue('#wxScrub').then(Number);
-const playName = page => page.locator('#wxPlay').textContent();
-// The car's centre on the map (map-relative, so a page scroll doesn't count as a move).
-const carAt = page => page.locator('.wxcar').evaluate(e => { const r = e.getBoundingClientRect(), m = document.getElementById('map').getBoundingClientRect(); return [Math.round(r.left + r.width / 2 - m.left), Math.round(r.top + r.height / 2 - m.top)]; });
-const scrub = (page, v) => page.locator('#wxScrub').fill(String(v));
-const bubble = page => page.locator('.wxbub').evaluate(b => ({ shown: !b.hidden && b.offsetParent !== null, time: b.querySelector('.wxbub-time').textContent, cond: b.querySelector('.wxbub-cond').textContent,
-  temp: b.querySelector('.wxbub-temp').textContent, place: b.querySelector('.wxbub-place').textContent, lvl: b.className.match(/lvl-(\w+)/)[1] }));
-const balloonOpacity = page => page.locator('.wxb').evaluateAll(bs => [...new Set(bs.map(b => getComputedStyle(b).opacity))]);
-// The bubble's clock for a trip time (seconds) under a departure, in that point's own zone.
-const bubbleClock = (departure, seconds, zone) => (formatTime(departure + seconds * 1000, zone, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) + (LABEL[zone] ? ` ${LABEL[zone]}` : '')).toUpperCase();
-const near = (v, want, slack) => Math.abs(v - want) <= slack;
-
-test('ui: play the drive: nothing moves before play; play and pause; the trip takes about 16, 8 and 4 seconds at 1x, 2x and 4x and stops on arrival', async () => {
-  const { page, context, errors } = await openDrive();
-  try {
-    const start = await carAt(page);
-    assert.equal(await playName(page), 'Play the drive');
-    assert.deepEqual(await page.locator('#wxDrive [aria-pressed="true"]').allTextContents(), ['1x'], '1x until the driver picks another');
-    await page.clock.runFor(20000);
-    assert.equal(await slider(page), 0, 'nothing moves until play');
-    assert.deepEqual(await carAt(page), start);
-    assert.equal((await bubble(page)).shown, false);
-
-    await page.click('#wxPlay');
-    assert.equal(await playName(page), 'Pause');
-    await page.clock.runFor(8000);
-    assert.ok(near(await slider(page), 500, 15), `half way after 8 s at 1x (at ${await slider(page)})`);
-    assert.notDeepEqual(await carAt(page), start, 'the car has moved');
-    await page.click('#wxPlay');
-    assert.equal(await playName(page), 'Play the drive');
-    const paused = [await slider(page), await carAt(page)];
-    await page.clock.runFor(5000);
-    assert.deepEqual([await slider(page), await carAt(page)], paused, 'pause stops it');
-    await page.click('#wxPlay'); await page.clock.runFor(7700);
-    assert.ok(await slider(page) < 1000, 'still driving just before 16 s');
-    await page.clock.runFor(600);
-    assert.equal(await slider(page), 1000, 'arrived after about 16 s');
-    assert.equal(await playName(page), 'Play again', 'stopped on arrival');
-    const end = await carAt(page);
-    await page.clock.runFor(3000);
-    assert.deepEqual(await carAt(page), end, 'it stays at the end');
-
-    // 2x by mouse, 4x by keyboard; play again starts from the beginning.
-    for (const [speed, seconds, keyboard] of [[2, 8, false], [4, 4, true]]) {
-      const button = page.locator('#wxDrive button', { hasText: `${speed}x` });
-      if (keyboard) { await button.focus(); await page.keyboard.press('Enter'); await page.focus('#wxPlay'); await page.keyboard.press('Space'); }
-      else { await button.click(); await page.click('#wxPlay'); }
-      assert.equal(await button.getAttribute('aria-pressed'), 'true');
-      assert.equal(await page.locator('#wxDrive [aria-pressed="true"]').count(), 1);
-      await page.clock.runFor(seconds * 500);
-      assert.ok(near(await slider(page), 500, 15), `half way after ${seconds / 2} s at ${speed}x (at ${await slider(page)})`);
-      await page.clock.runFor(seconds * 500 - 300);
-      assert.ok(await slider(page) < 1000, `still driving just before ${seconds} s at ${speed}x`);
-      await page.clock.runFor(400);
-      assert.equal(await slider(page), 1000, `arrived after about ${seconds} s at ${speed}x`);
-    }
-    assert.deepEqual(errors, [], 'no script errors');
-  } finally { await context.close(); }
-});
-
-test('ui: play the drive: the slider moves the car and its bubble (local time in Pacific too, place, condition, temperature, after dark); the car waits at a fuel stop for its minutes; balloons fade mid-trip and return at the end and the start', async () => {
-  const { page, context, errors } = await openDrive();
-  try {
-    const c = wxStormy.candidates[0], total = sample.totalSeconds, at = v => v / 1000 * total;
-    const point = place => c.points.find(p => p.place === place);
-    assert.deepEqual(await balloonOpacity(page), ['1']);
-    const start = await carAt(page);
-
-    const snow = point('174 mi past Gas 8'), vSnow = Math.round(snow.secondsFromStart / total * 1000);
-    await scrub(page, vSnow);
-    assert.notDeepEqual(await carAt(page), start, 'the slider moves the car');
-    assert.equal(c.points.find(p => p.place === '174 mi past Gas 8').localZone, BOISE, 'the snow is in America/Boise: Mountain\'s offset, so no label');
-    assert.deepEqual(await bubble(page), { shown: true, time: bubbleClock(c.departure, at(vSnow), ZONE), cond: 'Snow', temp: '29°F', place: '174 mi past Gas 8', lvl: 'postpone' });
-    assert.equal((await bubble(page)).time, 'MON 12:28 PM');
-    assert.deepEqual(await balloonOpacity(page), ['0.3'], 'balloons fade while the car is on the road');
-    assert.match(await page.getAttribute('#wxScrub', 'aria-valuetext'), /^Mon 12:28 pm, Snow, 29°F, 174 mi past Gas 8$/);
-
-    const dusk = point('250 mi past Gas 8'), vDusk = Math.round(dusk.secondsFromStart / total * 1000);
-    assert.equal(dusk.timeZone, PACIFIC); assert.equal(dusk.dark, true);
-    await page.focus('#wxScrub');
-    for (let v = vSnow; v < vDusk; v++) await page.keyboard.press('ArrowRight');
-    assert.equal(await slider(page), vDusk, 'the slider works by keyboard');
-    assert.deepEqual(await bubble(page), { shown: true, time: `${bubbleClock(c.departure, at(vDusk), PACIFIC)} · AFTER DARK`, cond: 'Clear', temp: '40°F', place: '250 mi past Gas 8', lvl: 'clear' });
-    assert.equal((await bubble(page)).time, 'MON 4:33 PM PST · AFTER DARK', 'Pacific time, an hour behind Provo, labelled');
-
-    // Fuel stop 1: arrive at 13727 s, leave 15 minutes later. 1000 slider steps cover the trip, about 47 s each.
-    const stop = sample.stops[0], arrive = Math.ceil(stop.arriveAfterSeconds / total * 1000), leave = Math.floor((stop.arriveAfterSeconds + sample.stopMinutes * 60) / total * 1000);
-    assert.ok(leave - arrive >= 18, 'the stop spans many slider steps');
-    await scrub(page, arrive); const there = await carAt(page);
-    for (const v of [arrive + 9, leave]) { await scrub(page, v); assert.deepEqual(await carAt(page), there, `still at the stop at step ${v}`); }
-    assert.equal((await bubble(page)).place, 'Fuel stop 1 · 15 min · Gas 8');
-    await scrub(page, leave + 8); assert.notDeepEqual(await carAt(page), there, 'on the road again after the stop\'s 15 minutes');
-    await scrub(page, arrive - 8); assert.notDeepEqual(await carAt(page), there, 'not there before it arrives');
-
-    // Playing through a stop waits too: 15 minutes of a 46,506 s trip is about 310 ms at 1x.
-    await scrub(page, arrive); await page.click('#wxPlay'); await page.clock.runFor(250); await page.click('#wxPlay');
-    assert.deepEqual(await carAt(page), there, 'waiting at the stop while playing');
-
-    await scrub(page, 1000);
-    assert.deepEqual(await balloonOpacity(page), ['1'], 'balloons return on arrival');
-    assert.equal((await bubble(page)).shown, false);
-    await scrub(page, 400); assert.deepEqual(await balloonOpacity(page), ['0.3']);
-    await scrub(page, 0);
-    assert.deepEqual(await balloonOpacity(page), ['1'], 'and when the slider is back at the start');
-    assert.deepEqual(await carAt(page), start);
-    assert.deepEqual(await calls(page), { plan: 1, weather: 1 }, 'the drive asks for nothing');
-    assert.deepEqual(errors, [], 'no script errors');
-  } finally { await context.close(); }
-});
-
-test('ui: play the drive: a departure change keeps the car\'s trip time and updates its bubble; a new plan, no forecast, a weather failure and a clear each leave no car and no running clock', async () => {
-  const { page, context, errors } = await openDrive(DESKTOP, { results: [{ result: sample }, { result: sample }, { result: sample }, { error: 'Route failed' }], weather: [{ result: wxStormy }, { result: wxPartial }, { error: 'The weather service did not answer.' }] });
-  try {
-    await page.evaluate(() => { window.__frames = 0; const raf = window.requestAnimationFrame; window.requestAnimationFrame = f => { window.__frames++; return raf(f); }; });
-    const frames = () => page.evaluate(() => window.__frames);
-    const [first, better] = wxStormy.candidates, total = sample.totalSeconds;
-    const snow = first.points.find(p => p.place === '174 mi past Gas 8'), v = Math.round(snow.secondsFromStart / total * 1000);
-    await scrub(page, v);
-    const car = await carAt(page);
-    assert.equal((await bubble(page)).cond, 'Snow');
-    await page.click('#wxSwitch'); // Mon 9 am: three hours later, clear
-    await page.waitForFunction(s => document.getElementById('wxSentence').textContent === s, better.sentence);
-    assert.equal(await slider(page), v, 'the car keeps its place in the trip');
-    assert.deepEqual(await carAt(page), car);
-    assert.deepEqual(await bubble(page), { shown: true, time: bubbleClock(better.departure, v / 1000 * total, ZONE), cond: 'Clear', temp: '40°F', place: '174 mi past Gas 8', lvl: 'clear' });
-    assert.equal((await bubble(page)).time, 'MON 3:28 PM');
-    assert.match(await page.locator('#wxDrive .wxends').textContent(), /^9:00 am · Provo.*8:55 pm PST · Albany$/, 'the clocks follow the departure');
-    assert.deepEqual(await calls(page), { plan: 1, weather: 1 });
-
-    // A new plan while it plays: the car goes back to the start and nothing runs.
-    await page.click('#wxPlay'); await page.clock.runFor(500);
-    assert.ok(await frames() > 0);
-    await page.click('#submit');
-    await page.waitForFunction(() => document.getElementById('wxScrub').value === '0' && document.querySelectorAll('.wxcar').length === 1);
-    await page.waitForSelector('#weather[data-state="ready"]');
-    let before = await frames(); await page.clock.runFor(3000);
-    assert.equal(await frames(), before, 'no animation frame runs after a new plan');
-    assert.equal(await slider(page), 0); assert.equal(await playName(page), 'Play the drive');
-    assert.deepEqual(await balloonOpacity(page), ['1'], 'balloons back to full');
-
-    // No forecast at the second fuel stop: the bubble says so, never clear.
-    const gap = sample.stops[1].arriveAfterSeconds + 60;
-    await scrub(page, Math.round(gap / total * 1000));
-    assert.deepEqual([(await bubble(page)).cond, (await bubble(page)).temp, (await bubble(page)).lvl], ['No forecast yet', '', 'unknown']);
-    await page.click('#wxPlay'); await page.clock.runFor(300);
-
-    for (const why of ['a weather failure', 'a clear']) {
-      await page.click('#submit');
-      await page.waitForSelector(why === 'a clear' ? '#status.error' : '#weather[data-state="failed"]');
-      assert.equal(await page.locator('.wxcar, .wxbub').count(), 0, `${why}: no car`);
-      assert.equal(await page.isVisible('#wxDrive'), false, `${why}: no controls`);
-      assert.equal(await page.locator('#map.wx-faded').count(), 0, `${why}: nothing faded`);
-      before = await frames(); await page.clock.runFor(3000);
-      assert.equal(await frames(), before, `${why}: no animation frame runs`);
-      assert.equal(await slider(page), 0);
-    }
-    assert.deepEqual(errors, [], 'no script errors');
-  } finally { await context.close(); }
-});
-
-test('ui: play the drive: off by its switch (or with weather off) there are no controls and no car, and the weather still works; on a phone it fits and works by keyboard, and a two-day trip gives the arrival\'s weekday', async () => {
-  for (const features of [{ weather: true, weatherDrive: false, stops: true }, { weather: false, weatherDrive: true, stops: true }]) {
-    const { page, context, errors } = await open({ features, fixedNow: SIX, results: [{ result: sample }], weather: [{ result: wxStormy }] });
-    try {
-      await fill(page); await page.click('#submit'); await page.waitForSelector('.stop .legtime'); await idle(page);
-      assert.equal(await page.isVisible('#wxDrive'), false, 'no controls');
-      assert.equal(await page.locator('.wxcar, .wxbub, #map.wx-faded').count(), 0, 'nothing drawn');
-      assert.equal(await page.isVisible('#weather'), features.weather, 'the weather shows as its own switch says');
-      if (features.weather) assert.equal(await page.locator('.wxb').count(), sample.stops.length + 3, 'balloons as before');
-      assert.deepEqual(errors, [], 'no script errors');
-    } finally { await context.close(); }
-  }
-
-  const { page, context, errors } = await openDrive(PHONE, { phone: true, results: [{ result: slow }], weather: [{ result: wxSlow }] });
-  try {
-    // Leaving Mon 6:00 am in Provo, about 52 hours on the road: two calendar days later in Albany's own zone.
-    const arrive = formatTime(wxSlow.defaultDeparture + slow.totalSeconds * 1000, PACIFIC, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
-    assert.match(arrive, /^Wed /, 'the fixture arrives two days later');
-    assert.equal(await text(page, '#wxWhen'), `LEAVING MON DEC 7 6:00 AM · ARRIVING ${arrive.toUpperCase()} PST`);
-    assert.equal(await text(page, '#wxDriveTo'), `${arrive} PST · Albany`);
-    const box = await rects(page.locator('#wxDrive'));
-    assert.ok(box[0].r <= PHONE.width && box[0].l >= 0, 'the controls fit the phone width');
-    assert.deepEqual(await page.locator('#wxDrive button, #wxDrive input, #wxDrive .wxends').evaluateAll(es => es.filter(e => e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > window.innerWidth).map(e => e.id || e.textContent)), [], 'nothing inside them overflows');
-    await page.focus('#wxPlay');
-    const reached = ['wxPlay'];
-    for (let i = 0; i < 4; i++) { await page.keyboard.press('Tab'); reached.push(await page.evaluate(() => document.activeElement.id || document.activeElement.textContent)); }
-    assert.deepEqual(reached, ['wxPlay', '1x', '2x', '4x', 'wxScrub'], 'Tab reaches play, each speed and the slider in order');
-    await page.keyboard.press('End');
-    assert.equal(await slider(page), 1000);
-    await page.keyboard.press('Home'); await page.keyboard.press('PageUp');
-    assert.ok(await slider(page) > 0);
-    const [b, map] = await page.evaluate(() => ['.wxbub', '#map'].map(sel => { const r = document.querySelector(sel).getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom }; }));
-    assert.ok(b.l >= map.l && b.r <= map.r && b.t >= map.t && b.b <= map.b, `the bubble stays on the map (${JSON.stringify([b, map])})`);
-    await page.focus('#wxPlay'); await page.keyboard.press('Enter');
-    assert.equal(await playName(page), 'Pause');
-    await page.clock.runFor(1000);
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-    assert.ok(overflow <= 0, `page fits the phone width while it plays (overflow ${overflow}px)`);
-    assert.deepEqual(errors, [], 'no script errors');
-  } finally { await context.close(); }
-});
-
-test('ui: stops: play the drive waits at an added stop for its minutes and names it in the bubble; the fuel stops after it keep their numbers', async () => {
-  await stopFixtures();
-  const wxWithStop = await weatherOver(withStop, { weather: STORMY }, { twoZones: true });
-  const { page, context, errors } = await open({ features: DRIVE_ON, fixedNow: SIX, results: [{ result: sample }, { result: withStop }], weather: [{ result: wxStormy }, { result: wxWithStop }], stops: [{ result: stopsLunch }] });
-  try {
-    await planWithWeather(page);
-    await page.waitForSelector('#addStop:not([hidden])');
-    await page.fill('#stopQuery', 'tacos'); await page.click('#stopFind'); await page.waitForSelector('#stopResults:not([hidden])');
-    await page.locator('.stopadd').first().click();
-    await page.waitForFunction(() => window.__calls.weather.length === 2 && document.querySelector('.stopremove') && document.querySelector('#weather[data-state="ready"]') && document.querySelector('.wxcar'));
-    await settled(page);
-    const total = withStop.totalSeconds, [stop, fuel1] = withStop.stops;
-    assert.equal(stop.kind, 'stop');
-    const step = s => s / total * 1000, arrive = Math.ceil(step(stop.arriveAfterSeconds)), leave = Math.floor(step(stop.arriveAfterSeconds + 45 * 60));
-    assert.ok(leave - arrive >= 50, 'the stop spans many slider steps');
-    await scrub(page, arrive); const there = await carAt(page);
-    assert.equal((await bubble(page)).place, 'Your stop · 45 min · Popular Tacos');
-    for (const v of [arrive + 25, leave]) { await scrub(page, v); assert.deepEqual(await carAt(page), there, `still at the stop at step ${v}`); }
-    await scrub(page, leave + 8); assert.notDeepEqual(await carAt(page), there, 'on the road again after its 45 minutes');
-    await scrub(page, arrive - 8); assert.notDeepEqual(await carAt(page), there, 'not there before it arrives');
-    await scrub(page, Math.ceil(step(fuel1.arriveAfterSeconds)) + 2);
-    assert.equal((await bubble(page)).place, 'Fuel stop 1 · 15 min · Gas 8', 'the first fuel stop is still number 1');
-    assert.deepEqual(errors, [], 'no script errors');
-  } finally { await context.close(); }
-});
-
 // ---------- a stop re-plan keeps the trip on screen (Bobby: "pick someplace to eat and make sure the UI doesn't go blank") ----------
 // Everything a person sees of the trip, the stops box included, and where the page is.
 const tripOnScreen = page => page.evaluate(() => {
@@ -1574,7 +1331,7 @@ const tripOnScreen = page => page.evaluate(() => {
     rows: [...document.querySelectorAll('#stops .stop')].map(r => { const c = r.cloneNode(true); c.querySelectorAll('.stopremove, .stopfill').forEach(b => b.remove()); return c.textContent; }), purchase: q('#purchase').textContent,
     map: q('#map').querySelectorAll('.leaflet-interactive').length, mapLabel: q('#maplabel').textContent,
     weather: shown(q('#weather')) && q('#weather').dataset.state, when: q('#wxWhen').textContent, sentence: q('#wxSentence').textContent,
-    balloons: document.querySelectorAll('.wxb').length, drive: shown(q('#wxDrive')) && document.querySelectorAll('.wxcar').length,
+    balloons: document.querySelectorAll('.wxb').length,
     box: shown(q('#addStop')), results: shown(q('#stopResults')), where: q('#stopWhere').textContent,
     cards: [...document.querySelectorAll('.stopcard-name')].map(n => n.textContent),
   };
@@ -1598,18 +1355,18 @@ test('ui: stops: while a stop is added or removed the trip stays on screen, noth
     const { page, context, errors } = await open({
       // The page's clock starts at Mon 6:00 am, the forecast's first departure. The fixture's prices carry the time it was
       // built, later than that, so they stay "updated under an hour ago" through the two half-hour jumps below.
-      phone, features: DRIVE_ON, holdReplans: true, clock: SIX, stops: [{ result: stopsLunch }],
+      phone, features: WEATHER_ON, holdReplans: true, clock: SIX, stops: [{ result: stopsLunch }],
       results: [{ result: sample }, { result: withStop }, { result: restored }, { result: withStop }, { result: restored }, { error: 'Route failed' }],
       weather: [{ result: wxStormy }, { result: wxWithStop }, { result: wxStormy }, { result: wxWithStop }, { result: wxStormy }],
     }, viewport);
     try {
-      await planWithWeather(page); await page.waitForSelector('.wxcar');
+      await planWithWeather(page);
       await page.click('#wxSwitch'); // Mon 9:00 am, the departure the re-planned fixtures carry
       await page.waitForFunction(v => document.getElementById('wxTime').value === v, String(NINE));
       await page.fill('#stopQuery', 'tacos'); await page.click('#stopFind'); await page.waitForSelector('#stopResults:not([hidden])');
       await settled(page);
       const plain = await tripOnScreen(page);
-      assert.equal(plain.weather, 'ready'); assert.ok(plain.balloons > 0 && plain.drive > 0 && plain.map > 0, 'weather, balloons, the car and the route are drawn');
+      assert.equal(plain.weather, 'ready'); assert.ok(plain.balloons > 0 && plain.map > 0, 'weather, balloons and the route are drawn');
 
       // Holds a re-plan open after `press`, checks the screen against `shown` while it waits, then lets it finish.
       const whilePending = async (press, busy, shown, watch, why) => {
@@ -1635,16 +1392,16 @@ test('ui: stops: while a stop is added or removed the trip stays on screen, noth
         await page.evaluate(() => { const r = window.__release; window.__release = null; r(); });
         return at;
       };
-      // The new trip lands at once; its forecast follows, and until then the last one stays (balloons, sentence, the car).
+      // The new trip lands at once; its forecast follows, and until then the last one stays (balloons, sentence).
       const afterwards = async (why, wantCount, shown, at) => {
         await page.waitForFunction(n => document.querySelectorAll('#stops .stop').length === n && window.__releaseWeather, wantCount);
         await idle(page);
         await inPlace(page, at, `${why}, the trip swapped in`);
         assert.equal(await page.locator('.stop').evaluateAll(rs => rs.filter(r => r.querySelectorAll('.wxclock').length !== 1 || r.querySelectorAll('.wxtag').length !== 1).length), 0, `${why}: each row keeps the room of its time and tag`);
-        const weatherAndBox = o => Object.fromEntries(['weather', 'when', 'sentence', 'balloons', 'drive', 'box', 'results', 'where'].map(k => [k, o[k]]));
+        const weatherAndBox = o => Object.fromEntries(['weather', 'when', 'sentence', 'balloons', 'box', 'results', 'where'].map(k => [k, o[k]]));
         assert.deepEqual(weatherAndBox(await tripOnScreen(page)), weatherAndBox(shown), `${why}: the weather and the stops box stay while the new forecast loads`);
         await page.evaluate(() => { const r = window.__releaseWeather; window.__releaseWeather = null; r(); });
-        await page.waitForFunction(() => document.querySelector('#weather[data-state="ready"]') && document.querySelector('.wxcar') && !window.__releaseWeather);
+        await page.waitForFunction(() => document.querySelector('#weather[data-state="ready"]') && !window.__releaseWeather);
         await settled(page);
         await inPlace(page, at, `${why}, the forecast drawn`);
         assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.matches('.stopcard.best .stopadd')), true, `${why}: the keyboard is on the card's button`);
