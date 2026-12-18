@@ -12,7 +12,8 @@ Phases as worked through with Bobby. Status here is mirrored by `STATUS.json`.
 | 6 | iPhone app | not started; needs an Apple Developer membership ($99/yr), Bobby's call |
 | 7 | Weather on the trip map (go-or-wait sentence, balloons at each stop, play the drive) | done (dev plan, Phase B) |
 | 8 | Stops along the way (food by craving and time, fill up where you eat) | active: built; Bobby trying it with a real key (C4) |
-| 9 | For drivers who wing it: open at arrival, what you saved, saved cars, quiet weather | done (2026-12-18); Bobby to try the builds |
+| 9 | For drivers who wing it: open at arrival, what you saved, saved cars, quiet weather | done (2026-12-18); Bobby tried it on desktop and phone |
+| 10 | Places you can trust: pick places as you type, swap start and destination | active (2026-12-18) |
 
 ## Phase 4: project setup
 
@@ -45,14 +46,20 @@ From a review on 2026-12-17 in which Claude played a driver who doesn't plan tri
 
 Decided overnight on 2026-12-17/18 under Bobby's authority (each in its PR): 9.3 compares with the median listed price of the stations each stop's search found, shows only when the plan saves $1 or more and every stop has at least 3 priced stations, never "you'd pay more"; 9.2 passes over a station known to be closed on arrival only while another in that search remains, never fails a plan over hours, and the row updates with the chosen departure without a re-plan; saved cars follow the canvas design (handoff v2, item 1) plus a 5th message, "Keep the name to 30 characters."
 
-Open questions for Bobby from that night:
-- The "What you saved" sentence sits at the end of the purchase line, easy to miss; move it under COST AT THE PUMP?
-- A later departure can leave a fuel stop that's closed on arrival, shown in red but not replaced (changing the departure doesn't re-plan); offer a re-plan there?
-- A food stop's fill-up picks the nearest priced station, not the cheapest, so trips with one often show no "What you saved" sentence.
-- Saved cars on the desktop has no automated test of its storage; try it in the Mac build.
-- None of tonight's features has met real Google data yet (fakes only): try a real trip.
+Answered by Bobby on 2026-12-18:
+- "What you saved" moved under COST AT THE PUMP (#98).
+- A fuel stop closed when you get there gets a "Find an open station" button that re-plans for the chosen departure (#99). A food stop's fill-up gets none: its station is chosen without hours.
+- He tried all of Phase 9 on the Mac app and his Pixel with real Google data: "they look good".
+
+Still open: a food stop's fill-up picks the nearest priced station, not the cheapest, so trips with one often show no "What you saved" line. Known gap: app.js's recent-trip cache leaves the departure out of its key, so with opening hours on, a cached re-plan can return a trip planned for another departure.
 
 Also decided on 2026-12-17: remove Play the drive and printing (Print plan, and Print codes in Send to phone), which this kind of driver never uses.
+
+## Phase 10: places you can trust
+
+Bug #100 showed a typed place is resolved silently: "Las Angeles" became the Griffith Observatory.
+
+- [ ] **10.1 Pick places as you type, and swap start and destination** (Bobby, 2026-12-18; built in the app's style, no design round). Suggestions under Starting location and Destination as you type, like Google Maps; a picked place is planned exactly, unpicked text plans as today. A ⇅ button swaps the two, including a phone's current location. Billing: Autocomplete (New) with a session token ending in Place Details (New) asking only `location,formattedAddress` (Essentials): the first 12 suggestion requests of a search are billed (10,000 free a month), then free; the details call is 10,000 free a month. Never ask details for `displayName` (Pro, and the session then bills at Enterprise + Atmosphere).
 
 ## Future ideas
 
@@ -95,3 +102,4 @@ Until then, in this order: run the app on a phone (Phase 5); put a daily quota c
 - 2026-12-17: Review as a driver who wings it. Bobby approved Phase 9 (gas deserts, open at arrival, what you saved, saved cars) and removing Play the drive and printing; Add a stop without a time kept as a future idea.
 - 2026-12-17, night: Play the drive and printing removed (#90). Opening hours checked to cost nothing extra (9.2 goes ahead). Gas-desert warnings investigated and moved to Future ideas: they need 3–4 times the station searches (Bobby: revisit later).
 - 2026-12-18, overnight: Phase 9 done: What you saved (#92), place cards like Google Maps (#93), saved cars (#94), quiet weather (#95), open when you get there (#96); 127 tests. Apps built from 4a4295a (Mac signed and zipped, Windows zip, APK).
+- 2026-12-18: #98 (what you saved in the cost card) and #99 (find an open station) merged; Bobby tried Phase 9 on desktop and phone. Bug #100 (weather checked only every 50 mi, so nearly the same trip can get opposite verdicts) filed and left for later (Bobby). Phase 10 started: 10.1 place typeahead and swap.
