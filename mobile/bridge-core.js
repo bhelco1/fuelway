@@ -2,6 +2,7 @@
 // The phone app's window.fuelway, as a factory so it can be tested without a phone.
 // Everything platform-specific (storage, GPS, Google calls) is passed in.
 const FEATURES = require('../src/core/features');
+const { createCarsApi } = require('../src/core/cars');
 
 function createBridge({ storage, geolocation, planFullTrip, testKey, createTileSession, weatherFor, findStops, bundledKey = '', now = () => Date.now(), features = FEATURES }) {
   const store = {
@@ -13,16 +14,22 @@ function createBridge({ storage, geolocation, planFullTrip, testKey, createTileS
   const listeners = new Set();
   const progress = msg => listeners.forEach(fn => fn(msg));
   let tileSession = null;
+  const json = k => { try { return JSON.parse(store.get(k) || 'null'); } catch { return null; } };
+  // Saved cars (plan 9.4), kept beside lastInputs.
+  const cars = createCarsApi({ read: () => json('fuelway.cars'), write: s => store.set('fuelway.cars', JSON.stringify(s)), lastInputs: () => json('fuelway.lastInputs') });
 
   return {
     platform: 'phone',
     async getFeatures() { return { ...features }; },
     async getSettings() {
       const own = savedKey(), k = getKey();
-      let lastInputs;
-      try { lastInputs = JSON.parse(store.get('fuelway.lastInputs') || 'null'); } catch { lastInputs = null; }
+      const lastInputs = json('fuelway.lastInputs');
       return { hasKey: !!k, builtIn: !own && !!k, keyHint: own ? '••••' + own.slice(-4) : '', lastInputs };
     },
+    async getCars() { return cars.getCars(); },
+    async saveCar(draft, id) { return cars.saveCar(draft, id); },
+    async deleteCar(id) { return cars.deleteCar(id); },
+    async chooseCar(id) { return cars.chooseCar(id); },
     async setKey(key) {
       key = String(key || '').trim();
       if (!key) { store.set('fuelway.key', null); return { ok: true }; }

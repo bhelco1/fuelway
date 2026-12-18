@@ -11,6 +11,7 @@ const { formatTime } = require('../src/core/timeline');
 const { INPUT, CONSISTENT_MILES, MIXED_HOURS, fakeGoogle } = require('./fake-google');
 const { fakeWeather } = require('./fake-weather');
 const { jsonResponse } = require('./helpers');
+const { createCarsApi } = require('../src/core/cars');
 
 let chromium;
 try { ({ chromium } = require('playwright-core')); } catch { /* reported below */ }
@@ -114,10 +115,16 @@ const stopFixtures = () => (stopsBuilt = stopsBuilt || (async () => {
 // Opens the UI with a fake window.fuelway. `cfg` controls what the fake returns; calls are recorded in window.__calls.
 // `realStops` (trip, request) => findStops's result answers every stops search from Node, through the real core; `realWeather`
 // trip => weatherFor's result does the same for the weather.
+// Saved cars go through the real core (src/core/cars.js) in Node: `cfg.cars` is what the bridge has stored (by default one
+// car with INPUT's tank, MPG and fuel; null: nothing stored yet, so cfg.lastInputs may become "My car"). It survives a reload.
+const TEST_CARS = { cars: [{ id: 'c1', name: 'Test car', tank: INPUT.tank, mpg: INPUT.mpg, fuel: INPUT.fuel }], chosen: 'c1', note: false };
 async function open(cfg, viewport = DESKTOP, { realStops, realWeather } = {}) {
   const context = await browser.newContext({ viewport, bypassCSP: true, ...(cfg.timezoneId && { timezoneId: cfg.timezoneId }) });
   await context.route('https://tile.googleapis.com/**', r => r.fulfill({ status: 204 })); // no real map traffic
   const page = await context.newPage();
+  let carsStored = cfg.cars === undefined ? TEST_CARS : cfg.cars;
+  const cars = createCarsApi({ read: () => carsStored, write: st => { carsStored = st; }, lastInputs: () => cfg.lastInputs || null });
+  await page.exposeFunction('__cars', (method, args) => cars[method](...args));
   if (realStops) await page.exposeFunction('__findStops', realStops);
   if (realWeather) await page.exposeFunction('__weatherFor', realWeather);
   const errors = [];
@@ -139,6 +146,10 @@ async function open(cfg, viewport = DESKTOP, { realStops, realWeather } = {}) {
         return r.error ? { ok: false, error: r.error } : { ok: true, result: r.result };
       },
       getFeatures: async () => c.features || { weather: false, stops: false },
+      getCars: () => window.__cars('getCars', []),
+      saveCar: (draft, id) => window.__cars('saveCar', [draft, id]),
+      deleteCar: id => window.__cars('deleteCar', [id]),
+      chooseCar: id => window.__cars('chooseCar', [id]),
       weatherFor: async trip => {
         window.__calls.weather.push(trip.departure || null);
         const n = weatherCount++;
@@ -166,14 +177,19 @@ async function open(cfg, viewport = DESKTOP, { realStops, realWeather } = {}) {
   await page.goto(PAGE);
   return { page, context, errors };
 }
-const fill = async page => { await page.fill('#origin', INPUT.origin); await page.fill('#destination', INPUT.destination); await page.fill('#tank', '21.4'); await page.fill('#mpg', '18'); };
+const fill = async page => { await page.fill('#origin', INPUT.origin); await page.fill('#destination', INPUT.destination); };
 const text = (page, sel) => page.textContent(sel).then(t => t.trim());
 
 test('ui: a planned trip shows distance, total time, stops, prices, leg times and fuel type', async () => {
-  const { page, context, errors } = await open({ results: [{ result: sample }], lastInputs: { fuel: 'premium' }, features: { weather: false, stops: false }, weather: [{ result: wxStormy }] });
-  assert.equal(await page.isChecked('input[name="fuel"][value="premium"]'), true, 'last fuel choice restored');
-  assert.equal(await page.locator('input[name="fuel"]').count(), 4, 'Regular, Mid-grade, Premium, Diesel');
-  await fill(page); await page.click('text=Diesel'); await page.click('#submit');
+  // Saved cars: the car chosen last time (premium) is back; switching to the Truck plans with its tank, MPG and fuel.
+  const garage = { cars: [{ id: 'c1', name: 'Civic', tank: 12.4, mpg: 34, fuel: 'premium' }, { id: 'c2', name: 'Truck', tank: INPUT.tank, mpg: INPUT.mpg, fuel: 'diesel' }], chosen: 'c1', note: false };
+  const { page, context, errors } = await open({ results: [{ result: sample }], cars: garage, features: { weather: false, stops: false }, weather: [{ result: wxStormy }] });
+  await page.waitForFunction(() => document.getElementById('carFacts').textContent);
+  assert.equal(await text(page, '#carFacts'), '12.4 gal · 34 MPG · Premium', 'last car (and its fuel) restored');
+  assert.equal(await page.locator('input[name="carFuel"]').count(), 4, 'Regular, Mid-grade, Premium, Diesel');
+  await fill(page); await page.selectOption('#car', { label: 'Truck' });
+  await page.waitForFunction(() => /Diesel/.test(document.getElementById('carFacts').textContent));
+  await page.click('#submit');
   await page.waitForSelector('.stop .legtime');
   assert.equal(await text(page, '#distance'), Math.round(sample.miles).toLocaleString('en-US') + ' mi');
   assert.match(await text(page, '#totalTime'), /^\d+h( \d+m)?$/);
@@ -185,7 +201,8 @@ test('ui: a planned trip shows distance, total time, stops, prices, leg times an
   assert.match(times[0], /from start/); assert.match(times.at(-1), /total trip time/);
   assert.equal(await page.locator('.pill.live').count(), sample.stops.length, 'every stop shows a live price');
   assert.match(await text(page, '#status'), /Trip ready: \d+ fuel stops/);
-  assert.equal((await page.evaluate(() => window.__calls.plan))[0].fuel, 'diesel', 'chosen fuel sent to the planner');
+  const sent = (await page.evaluate(() => window.__calls.plan))[0];
+  assert.deepEqual([sent.tank, sent.mpg, sent.fuel], [INPUT.tank, INPUT.mpg, 'diesel'], 'chosen car sent to the planner');
   assert.match(await text(page, '#purchase'), /gallons of diesel/);
   // Switches off (gate 8): the weather is never asked for and nothing of it shows.
   await page.evaluate(() => new Promise(r => setTimeout(r, 100)));
@@ -340,13 +357,136 @@ test('ui: Escape closes Settings and the Send to phone panel', async () => {
 
 test('ui: last trip\'s settings come back on reopen, except a GPS start', async () => {
   const last = { origin: 'Current location', destination: 'Boise, ID', tank: 21.4, mpg: 18, fuel: 'diesel', reserve: 0.35, startFraction: 0.5, backupPrice: 4.25, stopMinutes: 30 };
-  const { page, context } = await open({ results: [{ result: sample }], lastInputs: last });
+  // Saved cars: nothing stored yet, so the last trip's tank, MPG and fuel come back as one car, "My car", chosen (1.5e).
+  const { page, context } = await open({ results: [{ result: sample }], lastInputs: last, cars: null });
   await page.waitForFunction(() => document.getElementById('destination').value === 'Boise, ID');
   assert.equal(await page.inputValue('#origin'), '', 'a stale GPS position is not reused');
-  assert.equal(await page.inputValue('#tank'), '21.4'); assert.equal(await page.inputValue('#mpg'), '18');
-  assert.equal(await page.isChecked('input[name="fuel"][value="diesel"]'), true);
+  await page.waitForFunction(() => document.getElementById('carFacts').textContent);
+  assert.deepEqual(await page.$$eval('#car option', os => os.map(o => o.textContent)), ['My car', 'Add new…']);
+  assert.equal(await page.$eval('#car', s => s.selectedOptions[0].textContent), 'My car');
+  assert.equal(await text(page, '#carFacts'), '21.4 gal · 18 MPG · Diesel');
+  assert.equal(await text(page, '#carNote'), 'Your last settings are saved as My car. Edit to rename it.');
+  assert.equal(await page.isVisible('#carNote'), true);
   assert.equal(await page.inputValue('#reserve'), '0.35'); assert.equal(await page.inputValue('#startFraction'), '0.5');
   assert.equal(await page.inputValue('#backupPrice'), '4.25'); assert.equal(await page.inputValue('#stopMinutes'), '30');
+  await context.close();
+});
+
+// ---------- saved cars (plan 9.4): remove the tests whose names start with `ui: saved cars` with src/renderer/cars.js
+const options = page => page.$$eval('#car option', os => os.map(o => (o.hidden ? '(hidden) ' : '') + o.textContent));
+const carErrors = page => page.$$eval('#carForm .carerror:not([hidden])', ps => ps.map(p => {
+  const input = document.querySelector(`[aria-describedby="${p.id}"]`);
+  return [input && input.id, input && input.getAttribute('aria-invalid'), p.textContent];
+}));
+
+test('ui: saved cars: two cars on a phone; Add a car checks each field, Cancel goes back, Save chooses; Edit and Delete; the last car deleted leaves "Add new…"; the choice is kept on reopen', async () => {
+  const garage = { cars: [{ id: 'c1', name: 'Truck', tank: 26, mpg: 17, fuel: 'diesel' }, { id: 'c2', name: 'Civic', tank: 12.4, mpg: 34, fuel: 'regular' }], chosen: 'c1', note: false };
+  const { page, context, errors } = await open({ phone: true, results: [{ result: sample }], cars: garage }, PHONE);
+  await page.waitForFunction(() => document.getElementById('carFacts').textContent);
+  assert.deepEqual(await options(page), ['Truck', 'Civic', 'Add new…'], 'cars in the order added, then Add new…');
+  assert.equal(await page.inputValue('#car'), 'c1');
+  assert.equal(await text(page, '#carFacts'), '26 gal · 17 MPG · Diesel');
+  assert.equal(await page.getAttribute('#carEdit', 'aria-label'), 'Edit Truck');
+  assert.equal(await page.isVisible('#carNote'), false);
+  assert.equal(await page.locator('#planner #tank, #planner #mpg, #planner input[name="fuel"]').count(), 0, 'tank, MPG and fuel are off the form');
+
+  // Add new… opens Add a car: empty, Regular chosen, no Delete. Save checks every field and focuses the first bad one.
+  await page.selectOption('#car', 'new');
+  await page.waitForSelector('#carSheet:not([hidden])');
+  assert.equal(await text(page, '#carTitle'), 'Add a car');
+  assert.deepEqual([await page.isVisible('#carWhy'), await page.isVisible('#carDelete'), await page.isChecked('input[name="carFuel"][value="regular"]')], [false, false, true]);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'carName');
+  await page.fill('#carName', 'truck'); await page.fill('#carTank', '0'); await page.click('#carSave');
+  await page.waitForFunction(() => !document.getElementById('carNameError').hidden);
+  assert.deepEqual(await carErrors(page), [['carName', 'true', 'You already have a car called Truck.'], ['carTank', 'true', 'Enter the tank size.'], ['carMpg', 'true', 'Enter the MPG.']]);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'carName');
+  await page.fill('#carName', 'Van'); await page.fill('#carTank', '20'); await page.fill('#carMpg', '0'); await page.click('#carSave');
+  await page.waitForFunction(() => document.getElementById('carNameError').hidden);
+  assert.deepEqual(await carErrors(page), [['carMpg', 'true', 'Enter the MPG.']], 'MPG 0 is refused');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'carMpg');
+  assert.equal(await page.getAttribute('#carName', 'aria-invalid'), null);
+  // Cancel puts the picker back on the car it was on, and nothing is saved.
+  await page.click('#carCancel');
+  assert.equal(await page.isVisible('#carSheet'), false);
+  assert.deepEqual([await page.inputValue('#car'), await text(page, '#carFacts')], ['c1', '26 gal · 17 MPG · Diesel']);
+  assert.deepEqual(await options(page), ['Truck', 'Civic', 'Add new…']);
+  // Escape cancels too; then a good car is saved, added last and chosen.
+  await page.selectOption('#car', 'new'); await page.keyboard.press('Escape');
+  assert.deepEqual([await page.isVisible('#carSheet'), await page.inputValue('#car')], [false, 'c1']);
+  await page.selectOption('#car', 'new');
+  assert.equal(await page.inputValue('#carName'), '', 'a fresh pop-up each time');
+  await page.fill('#carName', 'Van'); await page.fill('#carTank', '22.0'); await page.fill('#carMpg', '19.5');
+  await page.click('#carSheet label:has-text("Premium")'); await page.click('#carSave');
+  await page.waitForSelector('#carSheet', { state: 'hidden' });
+  assert.deepEqual(await options(page), ['Truck', 'Civic', 'Van', 'Add new…']);
+  assert.equal(await page.$eval('#car', s => s.selectedOptions[0].textContent), 'Van');
+  assert.equal(await text(page, '#carFacts'), '22 gal · 19.5 MPG · Premium');
+
+  // Edit car: filled in, Delete on the left; a rename shows at once. Picking a car changes the line under the picker.
+  await page.click('#carEdit');
+  assert.equal(await text(page, '#carTitle'), 'Edit car');
+  assert.deepEqual([await page.inputValue('#carName'), await page.inputValue('#carTank'), await page.inputValue('#carMpg'), await page.isChecked('input[name="carFuel"][value="premium"]')], ['Van', '22', '19.5', true]);
+  assert.deepEqual(await page.$$eval('#carForm .row-end button:not([hidden])', bs => bs.map(b => b.textContent)), ['Delete', 'Cancel', 'Save']);
+  await page.fill('#carName', 'Camper'); await page.click('#carSave');
+  await page.waitForSelector('#carSheet', { state: 'hidden' });
+  assert.deepEqual([await options(page), await page.getAttribute('#carEdit', 'aria-label')], [['Truck', 'Civic', 'Camper', 'Add new…'], 'Edit Camper']);
+  await page.selectOption('#car', { label: 'Civic' });
+  await page.waitForFunction(() => /^12\.4 gal/.test(document.getElementById('carFacts').textContent));
+  // The choice is kept: a reopen (same stored list) opens on Civic.
+  await page.reload();
+  await page.waitForFunction(() => document.getElementById('carFacts').textContent);
+  assert.deepEqual([await page.inputValue('#car'), await text(page, '#carFacts')], ['c2', '12.4 gal · 34 MPG · Regular']);
+
+  // Delete acts at once and chooses the first car left; after the last one only "Add new…" is left.
+  await page.click('#carEdit'); await page.click('#carDelete');
+  await page.waitForSelector('#carSheet', { state: 'hidden' });
+  assert.deepEqual([await options(page), await page.inputValue('#car')], [['Truck', 'Camper', 'Add new…'], 'c1']);
+  for (const left of [['Camper', 'Add new…'], ['(hidden) Add new…', 'Add new…']]) {
+    await page.click('#carEdit'); await page.click('#carDelete');
+    await page.waitForFunction(n => document.querySelectorAll('#car option').length === n, left.length);
+    assert.deepEqual(await options(page), left);
+  }
+  assert.deepEqual([await page.isVisible('#carEdit'), await text(page, '#carFacts'), await page.$eval('#car', s => s.selectedOptions[0].textContent)], [false, 'No car saved yet.', 'Add new…']);
+  // With no cars, choosing "Add new…" still opens the pop-up (the hidden placeholder lets it fire a change).
+  await page.selectOption('#car', 'new');
+  await page.waitForSelector('#carSheet:not([hidden])');
+  assert.equal(await text(page, '#carTitle'), 'Add a car');
+  await page.click('#carCancel');
+  assert.deepEqual([await page.inputValue('#car'), await page.isVisible('#carEdit')], ['', false], 'Cancel goes back to no car');
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  assert.ok(overflow <= 0, `page fits the phone width (overflow ${overflow}px)`);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('ui: saved cars: a brand-new user who presses Plan my trip is asked to add a car first; Cancel plans nothing, Save adds it and plans at once', async () => {
+  const { page, context, errors } = await open({ results: [{ result: sample }], cars: null });
+  await page.waitForFunction(() => document.getElementById('carFacts').textContent);
+  assert.deepEqual([await options(page), await text(page, '#carFacts'), await page.isVisible('#carEdit')], [['(hidden) Add new…', 'Add new…'], 'No car saved yet.', false]);
+  await fill(page); await page.click('#submit');
+  await page.waitForSelector('#carSheet:not([hidden])');
+  assert.equal(await text(page, '#carTitle'), 'Add your car first');
+  assert.equal(await text(page, '#carWhy'), 'Fuelway needs its tank size and MPG to work out where you\'ll need fuel.');
+  assert.equal(await page.getAttribute('#carForm', 'aria-describedby'), 'carWhy');
+  const width = await page.$eval('#carForm', f => f.getBoundingClientRect().width);
+  assert.equal(Math.round(width), 480, 'the centred sheet, like Settings');
+  await page.click('#carCancel');
+  await page.evaluate(() => new Promise(r => setTimeout(r, 100)));
+  assert.deepEqual(await page.evaluate(() => window.__calls.plan), [], 'Cancel plans nothing');
+  assert.equal(await page.isEnabled('#submit'), true);
+  await page.click('#submit');
+  await page.waitForSelector('#carSheet:not([hidden])');
+  await page.fill('#carName', 'Truck'); await page.fill('#carTank', '26'); await page.fill('#carMpg', '17');
+  await page.click('#carSheet label:has-text("Diesel")'); await page.click('#carSave');
+  await page.waitForSelector('.stop .legtime');
+  const plans = await page.evaluate(() => window.__calls.plan);
+  assert.equal(plans.length, 1, 'one press of Save, one plan');
+  assert.deepEqual([plans[0].tank, plans[0].mpg, plans[0].fuel, plans[0].origin], [26, 17, 'diesel', INPUT.origin]);
+  assert.deepEqual([await options(page), await text(page, '#carFacts'), await page.isVisible('#carEdit')], [['Truck', 'Add new…'], '26 gal · 17 MPG · Diesel', true]);
+  // An Add a car opened from the picker afterwards has its own title and no line on why.
+  await page.selectOption('#car', 'new');
+  assert.deepEqual([await text(page, '#carTitle'), await page.isVisible('#carWhy')], ['Add a car', false]);
+  assert.deepEqual(errors, []);
   await context.close();
 });
 
@@ -1730,7 +1870,8 @@ test('ui: stops: a food stop fills up: its row shows the fill-up, the FUEL STOPS
       const over = overHalf.stops.find(s => s.kind === 'stop'), overFuel = overHalf.stops.filter(s => s.kind !== 'stop');
       assert.deepEqual([over.fillUp, over.arrivalFraction > 0.5, overFuel.length], [{ status: 'over-half' }, true, 1], 'the fixture: above half, one fuel stop');
       // A fresh plan from the form with the bigger tank (the fake answers with its next trip), and the place added again.
-      await page.fill('#tank', '50'); await page.click('#submit');
+      await page.click('#carEdit'); await page.fill('#carTank', '50'); await page.click('#carSave');
+      await page.waitForSelector('#carSheet', { state: 'hidden' }); await page.click('#submit');
       await page.waitForFunction(() => window.__release); await release();
       await page.waitForSelector('#addStop:not([hidden])');
       await page.fill('#stopQuery', 'tacos'); await page.click('#stopFind'); await page.waitForSelector('#stopResults:not([hidden])');

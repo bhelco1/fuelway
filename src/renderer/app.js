@@ -2,14 +2,10 @@
 const $ = id => document.getElementById(id);
 const money = n => n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 const api = window.fuelway;
-const FIELDS = ['origin', 'destination', 'tank', 'mpg', 'fuel', 'reserve', 'startFraction', 'backupPrice', 'stopMinutes'];
-// Fuel type is a set of radio buttons; everything else is a single input/select.
-const getField = k => k === 'fuel' ? (document.querySelector('input[name="fuel"]:checked') || { value: 'regular' }).value : $(k).value.trim();
-const setField = (k, v) => {
-  if (k !== 'fuel') { $(k).value = v; return; }
-  const r = document.querySelector(`input[name="fuel"][value="${String(v).replace(/[^a-z]/g, '')}"]`);
-  if (r) r.checked = true;
-};
+// The tank, MPG and fuel type come from the car chosen in Saved cars (cars.js), not from these fields.
+const FIELDS = ['origin', 'destination', 'reserve', 'startFraction', 'backupPrice', 'stopMinutes'];
+const getField = k => $(k).value.trim();
+const setField = (k, v) => { $(k).value = v; };
 const FUEL_NAMES = { regular: 'regular', midgrade: 'mid-grade', premium: 'premium', diesel: 'diesel' };
 
 // ---------- map ----------
@@ -176,8 +172,12 @@ $('planner').onsubmit = async e => {
   e.preventDefault();
   const s = await api.getSettings();
   if (!s.hasKey) { openSettings(); say('Add your Google API key first.', true); return; }
+  // Saved cars: the chosen car; with none, Add your car first asks for one and Save carries on with it, Cancel stops.
+  const car = await window.fuelwayCars.forPlan();
+  if (!car) return;
   const input = Object.fromEntries(FIELDS.map(k => [k, getField(k)]));
-  ['tank', 'mpg', 'reserve', 'startFraction', 'stopMinutes'].forEach(k => input[k] = Number(input[k]));
+  ['reserve', 'startFraction', 'stopMinutes'].forEach(k => input[k] = Number(input[k]));
+  Object.assign(input, car);
   input.backupPrice = Number(input.backupPrice) || 0;
   if (here) input.originLatLng = here;
   await plan(input);

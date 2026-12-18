@@ -56,3 +56,27 @@ test('phone bridge: location permission denied, GPS errors, and success', async 
   const noKey = await make(noGps).mapSession();
   assert.deepEqual(noKey, { ok: false, error: 'No API key.' });
 });
+
+// Saved cars (plan 9.4): remove this test with src/core/cars.js.
+test('phone bridge: saved cars: "My car" from the last trip once, add, edit, choose, delete, and all kept for the next launch', async () => {
+  const storage = memoryStorage();
+  const make = () => createBridge({ storage, geolocation: noGps, testKey: async () => {}, planFullTrip: async () => ({}), createTileSession: async () => ({}) });
+  storage.setItem('fuelway.lastInputs', JSON.stringify({ origin: 'Provo', tank: 18, mpg: 25, fuel: 'regular' }));
+  let bridge = make();
+  const mine = { id: 'c1', name: 'My car', tank: 18, mpg: 25, fuel: 'regular', summary: '18 gal · 25 MPG · Regular' };
+  assert.deepEqual(await bridge.getCars(), { cars: [mine], chosen: 'c1', note: true });
+  const bad = await bridge.saveCar({ name: 'my car', tank: '20', mpg: '0' });
+  assert.deepEqual(bad, { ok: false, errors: { name: 'You already have a car called My car.', mpg: 'Enter the MPG.' } });
+  const truck = await bridge.saveCar({ name: 'Truck', tank: '26', mpg: '17', fuel: 'diesel' });
+  assert.deepEqual([truck.ok, truck.id, truck.chosen, truck.note, truck.cars.map(c => c.name)], [true, 'c2', 'c2', false, ['My car', 'Truck']], 'added, chosen, note gone');
+  await bridge.saveCar({ name: 'Civic', tank: '12.4', mpg: '34', fuel: 'regular' }, 'c1');
+  assert.equal((await bridge.chooseCar('c1')).chosen, 'c1');
+  // The next launch: same list and choice, and "My car" is not made again although the last trip still has a tank.
+  bridge = make();
+  const later = await bridge.getCars();
+  assert.deepEqual([later.chosen, later.note, later.cars.map(c => c.summary)], ['c1', false, ['12.4 gal · 34 MPG · Regular', '26 gal · 17 MPG · Diesel']]);
+  assert.equal((await bridge.deleteCar('c1')).chosen, 'c2', 'deleting the chosen car chooses the first car left');
+  assert.deepEqual(await bridge.deleteCar('c2'), { cars: [], chosen: null, note: false });
+  assert.deepEqual(await make().getCars(), { cars: [], chosen: null, note: false }, 'an emptied list stays empty');
+  assert.equal(JSON.parse(storage.getItem('fuelway.cars')).cars.length, 0, 'kept as JSON in the phone store');
+});

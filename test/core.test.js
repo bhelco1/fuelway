@@ -56,3 +56,36 @@ test('prices: picks the requested fuel type and ignores stale or bogus prices', 
   assert.equal(median([3, 1, 2]), 2);
   assert.equal(median([4, 2]), 3);
 });
+
+// Saved cars (plan 9.4): remove this test with src/core/cars.js.
+test('cars: the summary line, every Add a car / Edit car message, and "My car" made once from the last trip', () => {
+  const { summary, validate, load, MESSAGES } = require('../src/core/cars');
+  assert.equal(summary({ tank: 26, mpg: 17, fuel: 'diesel' }), '26 gal · 17 MPG · Diesel');
+  assert.equal(summary({ tank: 13.2, mpg: 30.0, fuel: 'midgrade' }), '13.2 gal · 30 MPG · Mid-grade');
+  const cars = [{ id: 'c1', name: 'Truck', tank: 26, mpg: 17, fuel: 'diesel' }];
+  const ok = { name: 'Civic', tank: '12.4', mpg: '34', fuel: 'premium' };
+  assert.deepEqual(validate(ok, cars), { car: { name: 'Civic', tank: 12.4, mpg: 34, fuel: 'premium' } });
+  assert.deepEqual(validate({ ...ok, name: '  Civic ', fuel: undefined }, cars).car, { name: 'Civic', tank: 12.4, mpg: 34, fuel: 'regular' }, 'trimmed; Regular by default');
+  const bad = (draft, editing) => validate({ ...ok, ...draft }, cars, editing).errors || {};
+  assert.deepEqual(bad({ name: ' ' }), { name: MESSAGES.name });
+  assert.equal(MESSAGES.name, 'Give this car a name.');
+  assert.deepEqual(bad({ name: 'x'.repeat(31) }), { name: MESSAGES.name }, 'over 30 characters');
+  assert.deepEqual(bad({ name: 'x'.repeat(30) }), {}, '30 characters is fine');
+  assert.deepEqual(bad({ name: 'truck' }), { name: 'You already have a car called Truck.' });
+  assert.deepEqual(bad({ name: 'Truck' }, 'c1'), {}, 'a car keeps its own name when edited');
+  for (const [tank, mpg, want] of [['', '', ['tank', 'mpg']], ['0', '0', ['tank', 'mpg']], ['0.9', '150.1', ['tank', 'mpg']], ['500.1', 'x', ['tank', 'mpg']], ['1', '1', []], ['500', '150', []]]) {
+    assert.deepEqual(Object.keys(bad({ tank, mpg })), want, `tank ${tank}, mpg ${mpg}`);
+  }
+  assert.deepEqual(bad({ name: '', tank: '', mpg: '' }), { name: 'Give this car a name.', tank: 'Enter the tank size.', mpg: 'Enter the MPG.' });
+
+  // First load: the last trip's tank, MPG and fuel become "My car", chosen, with the note; it must be stored (fresh).
+  assert.deepEqual(load(null, { tank: 18, mpg: 25, fuel: 'premium', origin: 'Provo' }),
+    { state: { cars: [{ id: 'c1', name: 'My car', tank: 18, mpg: 25, fuel: 'premium' }], chosen: 'c1', note: true }, fresh: true });
+  assert.deepEqual(load(null, { origin: 'Provo' }), { state: { cars: [], chosen: null, note: false }, fresh: true }, 'no tank or MPG: a brand-new user');
+  assert.deepEqual(load(null, null).state.cars, []);
+  // Once stored, never again: an emptied list stays empty, and a stored list is kept as it is.
+  assert.deepEqual(load({ cars: [], chosen: null, note: false }, { tank: 18, mpg: 25 }), { state: { cars: [], chosen: null, note: false }, fresh: false });
+  const two = { cars: [...cars, { id: 'c2', name: 'Civic', tank: 12.4, mpg: 34, fuel: 'regular' }], chosen: 'c2', note: false };
+  assert.deepEqual(load(two, { tank: 18, mpg: 25 }), { state: two, fresh: false });
+  assert.equal(load({ ...two, chosen: 'gone' }).state.chosen, 'c1', 'a lost choice falls back to the first car');
+});
