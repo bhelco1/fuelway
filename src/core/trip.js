@@ -8,6 +8,7 @@ const { buildRoute } = require('./geo');
 const { planTrip, addTimes } = require('./planner');
 const { buildRouteLinks } = require('./routelink'); // Send to phone
 const { fillUpStation } = require('./stops'); // Fill up at a food stop (plan 5.6)
+const { savings } = require('./savings'); // What you saved (plan 9.3)
 const FEATURES = require('./features');
 
 // An ISO 8601 date-time such as 2026-12-06T09:00 or 2026-12-06T09:00:00-07:00; anything else is dropped.
@@ -76,6 +77,7 @@ async function planFullTrip(input, { apiKey, fetchImpl, progress = () => {}, sle
   const timed = addTimes(plan, { routeSeconds: r.seconds, routeMiles: route.totalMiles, finalSeconds, stopMinutes });
   return {
     from, to, seconds: r.seconds, routeMiles: route.totalMiles, points, ...timed, routeLinks: buildRouteLinks({ from, to, stops: timed.stops }),
+    ...(features.savings && { savings: savings(timed) }),
     ...(validDeparture(input.departure) && { departure: input.departure }),
   };
 }

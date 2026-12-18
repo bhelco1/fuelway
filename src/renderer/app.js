@@ -155,6 +155,8 @@ function render(t, input) {
   $('purchase').textContent = bought
     ? `You'll spend about ${money(t.pumpCost)} on ${t.gallonsBought.toFixed(1)} gallons of ${FUEL_NAMES[input.fuel] || input.fuel} at the stops above. The trip burns ${t.gallonsUsed.toFixed(1)} gallons in all, including what you start with.`
     : `You can make it on what's in the tank. The trip burns about ${t.gallonsUsed.toFixed(1)} gallons.`;
+  // What you saved (plan 9.3; removable: this block, see README). The core sends savings only when there is one to show.
+  if (t.savings) $('purchase').textContent += ` That's about $${Math.round(t.savings.saved).toLocaleString('en-US')} less than filling up at typical prices near your stops.`;
 
   if (layer) {
     const line = L.polyline(t.points, { color: '#216451', weight: 5 }).addTo(layer);

@@ -78,7 +78,7 @@ test('trip: a valid ISO 8601 departure comes back unchanged and nothing else cha
 });
 
 // Extra stops (plan 5.3), hand-built: placed on the fake route's own points, with known detours.
-const OFF_STOPS = { weather: true, stops: false };
+const OFF_STOPS = { weather: true, stops: false, savings: true };
 const extraAt = (i, more = {}) => ({ id: 'X' + i, name: 'Place ' + i, address: '', lat: PTS[i][0], lng: PTS[i][1], minutes: 30,
   driveMeters: 1000, driveSeconds: 60, backMeters: 1000, backSeconds: 60, detourMeters: 1609.344, detourSeconds: 120, ...more });
 
@@ -92,9 +92,9 @@ test('trip: no extra stops, an empty list, or the switch off all give today\'s t
   assert.equal(base.totalSeconds, 46506);
   assert.equal(base.pumpCost, 130.16998713763354);
   assert.deepEqual(Object.keys(base), ['from', 'to', 'seconds', 'routeMiles', 'points', 'rangeMi', 'reserveMi', 'stops', 'miles', 'gallonsUsed', 'gallonsBought', 'pumpCost',
-    'arrivalGallons', 'arrivalFraction', 'allPricesListed', 'stopMinutes', 'finalLegSeconds', 'finalLegMiles', 'drivingSeconds', 'totalSeconds', 'routeLinks']);
+    'arrivalGallons', 'arrivalFraction', 'allPricesListed', 'stopMinutes', 'finalLegSeconds', 'finalLegMiles', 'drivingSeconds', 'totalSeconds', 'routeLinks', 'savings']);
   assert.deepEqual(Object.keys(base.stops[0]), ['id', 'name', 'address', 'lat', 'lng', 'mapsUri', 'mile', 'routeMile', 'legMiles', 'offMiles', 'driveSeconds', 'arrivalGallons',
-    'arrivalFraction', 'gallons', 'price', 'priceSource', 'updateTime', 'cost', 'legSeconds', 'legEstimated', 'arriveAfterSeconds']);
+    'arrivalFraction', 'gallons', 'price', 'priceSource', 'updateTime', 'cost', 'nearbyMedian', 'nearbyCount', 'legSeconds', 'legEstimated', 'arriveAfterSeconds']);
   const empty = await plan({ ...INPUT, extraStops: [] });
   assert.equal(empty.stops.length, 3); assert.equal(empty.totalSeconds, base.totalSeconds);
   assert.deepEqual(empty, base);
@@ -184,6 +184,11 @@ test('trip: a food stop fills up at the nearest priced station within a mile, wi
   assert.equal(stop.fillUp.status, 'filled', 'fillUp is on when the stop does not say');
   assert.deepEqual([stop.fillUp.station.id, stop.fillUp.price], ['fill-near', 3.49], 'nearest priced inside the mile, not the cheaper one farther in or outside it');
   assert.ok(Math.abs(stop.fillUp.distanceMiles - 0.6) < 0.01);
+  // What you saved (plan 9.3): the same search gives the fill-up's typical price, the median of its 4 fresh prices (a fake
+  // station at $3.00 and the three priced fill-up ones). Its $3.49 is dearer than that, so the trip shows no saving.
+  assert.equal(stop.fillUp.nearbyCount, 4);
+  assert.ok(Math.abs(stop.fillUp.nearbyMedian - (3 + 3.09) / 2) < 1e-9);
+  assert.equal(t.savings, null);
   const { t: off } = await fillPlan([extraAt(FILL_AT, { fillUp: false })], near);
   assert.equal(fuelStops(off).length, 3);
   assert.deepEqual(fuelStops(t).map(s => s.id), [fuelStops(off)[0].id, later.id], 'the second fuel stop is gone');
@@ -200,12 +205,13 @@ test('trip: a food stop fills up at the nearest priced station within a mile, wi
 
   // Off is C1's plan exactly: a snapshot of this trip taken on main at 1dc460a, before fill-ups existed, with no searches. Stops
   // have since gained routeMile (#32), left out of the hash; so is updateTime, the price date, which is the day the test runs
-  // (prices over 10 days old are dropped). Hash recomputed at 1dc460a without updateTime.
+  // (prices over 10 days old are dropped), and What you saved (plan 9.3): nearbyMedian, nearbyCount and savings. Hash
+  // recomputed at 1dc460a without updateTime.
   const c1 = await fillPlan([extraAt(FILL_AT, { fillUp: false })]);
   assert.equal(c1.fillSearches, 0);
   assert.deepEqual(c1.t.stops.map(s => s.id), ['st41.703,-115.588', 'X950', 'st43.191,-119.556', 'st44.79471,-123.83257']);
   assert.deepEqual([c1.t.miles, c1.t.totalSeconds, c1.t.pumpCost], [772.9581925076174, 48426, 130.17884094485217]);
-  const c1Then = JSON.stringify(c1.t, (k, v) => (k === 'routeMile' || k === 'updateTime' ? undefined : v));
+  const c1Then = JSON.stringify(c1.t, (k, v) => (['routeMile', 'updateTime', 'nearbyMedian', 'nearbyCount', 'savings'].includes(k) ? undefined : v));
   assert.equal(createHash('sha256').update(c1Then).digest('hex').slice(0, 16), '8aa4e0f5d4ad7b8a');
   // Removing the stop gives back the plan from before it.
   const before = await fillPlan([]), removed = await fillPlan([]);
