@@ -2,7 +2,7 @@
 // Stops along the way (plan 5.4): position at a time, the one search over the hour around it, drop rules, added drive time, ranking.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { findStops, score, STOP_FIELDS } = require('../src/core/stops');
+const { findStops, score, placeFacts, STOP_FIELDS } = require('../src/core/stops');
 const { planFullTrip } = require('../src/core/trip');
 const { decode } = require('../src/core/polyline');
 const { buildRoute, projectMile, METERS_PER_MILE } = require('../src/core/geo');
@@ -78,7 +78,8 @@ test('stops: one search from where the driver is 30 minutes before the time to 1
   checkLegs(r, fake);
   const { body, fieldMask } = fake.calls.stops[0];
   assert.equal(body.textQuery, 'Tacos al pastor');
-  assert.equal(fieldMask, 'places.id,places.displayName,places.formattedAddress,places.location,places.rating,places.userRatingCount,places.currentOpeningHours,places.utcOffsetMinutes,places.businessStatus,routingSummaries');
+  assert.equal(fieldMask, 'places.id,places.displayName,places.formattedAddress,places.location,places.rating,places.userRatingCount,places.currentOpeningHours,places.utcOffsetMinutes,places.businessStatus,'
+    + 'places.priceRange,places.priceLevel,places.primaryTypeDisplayName,places.accessibilityOptions,routingSummaries');
   assert.equal(fieldMask, STOP_FIELDS);
   assert.equal(body.routingParameters.travelMode, 'DRIVE');
   assert.equal(body.routingParameters.routingPreference, 'TRAFFIC_UNAWARE');
@@ -301,4 +302,43 @@ test('stops: a failed search or route request gives a plain message, never a thr
   const broken = await phone.findStops(null, { query: 'tacos', at });
   assert.equal(broken.ok, false);
   assert.equal(typeof broken.error, 'string');
+});
+
+test('stops: each card reads like a Google Maps listing: rating to the nearest half star, price range or level, type, accessible entrance, address; every missing-data rule', async () => {
+  const usd = (units, nanos) => ({ currencyCode: 'USD', ...(units != null && { units: String(units) }), ...(nanos && { nanos }) });
+  const full = { rating: 4.7, userRatingCount: 329, priceRange: { startPrice: usd(10), endPrice: usd(20) }, priceLevel: 'PRICE_LEVEL_MODERATE',
+    primaryTypeDisplayName: { text: 'American restaurant', languageCode: 'en-US' }, accessibilityOptions: { wheelchairAccessibleEntrance: true },
+    formattedAddress: '1220 Overland Ave, Burley, ID 83318, USA' };
+  const S = { F: 'full', H: 'half', E: 'empty' }, stars = s => [...s].map(c => S[c]);
+  const bare = { formattedAddress: full.formattedAddress };
+  const cases = [
+    ['full', full, { rating: '4.7', stars: stars('FFFFH'), reviews: '329', label: 'Rated 4.7 out of 5, 329 reviews.', price: '$10–20', type: 'American restaurant', accessible: true, address: '1220 Overland Ave, Burley, ID 83318' }],
+    ['no price', { ...full, priceRange: undefined, priceLevel: undefined }, { price: null }],
+    ['a level only', { ...full, priceRange: undefined }, { price: '$$' }],
+    ['each level', ['INEXPENSIVE', 'EXPENSIVE', 'VERY_EXPENSIVE', 'UNSPECIFIED'].map(l => placeFacts({ ...full, priceRange: undefined, priceLevel: `PRICE_LEVEL_${l}` }).price), ['$', '$$$', '$$$$', null]],
+    ['free', { ...full, priceRange: undefined, priceLevel: 'PRICE_LEVEL_FREE' }, { price: 'Free' }],
+    ['a range with no top', { ...full, priceRange: { startPrice: usd(50) } }, { price: '$50+' }],
+    ['a range from nothing, with cents', { ...full, priceRange: { startPrice: usd(), endPrice: usd(12, 500000000) } }, { price: '$0–12.50' }],
+    ['another currency', { ...full, priceRange: { startPrice: { currencyCode: 'CAD', units: '10' }, endPrice: { currencyCode: 'CAD', units: '20' } } }, { price: null }],
+    ['no type, accessible', { ...full, primaryTypeDisplayName: undefined }, { type: null, accessible: true }],
+    ['no type, not accessible', { ...full, primaryTypeDisplayName: undefined, accessibilityOptions: { wheelchairAccessibleEntrance: false } }, { type: null, accessible: false }],
+    ['accessibility unknown', { ...full, accessibilityOptions: {} }, { accessible: false }],
+    ['no rating', { ...full, rating: undefined, userRatingCount: undefined }, { rating: null, stars: [], reviews: null, label: null, price: '$10–20' }],
+    ['nothing but an address', bare, { rating: null, stars: [], reviews: null, label: null, price: null, type: null, accessible: false, address: '1220 Overland Ave, Burley, ID 83318' }],
+    ['4.2', { ...full, rating: 4.2 }, { rating: '4.2', stars: stars('FFFFE'), label: 'Rated 4.2 out of 5, 329 reviews.' }],
+    ['4.8', { ...full, rating: 4.8, userRatingCount: 12406 }, { rating: '4.8', stars: stars('FFFFF'), reviews: '12,406', label: 'Rated 4.8 out of 5, 12,406 reviews.' }],
+    ['4.25', { ...full, rating: 4.25, userRatingCount: 1 }, { rating: '4.3', stars: stars('FFFFH'), reviews: '1', label: 'Rated 4.3 out of 5, 1 review.' }],
+  ];
+  const whole = placeFacts(full);
+  for (const [name, input, want] of cases) {
+    if (Array.isArray(input)) assert.deepEqual(input, want, name);
+    else assert.deepEqual(placeFacts(input), { ...whole, ...want }, name);
+  }
+
+  // Each result carries its listing, from the fields the search asked for.
+  const t = await trip(), r = await look(t, fakeGoogle(), { query: 'tacos', at: atSeconds(2 * 3600) });
+  assert.deepEqual(r.results.map(p => [p.id, p.listing.price, p.listing.type, p.listing.accessible]),
+    [['popular', '$10–20', 'Taco restaurant', true], ['mystery', null, 'Mexican restaurant', false], ['edge', '$50+', 'Barbecue restaurant', true]]);
+  assert.deepEqual(r.results.map(p => p.listing.address), ['1 Main St, Town popular, ID 83702', '1 Main St, Town mystery, ID 83702', '1 Main St, Town edge, ID 83702']);
+  assert.equal(r.results[0].address, '1 Main St, Town popular, ID 83702, USA', 'the stop keeps Google\'s address');
 });
