@@ -8,7 +8,7 @@ const { planFullTrip } = require('../src/core/trip');
 const { weatherFor, createForecastCache } = require('../src/core/weather');
 const { findStops } = require('../src/core/stops');
 const { formatTime } = require('../src/core/timeline');
-const { INPUT, CONSISTENT_MILES, MIXED_HOURS, fakeGoogle } = require('./fake-google');
+const { INPUT, CONSISTENT_MILES, MIXED_HOURS, daily, fakeGoogle } = require('./fake-google');
 const { fakeWeather } = require('./fake-weather');
 const { jsonResponse } = require('./helpers');
 const { createCarsApi } = require('../src/core/cars');
@@ -1262,29 +1262,61 @@ test('ui: stops: with the weather on, the "Around" times and the search follow t
 });
 
 // ---------- open when you get there (plan 9.2): it needs the departure picker, so it sits with the weather ----------
-test('ui: open when you get there: a fuel stop row with listed hours says open, or closed and when it opens in its own time, for the departure chosen above the map, which changes it with no re-plan; hours not listed and the switch off say nothing', async () => {
+test('ui: open when you get there: a fuel stop row with listed hours says open, or closed and when it opens in its own time, for the departure chosen above the map, which changes it with no re-plan; a closed row offers one re-plan for that departure, which finds an open station or says none is nearby; hours not listed and the switch off say nothing', async () => {
   // Planned at 9 am, no departure asked for: Gas 8 (open all day) twice, then Gas 10 (5 am to 10 pm Mountain) about 9 pm.
   // The first stop's hours are taken away, as if not listed.
-  const planned = await planFullTrip(INPUT, { apiKey: 'k', fetchImpl: fakeGoogle({ stationHours: MIXED_HOURS }).fetchImpl, now: NINE });
+  const fake = stationHours => fakeGoogle({ stationHours }).fetchImpl, NOON = mountain(12, 0), NOON_ISO = new Date(NOON).toISOString();
+  const planned = await planFullTrip(INPUT, { apiKey: 'k', fetchImpl: fake(MIXED_HOURS), now: NINE });
   assert.deepEqual(planned.stops.map(s => s.name), ['Gas 8', 'Gas 8', 'Gas 10']);
   const trip = { ...planned, stops: planned.stops.map((s, i) => (i ? s : { ...s, currentOpeningHours: undefined, utcOffsetMinutes: undefined })) };
+  // Find an open station: re-planned for noon, the planner passes over Gas 10 for a Gas 8 open all day. With every station
+  // 5 am to 10 pm there is none to pass to, and Gas 10 stays.
+  const openOne = await planFullTrip({ ...INPUT, departure: NOON_ISO }, { apiKey: 'k', fetchImpl: fake(MIXED_HOURS), now: NINE });
+  assert.deepEqual(openOne.stops.map(s => s.name), ['Gas 8', 'Gas 8', 'Gas 8']);
+  const shut = () => daily(5, 22), stuck = await planFullTrip(INPUT, { apiKey: 'k', fetchImpl: fake(shut), now: NINE });
+  const stuckAgain = await planFullTrip({ ...INPUT, departure: NOON_ISO }, { apiKey: 'k', fetchImpl: fake(shut), now: NINE });
+  assert.deepEqual(stuckAgain.stops.map(s => s.name), ['Gas 8', 'Gas 8', 'Gas 10']);
   const lines = page => page.locator('.stop').evaluateAll(rows => rows.map(r => {
-    const x = r.querySelector('.openhours');
+    const x = r.querySelector('.openhours'), find = r.querySelector('.openfind');
     const color = getComputedStyle(x || r).color;
-    return x && [x.textContent, color === getComputedStyle(r.querySelector('.help')).color ? 'meta line' : color];
+    return x && [x.textContent, color === getComputedStyle(r.querySelector('.help')).color ? 'meta line' : color, ...(find ? [find.textContent] : [])];
   }));
-  // Open: in the row's meta line style; closed: in the error colour (#a63f26, as #status.error).
-  const OPEN = ['open when you get there', 'meta line'], CLOSED = ['closed when you get there · opens 5:00 am', 'rgb(166, 63, 38)'];
-  const { page, context, errors } = await open({ features: { weather: true, stops: false, openHours: true }, fixedNow: NINE, results: [{ result: trip }], weather: [{ error: 'No weather in this test.' }] });
+  // Open: in the row's meta line style; closed: in the error colour (#a63f26, as #status.error), with its button.
+  const OPEN = ['open when you get there', 'meta line'], CLOSED = ['closed when you get there · opens 5:00 am', 'rgb(166, 63, 38)', 'Find an open station'];
+  const NONE = ['closed when you get there · opens 5:00 am · no open station nearby', 'rgb(166, 63, 38)'];
+  const results = [trip, openOne, stuck, stuckAgain].map(result => ({ result }));
+  const { page, context, errors } = await open({ features: { weather: true, stops: false, openHours: true }, fixedNow: NINE, results, weather: [{ error: 'No weather in this test.' }] });
+  const plans = () => page.evaluate(() => window.__calls.plan.map(p => p.departure || null));
   try {
     await planWithWeather(page);
     assert.deepEqual(await lines(page), [null, null, OPEN, OPEN, null], 'leaving now (9 am): open; hours not listed: nothing');
-    await page.selectOption('#wxTime', String(mountain(12, 0))); // by value: the labels are in this device's zone
+    await page.selectOption('#wxTime', String(NOON)); // by value: the labels are in this device's zone
     assert.deepEqual(await lines(page), [null, null, OPEN, CLOSED, null], 'leaving at noon, Gas 10 is reached after 10 pm');
     await page.selectOption('#wxTime', { label: 'Now' });
     assert.deepEqual(await lines(page), [null, null, OPEN, OPEN, null]);
     await idle(page);
-    assert.equal(await page.evaluate(() => window.__calls.plan.length), 1, 'no re-plan');
+    assert.deepEqual(await plans(page), [null], 'no re-plan');
+
+    await page.selectOption('#wxTime', String(NOON));
+    await page.locator('.openfind').evaluate(b => { b.click(); b.click(); }); // a double click
+    await page.waitForFunction(() => window.__calls.plan.length >= 2 && !document.querySelector('#planner button:disabled'));
+    await idle(page);
+    assert.deepEqual(await plans(page), [null, NOON_ISO], 'one re-plan, for the departure chosen');
+    assert.deepEqual(await lines(page), [null, OPEN, OPEN, OPEN, null], 'an open Gas 8 in place of Gas 10');
+    assert.equal(await page.inputValue('#wxTime'), String(NOON), 'the departure stays chosen');
+
+    await planWithWeather(page);
+    await page.selectOption('#wxTime', String(NOON));
+    assert.deepEqual(await lines(page), [null, OPEN, OPEN, CLOSED, null]);
+    await page.focus('.openfind');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => window.__calls.plan.length >= 4 && !document.querySelector('#planner button:disabled'));
+    await idle(page);
+    assert.deepEqual((await plans(page)).slice(2), [null, NOON_ISO]);
+    assert.deepEqual(await lines(page), [null, OPEN, OPEN, NONE, null], 'no open station nearby: no button that cannot help');
+    await page.selectOption('#wxTime', String(mountain(12, 30)));
+    assert.deepEqual(await lines(page), [null, OPEN, OPEN, CLOSED, null], 'another departure: the button again');
+    assert.equal((await plans(page)).length, 4);
     assert.deepEqual(errors, [], 'no script errors');
   } finally { await context.close(); }
   const off = await open({ features: { weather: true, stops: false, openHours: false }, fixedNow: NINE, results: [{ result: trip }], weather: [{ error: 'No weather in this test.' }] });

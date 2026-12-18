@@ -230,9 +230,10 @@ function show(trip, input, keep) {
 
 // A fresh plan clears the screen first. A re-plan (keep) shows a recent trip with the same input at once; otherwise it leaves
 // the trip on screen until the new one is ready and swaps it in, so nothing goes blank; if it fails the old trip stays and
-// 'fuelway:replan-failed' tells the feature that asked.
-async function plan(input, { keep = false } = {}) {
-  const known = keep && recall(input);
+// 'fuelway:replan-failed' tells the feature that asked. fresh: never a recent trip (one planned for another departure would
+// do, as the recent trips leave the departure out).
+async function plan(input, { keep = false, fresh = false } = {}) {
+  const known = keep && !fresh && recall(input);
   if (known) { show(known, input, true); return; }
   if (!keep) lastPlanned = null;
   const controls = $('planner').querySelectorAll('input,select,button');
@@ -253,8 +254,8 @@ async function plan(input, { keep = false } = {}) {
     document.dispatchEvent(new CustomEvent('fuelway:replan-failed', { detail: { error } }));
   } finally { controls.forEach(c => c.disabled = false); }
 }
-// Feature files ask for a re-plan of the trip on screen with extra inputs, e.g. { departure }.
-document.addEventListener('fuelway:replan', e => { if (lastPlanned) plan({ ...lastPlanned, ...e.detail }, { keep: true }); });
+// Feature files ask for a re-plan of the trip on screen with extra inputs, e.g. { departure }; event.fresh skips the recent trips.
+document.addEventListener('fuelway:replan', e => { if (lastPlanned) plan({ ...lastPlanned, ...e.detail }, { keep: true, fresh: e.fresh === true }); });
 
 // ---------- current location (phones only) ----------
 let here = null;
