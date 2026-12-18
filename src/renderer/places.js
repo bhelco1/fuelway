@@ -108,6 +108,10 @@
     [origin.pick, destination.pick] = [destination.pick, origin.pick];
     const [a, b] = [gpsOf(origin), gpsOf(destination)];
     setGps(origin, b); setGps(destination, a);
+    // The status line under Plan my trip says where the GPS position is now, in app.js's words, or nothing.
+    const status = $('status');
+    status.className = '';
+    status.textContent = destination.gps ? 'Heading to your current location.' : here.get() ? 'Starting from your current location.' : '';
   }
 
   switchedOn.then(yes => {

@@ -468,6 +468,10 @@ test('ui: place picker: suggestions come 250 ms after typing stops, from 3 chara
   await until(() => asked().includes('Las'));
   await page.waitForTimeout(100);
   assert.deepEqual((await optionTexts(page, 'destinationList'))[0], ['Las Cruces', 'NM, USA']);
+  // No GPS position at either end: a swap clears the status line, which no longer describes the form.
+  assert.match(await text(page, '#status'), /^Trip ready/);
+  await page.click('#swapEnds');
+  assert.equal(await text(page, '#status'), '');
   assert.deepEqual(errors, []);
   await context.close();
 });
@@ -505,10 +509,13 @@ test('ui: place picker: on a phone Use my current location stays the first way t
     return [sent.origin, sent.destination, sent.originLatLng || null, ...PLACE_KEYS.map(k => sent[k] || null)];
   };
   assert.deepEqual(await plan(1), ['Current location', 'Albany, OR, USA', GPS, null, ALBANY, null]);
+  assert.match(await text(page, '#status'), /^Trip ready/);
   await page.tap('#swapEnds');
   assert.deepEqual([await page.inputValue('#origin'), await page.inputValue('#destination')], ['Albany, OR, USA', 'Current location']);
+  assert.equal(await text(page, '#status'), 'Heading to your current location.', 'the status line follows the GPS position');
   assert.deepEqual(await plan(2), ['Albany, OR, USA', 'Current location', null, ALBANY, null, GPS], 'the pick and the GPS position change ends');
   await page.tap('#swapEnds');
+  assert.equal(await text(page, '#status'), 'Starting from your current location.');
   assert.deepEqual(await plan(3), ['Current location', 'Albany, OR, USA', GPS, null, ALBANY, null], 'and back');
   assert.deepEqual(errors, []);
   await context.close();
