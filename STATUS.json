@@ -48,14 +48,13 @@
     {
       "id": "9",
       "name": "For drivers who wing it",
-      "status": "todo"
+      "status": "active"
     }
   ],
-  "now": "Bobby and friends testing on phones. Latest: a stop moved by a new leave time is asked about once (121 tests).",
+  "now": "Phase 9 under way overnight; Play the drive and printing removed (116 tests).",
   "next": [
     "Finish C4 with Bobby, then D1r: share the builds",
-    "Remove Play the drive and printing (approved 2026-12-17)",
-    "Phase 9: gas deserts, open at arrival, what you saved, saved cars",
+    "Phase 9: what you saved, open at arrival, saved cars",
     "Later: live trip mode (designed, saved)"
   ],
   "waitingOnBobby": []
