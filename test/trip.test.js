@@ -78,7 +78,7 @@ test('trip: a valid ISO 8601 departure comes back unchanged and nothing else cha
 });
 
 // Extra stops (plan 5.3), hand-built: placed on the fake route's own points, with known detours.
-const OFF_STOPS = { weather: true, weatherDrive: true, stops: false };
+const OFF_STOPS = { weather: true, stops: false };
 const extraAt = (i, more = {}) => ({ id: 'X' + i, name: 'Place ' + i, address: '', lat: PTS[i][0], lng: PTS[i][1], minutes: 30,
   driveMeters: 1000, driveSeconds: 60, backMeters: 1000, backSeconds: 60, detourMeters: 1609.344, detourSeconds: 120, ...more });
 

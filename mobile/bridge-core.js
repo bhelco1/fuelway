@@ -15,7 +15,6 @@ function createBridge({ storage, geolocation, planFullTrip, testKey, createTileS
   let tileSession = null;
 
   return {
-    canPrint: false,
     platform: 'phone',
     async getFeatures() { return { ...features }; },
     async getSettings() {

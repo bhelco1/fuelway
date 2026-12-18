@@ -7,12 +7,11 @@
   const $ = id => document.getElementById(id);
   const phone = api.platform === 'phone';
   const btn = $('sendPhone'), panel = $('sendPanel');
-  let links = [], trip = null;
-  const canPrint = !phone && api.canPrint !== false;
+  let links = [];
 
   btn.textContent = phone ? '↗ Open in Google Maps' : '📱 Send to phone';
-  document.addEventListener('fuelway:planned', e => { trip = e.detail || null; links = (trip && trip.routeLinks) || []; btn.hidden = !links.length; });
-  document.addEventListener('fuelway:cleared', () => { links = []; trip = null; btn.hidden = true; panel.hidden = true; document.body.classList.remove('print-qr'); });
+  document.addEventListener('fuelway:planned', e => { links = (e.detail && e.detail.routeLinks) || []; btn.hidden = !links.length; });
+  document.addEventListener('fuelway:cleared', () => { links = []; btn.hidden = true; panel.hidden = true; });
 
   const el = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; };
 
@@ -53,47 +52,15 @@
         const note = el('span', 'copied');
         c.onclick = () => copy(l.url, note);
         leg.append(c, note);
-        leg.append(printDetails(l));
       }
       return leg;
     });
     $('sendLegs').replaceChildren(...legs);
     $('sendLegs').classList.toggle('multi', many && !phone); // desktop: codes side by side
     panel.querySelector('.sheet').classList.toggle('wide', many && !phone);
-    $('printSend').hidden = !canPrint;
     panel.hidden = false;
   };
 
-  // Printed sheet for the car: which stations each code covers, so you know which one to scan next.
-  // Fuel stops carry their number in the fuel plan; an extra stop (kind 'stop', from Stops along the way) is unnumbered
-  // there, so it is marked "Your stop" here. A link's numbers count every stop in trip order.
-  const extra = number => !!(trip && trip.stops && trip.stops[number - 1] && trip.stops[number - 1].kind === 'stop');
-  const fuelNumber = number => trip.stops.slice(0, number).filter(s => s.kind !== 'stop').length;
-  function printDetails(l) {
-    const box = el('div', 'print-only legstops');
-    const end = p => (!p.number ? p.name : extra(p.number) ? `your stop, ${p.name}` : `stop ${fuelNumber(p.number)}, ${p.name}`);
-    box.append(el('p', null, 'From ' + end(l.start)));
-    if (l.stops.length) {
-      const ol = el('ol');
-      l.stops.forEach(s => {
-        const li = el('li', null, (extra(s.number) ? 'Your stop: ' : '') + (s.address ? `${s.name}, ${s.address}` : s.name));
-        if (extra(s.number)) li.className = 'extra'; else li.value = fuelNumber(s.number); // same stop numbers as the fuel plan
-        ol.append(li);
-      });
-      box.append(ol);
-    }
-    box.append(el('p', null, 'To ' + end(l.end)));
-    return box;
-  }
-  $('printSend').onclick = () => {
-    const from = trip && trip.from ? trip.from.address || trip.from.name : '';
-    const to = trip && trip.to ? trip.to.address || trip.to.name : '';
-    $('sendPrintHead').textContent = `Fuelway: ${from} → ${to} · printed ${new Date().toLocaleDateString()}`;
-    document.body.classList.add('print-qr'); // print CSS shows only the codes while this is set
-    window.print();
-  };
-  const endPrint = () => document.body.classList.remove('print-qr');
-  window.addEventListener('afterprint', endPrint);
-  $('closeSend').onclick = () => { panel.hidden = true; endPrint(); };
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') { panel.hidden = true; endPrint(); } });
+  $('closeSend').onclick = () => { panel.hidden = true; };
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') panel.hidden = true; });
 })();

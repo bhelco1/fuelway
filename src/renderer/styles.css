@@ -81,23 +81,6 @@ a{color:var(--green)}
 #sendLegs .qr svg{display:block;max-width:100%;height:auto;margin:6px auto 10px;shape-rendering:crispEdges;background:#fff}
 #sendLegs .open{display:block;background:var(--green);color:#fff;text-decoration:none;font-weight:600;border-radius:8px;padding:13px;margin-top:8px}
 #sendLegs .copied{font-size:12px;color:var(--green);margin-left:8px}
-@media print{form,header,footer,.textbutton,.modal{display:none!important}.layout{display:block}#map{height:250px}}
-.print-only{display:none}
-@media print{
-body.print-qr>*:not(#sendPanel){display:none!important}
-body.print-qr{padding:0;background:#fff}
-body.print-qr #sendPanel{display:block!important;position:static;background:none}
-body.print-qr #sendPanel .sheet{width:auto;max-height:none;overflow:visible;border:0;padding:0}
-body.print-qr #sendTitle,body.print-qr #sendHow,body.print-qr .row-end,body.print-qr .copy,body.print-qr .copied{display:none!important}
-body.print-qr .print-only{display:block}
-body.print-qr #sendPrintHead{font-weight:700;font-size:14px;margin-bottom:12px}
-body.print-qr #sendLegs{display:grid;grid-template-columns:1fr 1fr;gap:14px}
-body.print-qr #sendLegs .leg{border:1px solid #999;border-radius:8px;padding:10px;break-inside:avoid;text-align:left}
-body.print-qr #sendLegs .qr svg{width:2.4in;height:auto;margin:6px auto}
-body.print-qr .legstops{font-size:11px;color:#000}
-body.print-qr .legstops ol{margin:4px 0;padding-left:18px}
-body.print-qr .legstops p{margin:2px 0;color:#000}
-}
 /* ---------- Stops along the way (src/renderer/stops.js): remove this block with it. Sizes and colours from docs/mockup-weather-stops.dc.html ---------- */
 .addstop{margin-top:20px}
 .addstop h2{margin:0 0 4px}
@@ -143,8 +126,6 @@ body.print-qr .legstops p{margin:2px 0;color:#000}
 .stopsheet-buttons button:focus-visible{outline:3px solid #8eb9a4;outline-offset:2px}
 .stopremove,.stopfill{min-height:28px;font-size:12px;padding:4px 9px;border-radius:20px;border:1px solid #cfd9d2;background:#fff;color:var(--ink)}
 #stopFind:focus-visible,.stopadd:focus-visible,.stopremove:focus-visible,.stopfill:focus-visible{outline:3px solid #8eb9a4;outline-offset:2px}
-.legstops li.extra{list-style:none}
-@media print{.addstop,.stopactions{display:none!important}}
 /* ---------- Weather on the trip map (src/renderer/weather.js): remove this block with it. Colours from docs/mockup-weather-map.dc.html ---------- */
 .weather{margin-bottom:20px;display:flex;flex-direction:column;gap:14px}
 .wxpicker{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}
@@ -179,34 +160,4 @@ body.print-qr .legstops p{margin:2px 0;color:#000}
 .wxb-icon{width:30px;height:30px;flex:none;border-radius:8px;display:flex;align-items:center;justify-content:center;font-weight:700}
 .wxb-words{font-weight:700;line-height:1.2;min-width:0}
 .wxb-temp{font-weight:400;color:#536660}
-#map.wx-faded .wxb{opacity:.3} /* set by Play the drive (weatherdrive.js) while its car is on the road */
 @media(max-width:520px){.wxb{width:auto;padding:4px;white-space:nowrap}.wxb-name,.wxb-time,.wxb-cond{display:none}.wxb-row{margin-top:0;gap:4px}.wxb-icon{width:26px;height:26px}.wxb-temp{padding-right:2px}.wxsentence{font-size:18px}}
-/* ---------- Play the drive (src/renderer/weatherdrive.js): remove this block with it. Sizes and colours from docs/mockup-weather-map.dc.html ---------- */
-.wxdrive{margin-top:14px;display:flex;flex-direction:column;gap:10px}
-.wxdrive-row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
-#wxPlay{min-height:46px;min-width:120px;padding:10px 20px;background:var(--green);color:#fff;font-weight:700;font-size:15px}
-.wxspeeds{display:flex;gap:6px;align-items:center}
-.wxspeeds span{font-size:13px;color:#536660}
-.wxspeeds button{min-height:44px;min-width:48px;padding:6px 10px;border:1px solid var(--green);background:#fff;color:var(--green);font-weight:700;font-size:14px}
-.wxspeeds button[aria-pressed="true"]{background:var(--green);color:#fff}
-#wxPlay:focus-visible,.wxspeeds button:focus-visible,#wxScrub:focus-visible{outline:3px solid #8eb9a4;outline-offset:2px}
-.wxstrip{display:flex;height:10px;border-radius:5px;overflow:hidden}
-.wxdrive-label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);margin:0}
-#wxScrub{width:100%;min-height:32px;margin:0;padding:0;border:0;background:none;accent-color:var(--green)}
-.wxends{display:flex;justify-content:space-between;gap:10px;font-size:12px;color:#536660;font-variant-numeric:tabular-nums}
-.wxcar-pin{width:0;height:0}
-.wxcar{position:absolute;left:-19px;top:-19px;width:38px;height:38px;border-radius:50%;background:var(--ink);border:3px solid #fffefa;box-shadow:0 2px 8px rgba(24,59,54,.35);display:flex;align-items:center;justify-content:center;color:#fff}
-.wxbub{position:absolute;left:0;top:0;width:210px;padding:12px 14px;border-radius:14px;background:#fffefa;border:2px solid var(--ink);box-shadow:0 6px 18px rgba(24,59,54,.22);color:var(--ink);font:13px system-ui,-apple-system,"Segoe UI",sans-serif;pointer-events:none}
-.wxbub.lvl-some{border-color:#e9a23b}.wxbub.lvl-postpone{border-color:#7a2e1f}.wxbub.lvl-unknown{border-color:var(--line)}
-.wxbub-time{font-size:11px;font-weight:700;letter-spacing:1.2px;color:#536660}
-.wxbub-row{display:flex;align-items:center;gap:10px;margin-top:6px}
-.wxbub-icon{width:40px;height:40px;flex:none;border-radius:10px;display:flex;align-items:center;justify-content:center;font-weight:700}
-.wxbub.lvl-clear .wxbub-icon{background:#dcebd9;color:#183b36}
-.wxbub.lvl-some .wxbub-icon{background:#e9a23b;color:#2b1a00}
-.wxbub.lvl-postpone .wxbub-icon{background:#7a2e1f;color:#fff}
-.wxbub.lvl-unknown .wxbub-icon{background:#eef2e8;color:var(--ink)}
-.wxbub-words{min-width:0}
-.wxbub-cond{font-size:18px;font-weight:700;line-height:1.2}
-.wxbub-temp{font-size:13px;color:#536660;margin-top:2px}
-.wxbub-place{font-size:13px;margin-top:8px;line-height:1.4}
-@media print{.wxdrive{display:none!important}}

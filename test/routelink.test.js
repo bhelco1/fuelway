@@ -22,7 +22,7 @@ test('send to phone: one link holds start, destination and the stops in order', 
   assert.equal(p.get('waypoints'), '41.50000,-113.00000|42.00000,-114.00000', 'stops in trip order');
   assert.equal(p.get('waypoint_place_ids'), 'ST1|ST2', 'names match the stops one-for-one');
   assert.equal(p.get('travelmode'), 'driving');
-  // Names and trip-wide stop numbers for the printed sheet.
+  // Names and trip-wide stop numbers of each leg's stops.
   assert.deepEqual(links[0].stops.map(s => [s.number, s.name]), [[1, 'Gas 1'], [2, 'Gas 2']]);
   assert.equal(links[0].start.number, null); assert.equal(links[0].end.number, null, 'start and destination are not numbered stops');
 });
