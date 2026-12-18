@@ -1,7 +1,7 @@
 {
   "name": "Fuelway",
   "tagline": "Road-trip fuel planner: where to stop, each station's live price, drive times, route sent to your phone",
-  "updated": "2026-12-09",
+  "updated": "2026-12-17",
   "state": "active",
   "planDoc": "docs/plan.md",
   "phases": [
@@ -44,11 +44,18 @@
       "id": "8",
       "name": "Stops along the way",
       "status": "active"
+    },
+    {
+      "id": "9",
+      "name": "For drivers who wing it",
+      "status": "todo"
     }
   ],
   "now": "Bobby and friends testing on phones. Latest: a stop moved by a new leave time is asked about once (121 tests).",
   "next": [
     "Finish C4 with Bobby, then D1r: share the builds",
+    "Remove Play the drive and printing (approved 2026-12-17)",
+    "Phase 9: gas deserts, open at arrival, what you saved, saved cars",
     "Later: live trip mode (designed, saved)"
   ],
   "waitingOnBobby": []
