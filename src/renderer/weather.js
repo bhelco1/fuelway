@@ -90,11 +90,17 @@
   }
   // A clear trip shows no balloons, so its sentence carries the temperatures instead: the lowest and highest, whole °F, at
   // the hours you'd be at each point. "Good to go. Dry roads the whole way · 18–41°F"; one figure when they're the same.
+  // The range goes straight after core's "the whole way", before any note that follows it (". A forecast this far ahead
+  // is less certain."); at the end if that wording ever changes.
+  const WHOLE_WAY = 'the whole way';
   function withTemps(sentence, points) {
     const t = points.map(p => p.tempF).filter(Number.isFinite).map(Math.round);
     if (!t.length) return sentence;
-    const lo = Math.min(...t), hi = Math.max(...t);
-    return `${sentence.replace(/\.$/, '')} · ${lo === hi ? lo : `${lo}–${hi}`}°F`;
+    const lo = Math.min(...t), hi = Math.max(...t), range = ` · ${lo === hi ? lo : `${lo}–${hi}`}°F`;
+    const at = sentence.indexOf(WHOLE_WAY);
+    if (at < 0) return `${sentence.replace(/\.$/, '')}${range}`;
+    const end = at + WHOLE_WAY.length, rest = sentence.slice(end).replace(/^\./, '');
+    return `${sentence.slice(0, end)}${range}${rest ? `.${rest}` : ''}`;
   }
   const shortName = p => String((p.kind !== 'stop' && p.town) || p.name || p.place || '').split(',')[0]; // an extra stop goes by its own name
   const balloonName = p => (SUFFIX[p.kind] ? `${shortName(p)} · ${SUFFIX[p.kind]}` : p.place.charAt(0).toUpperCase() + p.place.slice(1));

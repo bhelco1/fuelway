@@ -1165,27 +1165,31 @@ test('ui: weather: on a stormy trip, balloons over the start, each fuel stop, th
 });
 
 test('ui: weather: a clear trip ends its sentence with the low and high temperature at the hours you pass each point, following the departure; none without temperatures', async () => {
-  // Clear all the way; hour i of the forecast is 20.4 + 2i °F everywhere, and has no temperature from hour 48 on.
-  const MILD = (_, i) => ({ tempF: i < 48 ? 20.4 + 2 * i : null });
+  // Clear all the way; hour i of the forecast is 20.4 + 2(i mod 24) °F everywhere, with no temperature in hours 48 to 71
+  // (Wed 5 am to Thu 5 am in Provo).
+  const MILD = (_, i) => ({ tempF: i >= 48 && i < 72 ? null : 20.4 + 2 * (i % 24) });
   const wxMild = await weatherOver(sample, { weather: MILD });
   const at = d => wxMild.candidates.find(c => c.departure === d);
-  const fri = Date.parse('2026-12-11T19:00:00Z');
-  assert.deepEqual([SIX, NINE, fri].map(d => at(d).level), ['clear', 'clear', 'clear']);
-  // Leaving 6 am the trip runs from forecast hour 1 to 13: 22–46°F, though the forecast runs from 20 to 114.
+  const wed9 = Date.parse('2026-12-09T16:00:00Z'), fri12 = Date.parse('2026-12-11T19:00:00Z');
+  assert.deepEqual([SIX, NINE, wed9, fri12].map(d => at(d).level), ['clear', 'clear', 'clear', 'clear']);
+  // Leaving 6 am the trip runs from forecast hour 1 to 13: 22–46°F, though the forecast at those points runs from 20 to 66.
   const temps = d => at(d).points.map(p => p.tempF);
   assert.deepEqual([Math.min(...temps(SIX)), Math.max(...temps(SIX))], [22.4, 46.4], 'the fixture');
-  assert.ok(temps(fri).every(t => t == null), 'the fixture: no temperatures on Friday');
+  assert.ok(temps(wed9).every(t => t == null), 'the fixture: no temperatures leaving Wed 9 am');
+  assert.equal(at(fri12).sentence, 'Good to go. Dry roads the whole way. A forecast this far ahead is less certain.', 'the fixture: Friday is far ahead');
   const { page, context, errors } = await open({ phone: true, features: WEATHER_ON, fixedNow: SIX, results: [{ result: sample }], weather: [{ result: wxMild }] }, PHONE);
+  const sentence = s => page.waitForFunction(x => document.getElementById('wxSentence').textContent === x, s);
   try {
     await planWithWeather(page); await settled(page);
     assert.equal(await text(page, '#wxSentence'), 'Good to go. Dry roads the whole way · 22–46°F');
     await page.selectOption('#wxTime', { label: '9:00 am' });
-    await page.waitForFunction(() => document.getElementById('wxSentence').textContent.endsWith(' · 28–52°F'));
-    assert.equal(await text(page, '#wxSentence'), 'Good to go. Dry roads the whole way · 28–52°F', 'a later departure, a later range');
+    await sentence('Good to go. Dry roads the whole way · 28–52°F'); // a later departure, a later range
+    await page.selectOption('#wxDay', { label: 'Wed Dec 9' });
+    await sentence('Good to go. Dry roads the whole way.'); // no temperature where no forecast has one
+    // Far ahead: the range follows "the whole way", before the note.
     await page.selectOption('#wxDay', { label: 'Fri Dec 11' });
     await page.selectOption('#wxTime', { label: 'Noon' });
-    await page.waitForFunction(s => document.getElementById('wxSentence').textContent === s, at(fri).sentence);
-    assert.match(at(fri).sentence, /^Good to go\. Dry roads the whole way\./, 'no temperature where no forecast has one');
+    await sentence('Good to go. Dry roads the whole way · 34–58°F. A forecast this far ahead is less certain.');
     assert.deepEqual(await calls(page), { plan: 1, weather: 1 });
     assert.deepEqual(errors, [], 'no script errors');
   } finally { await context.close(); }
