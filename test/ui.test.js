@@ -1483,10 +1483,13 @@ test('ui: open when you get there: a fuel stop row with listed hours says open, 
   // Open: in the row's meta line style; closed: in the error colour (#a63f26, as #status.error), with its button.
   const OPEN = ['open when you get there', 'meta line'], CLOSED = ['closed when you get there · opens 5:00 am', 'rgb(166, 63, 38)', 'Find an open station'];
   const NONE = ['closed when you get there · opens 5:00 am · no open station nearby', 'rgb(166, 63, 38)'];
-  const results = [trip, openOne, stuck, stuckAgain].map(result => ({ result }));
+  const atNine = await planFullTrip({ ...INPUT, departure: NINE_ISO }, { apiKey: 'k', fetchImpl: fake(MIXED_HOURS), now: NINE });
+  assert.deepEqual(atNine.stops.map(s => s.name), ['Gas 8', 'Gas 8', 'Gas 10']);
+  const results = [trip, openOne, trip, atNine, stuck, stuckAgain].map(result => ({ result }));
   const { page, context, errors } = await open({ features: { weather: true, stops: false, openHours: true }, fixedNow: NINE, results, weather: [{ error: 'No weather in this test.' }] });
   const plans = () => page.evaluate(() => window.__calls.plan.map(p => p.departure || null));
   try {
+    await page.evaluate(() => document.addEventListener('fuelway:planned', e => { window.__shown = e.detail; }));
     await planWithWeather(page);
     assert.deepEqual(await lines(page), [null, null, OPEN, OPEN, null], 'leaving now (9 am): open; hours not listed: nothing');
     await page.selectOption('#wxTime', String(NOON)); // by value: the labels are in this device's zone
@@ -1504,18 +1507,34 @@ test('ui: open when you get there: a fuel stop row with listed hours says open, 
     assert.deepEqual(await lines(page), [null, OPEN, OPEN, OPEN, null], 'an open Gas 8 in place of Gas 10');
     assert.equal(await page.inputValue('#wxTime'), String(NOON), 'the departure stays chosen');
 
+    // #106: another departure, then a food stop added and removed (as stops.js asks: { extraStops, departure }). Removing it
+    // plans for that departure, not the noon trip from the recent trips; the same departure again reuses its trips.
+    await page.selectOption('#wxTime', { label: 'Now' });
+    const replan = d => page.evaluate(x => document.dispatchEvent(new CustomEvent('fuelway:replan', { detail: x })), d)
+      .then(() => page.waitForFunction(() => !document.querySelector('#planner button:disabled'))).then(() => idle(page));
+    const shown = () => page.evaluate(() => window.__shown.stops.map(s => s.name));
+    const food = [{ id: 'p1', name: 'Taco Place' }];
+    await replan({ extraStops: food, departure: NINE_ISO });
+    await replan({ extraStops: [], departure: NINE_ISO });
+    assert.deepEqual(await plans(page), [null, NOON_ISO, NINE_ISO, NINE_ISO], 'removing the stop plans for the departure now chosen');
+    assert.deepEqual(await shown(), ['Gas 8', 'Gas 8', 'Gas 10'], 'the stations for that departure');
+    await replan({ extraStops: food, departure: NINE_ISO });
+    await replan({ extraStops: [], departure: NINE_ISO });
+    assert.equal((await plans(page)).length, 4, 'the same departure: both trips from the recent trips');
+    assert.deepEqual(await shown(), ['Gas 8', 'Gas 8', 'Gas 10']);
+
     await planWithWeather(page);
     await page.selectOption('#wxTime', String(NOON));
     assert.deepEqual(await lines(page), [null, OPEN, OPEN, CLOSED, null]);
     await page.focus('.openfind');
     await page.keyboard.press('Enter');
-    await page.waitForFunction(() => window.__calls.plan.length >= 4 && !document.querySelector('#planner button:disabled'));
+    await page.waitForFunction(() => window.__calls.plan.length >= 6 && !document.querySelector('#planner button:disabled'));
     await idle(page);
-    assert.deepEqual((await plans(page)).slice(2), [null, NOON_ISO]);
+    assert.deepEqual((await plans(page)).slice(4), [null, NOON_ISO]);
     assert.deepEqual(await lines(page), [null, OPEN, OPEN, NONE, null], 'no open station nearby: no button that cannot help');
     await page.selectOption('#wxTime', String(mountain(12, 30)));
     assert.deepEqual(await lines(page), [null, OPEN, OPEN, CLOSED, null], 'another departure: the button again');
-    assert.equal((await plans(page)).length, 4);
+    assert.equal((await plans(page)).length, 6);
     assert.deepEqual(errors, [], 'no script errors');
   } finally { await context.close(); }
   const off = await open({ features: { weather: true, stops: false, openHours: false }, fixedNow: NINE, results: [{ result: trip }], weather: [{ error: 'No weather in this test.' }] });

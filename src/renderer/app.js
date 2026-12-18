@@ -189,20 +189,27 @@ let lastPlanned = null; // inputs of the trip on screen, for fuelway:replan
 
 // Recent trips by their planner input, so a re-plan back to one of them (removing the stop just added) shows it at once,
 // with no new (billed) Google calls. Up to 5, each for 30 minutes (prices move); emptied by a plan from the form and a key
-// change. The departure is not part of the key: the planner only copies it onto the trip (trip.js), so a hit gets the
-// departure asked for now. No extra stops and an empty list plan the same trip.
+// change. No extra stops and an empty list plan the same trip. With the openHours switch on, the planner passes over
+// stations closed at the departure (#96), so the departure is part of the key (#106): the same instant, or none. With it
+// off the planner only copies the departure onto the trip (trip.js), so it is left out and a hit gets the one asked for now.
 const RECENT = 5, RECENT_MS = 30 * 60 * 1000;
 const recent = new Map();
-const recentKey = input => JSON.stringify(Object.entries({ ...input, extraStops: input.extraStops || [] })
-  .filter(([k]) => k !== 'departure').sort(([a], [b]) => (a < b ? -1 : 1)));
-function remember(input, trip) {
-  const key = recentKey(input);
+// A hit is shown at once, in the same task as the request (nothing busy), so recall reads the switch already known; until
+// it is known (no trip is on screen yet) the departure counts.
+let dated = true;
+const byDeparture = Promise.resolve().then(() => api.getFeatures()).then(f => !!f && f.openHours === true, () => false)
+  .then(on => { dated = on; return on; });
+const instant = d => (typeof d === 'string' && Number.isFinite(Date.parse(d)) ? Date.parse(d) : null);
+const recentKey = (input, withDeparture) => JSON.stringify(Object.entries({ ...input, extraStops: input.extraStops || [], departure: withDeparture ? instant(input.departure) : null })
+  .sort(([a], [b]) => (a < b ? -1 : 1)));
+async function remember(input, trip) {
+  const key = recentKey(input, await byDeparture);
   recent.delete(key);
   recent.set(key, { trip, at: Date.now() });
   if (recent.size > RECENT) recent.delete(recent.keys().next().value);
 }
 function recall(input) {
-  const hit = recent.get(recentKey(input));
+  const hit = recent.get(recentKey(input, dated));
   if (!hit || Date.now() - hit.at > RECENT_MS) return null;
   const trip = { ...hit.trip };
   delete trip.departure;
@@ -231,10 +238,9 @@ function show(trip, input, keep) {
 
 // A fresh plan clears the screen first. A re-plan (keep) shows a recent trip with the same input at once; otherwise it leaves
 // the trip on screen until the new one is ready and swaps it in, so nothing goes blank; if it fails the old trip stays and
-// 'fuelway:replan-failed' tells the feature that asked. fresh: never a recent trip (one planned for another departure would
-// do, as the recent trips leave the departure out).
-async function plan(input, { keep = false, fresh = false } = {}) {
-  const known = keep && !fresh && recall(input);
+// 'fuelway:replan-failed' tells the feature that asked.
+async function plan(input, { keep = false } = {}) {
+  const known = keep && recall(input);
   if (known) { show(known, input, true); return; }
   if (!keep) lastPlanned = null;
   const controls = $('planner').querySelectorAll('input,select,button');
@@ -246,7 +252,7 @@ async function plan(input, { keep = false, fresh = false } = {}) {
     loadTiles(); // retry the map if it failed earlier (e.g. an API was just enabled)
     const res = await api.planTrip(input);
     if (!res.ok) throw new Error(res.error);
-    remember(input, res.result);
+    await remember(input, res.result);
     show(res.result, input, keep);
   } catch (err) {
     const error = (err && err.message) || 'Something went wrong. Please try again.';
@@ -255,8 +261,8 @@ async function plan(input, { keep = false, fresh = false } = {}) {
     document.dispatchEvent(new CustomEvent('fuelway:replan-failed', { detail: { error } }));
   } finally { controls.forEach(c => c.disabled = false); }
 }
-// Feature files ask for a re-plan of the trip on screen with extra inputs, e.g. { departure }; event.fresh skips the recent trips.
-document.addEventListener('fuelway:replan', e => { if (lastPlanned) plan({ ...lastPlanned, ...e.detail }, { keep: true, fresh: e.fresh === true }); });
+// Feature files ask for a re-plan of the trip on screen with extra inputs, e.g. { departure }.
+document.addEventListener('fuelway:replan', e => { if (lastPlanned) plan({ ...lastPlanned, ...e.detail }, { keep: true }); });
 
 // ---------- current location (phones only) ----------
 let here = null;
