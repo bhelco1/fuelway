@@ -8,6 +8,7 @@ const NAME_MAX = 30;
 const FUELS = { regular: 'Regular', midgrade: 'Mid-grade', premium: 'Premium', diesel: 'Diesel' };
 const MESSAGES = {
   name: 'Give this car a name.',
+  long: 'Keep the name to 30 characters.',
   taken: name => `You already have a car called ${name}.`,
   tank: 'Enter the tank size.',
   mpg: 'Enter the MPG.',
@@ -28,7 +29,8 @@ function validate(draft, cars, editing = null) {
   const tank = number(draft && draft.tank), mpg = number(draft && draft.mpg);
   const errors = {};
   const same = cars.find(c => c.id !== editing && c.name.toLowerCase() === name.toLowerCase());
-  if (!name || name.length > NAME_MAX) errors.name = MESSAGES.name;
+  if (!name) errors.name = MESSAGES.name;
+  else if (name.length > NAME_MAX) errors.name = MESSAGES.long;
   else if (same) errors.name = MESSAGES.taken(same.name);
   if (!inRange(tank, LIMITS.tank)) errors.tank = MESSAGES.tank;
   if (!inRange(mpg, LIMITS.mpg)) errors.mpg = MESSAGES.mpg;

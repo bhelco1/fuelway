@@ -69,7 +69,7 @@ test('cars: the summary line, every Add a car / Edit car message, and "My car" m
   const bad = (draft, editing) => validate({ ...ok, ...draft }, cars, editing).errors || {};
   assert.deepEqual(bad({ name: ' ' }), { name: MESSAGES.name });
   assert.equal(MESSAGES.name, 'Give this car a name.');
-  assert.deepEqual(bad({ name: 'x'.repeat(31) }), { name: MESSAGES.name }, 'over 30 characters');
+  assert.deepEqual(bad({ name: 'x'.repeat(31) }), { name: 'Keep the name to 30 characters.' }, 'over 30 characters');
   assert.deepEqual(bad({ name: 'x'.repeat(30) }), {}, '30 characters is fine');
   assert.deepEqual(bad({ name: 'truck' }), { name: 'You already have a car called Truck.' });
   assert.deepEqual(bad({ name: 'Truck' }, 'c1'), {}, 'a car keeps its own name when edited');
