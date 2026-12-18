@@ -787,7 +787,7 @@ test('ui: weather: picking a day and time changes the departure on screen, with 
   } finally { await context.close(); }
 });
 
-test('ui: weather: balloons over the start, each fuel stop, the destination and the worst moment; apart, on the map, icon and temperature only on a phone', async () => {
+test('ui: weather: on a stormy trip, balloons over the start, each fuel stop, the destination and the worst moment; apart, on the map, icon and temperature only on a phone; a clear departure is quiet, with no balloons, legend or tags, and a stormy one brings them back', async () => {
   const pts = wxStormy.candidates[0].points;
   for (const [viewport, phone] of [[DESKTOP, false], [PHONE, true]]) {
     const { page, context, errors } = await open({ phone, features: WEATHER_ON, fixedNow: SIX, results: [{ result: sample }], weather: [{ result: wxStormy }] }, viewport);
@@ -822,9 +822,19 @@ test('ui: weather: balloons over the start, each fuel stop, the destination and 
         assert.equal(await page.locator('.wxb .wxb-icon:visible').count(), 6, 'icon shown');
         assert.equal(await page.locator('.wxb .wxb-temp:visible').count(), 6, 'temperature shown');
       }
-      await page.click('#wxSwitch'); // Mon 9 am is clear all the way: no worst-moment balloon
-      await page.waitForFunction(n => document.querySelectorAll('.wxb').length === n, sample.stops.length + 2);
-      assert.equal(await page.locator('.wx-route').count(), 0, 'and no bad stretch');
+      // Mon 9 am is clear all the way: quiet. The sentence, its when-line and Google's source line stay; no balloons, no
+      // legend, no row tags, no bad stretch. The rows keep their times.
+      await page.click('#wxSwitch');
+      await page.waitForFunction(() => document.querySelectorAll('.wxb').length === 0);
+      const quiet = async () => ({
+        shown: await Promise.all(['#wxVerdict', '#wxWhen', '#wxSentence', '#wxSource', '.wxlegend'].map(sel => page.isVisible(sel))),
+        drawn: await Promise.all(['.wxb', '.stop .wxtag', 'path.wx-route'].map(sel => page.locator(sel).count())), clocks: await page.locator('.stop .wxclock').count(),
+      });
+      assert.deepEqual(await quiet(), { shown: [true, true, true, true, false], drawn: [0, 0, 0], clocks: sample.stops.length + 2 }, 'a clear trip is quiet');
+      // Back to Now, Mon 6:00 am: the storm brings it all back.
+      await page.selectOption('#wxTime', { label: 'Now' });
+      await page.waitForFunction(n => document.querySelectorAll('.wxb').length === n, sample.stops.length + 3);
+      assert.deepEqual(await quiet(), { shown: [true, true, true, true, true], drawn: [sample.stops.length + 3, sample.stops.length + 2, 5], clocks: sample.stops.length + 2 }, 'balloons, a tag on every row and both stretches (casing and colour each, and the postpone mark) come back');
       assert.deepEqual(await calls(page), { plan: 1, weather: 1 });
       assert.deepEqual(errors, [], 'no script errors');
     } finally { await context.close(); }
@@ -863,6 +873,28 @@ test('ui: weather: the bad stretch is drawn thick in its level\'s colour, each s
   }
 });
 
+test('ui: weather: some weather shows the sentence, the legend, balloons only where it isn\'t clear (the start and the arrival too) and tags only on rows that aren\'t clear', async () => {
+  // The stormy trip without its snow: leaving Mon 6 am, rain at the second fuel stop and on the road just before it.
+  const RAIN = ({ lng }, i) => (between(lng, -119.7, -118.8) && i >= 8 && i <= 10 ? { precipType: 'RAIN', precipPercent: 80, tempF: 38, condition: 'Rain' } : {});
+  const wxSome = await weatherOver(sample, { weather: RAIN }, { twoZones: true }), chosen = wxSome.candidates[0];
+  assert.equal(chosen.level, 'some');
+  assert.deepEqual(['start', 'destination'].map(k => chosen.points.find(p => p.kind === k).level), ['clear', 'clear'], 'the fixture: the start and the arrival are clear');
+  const { page, context, errors } = await open({ features: WEATHER_ON, fixedNow: SIX, results: [{ result: sample }], weather: [{ result: wxSome }] });
+  try {
+    await planWithWeather(page); await settled(page);
+    assert.equal(await text(page, '#wxSentence'), chosen.sentence);
+    assert.equal(await text(page, '#wxSwitch'), 'Leave Mon 9:00 am instead');
+    for (const sel of ['#wxVerdict', '.wxlegend', '#wxSource']) assert.equal(await page.isVisible(sel), true, `${sel} shown`);
+    assert.deepEqual(await page.locator('.wxb .wxb-name').allTextContents(), ['224 mi past Gas 8', 'Gas 8 · fuel'], 'the worst moment and the rainy fuel stop; no clear start, fuel stop or arrival');
+    assert.deepEqual(await page.locator('.wxb .wxb-cond').allTextContents(), ['Rain', 'Rain']);
+    assert.deepEqual(await page.locator('.stop').evaluateAll(rs => rs.map(r => r.querySelectorAll('.wxtag').length)), [0, 0, 1, 0, 0], 'a tag only on the rainy row');
+    assert.equal(await page.locator('.stop .wxtag').textContent(), 'Rain · 38°F');
+    assert.deepEqual(await page.locator('.stop .wxclock').allTextContents(), rowClocks(chosen.departure), 'every row keeps its time');
+    assert.equal(await page.locator('path.wx-route.wx-some').count(), 1, 'the rainy stretch drawn');
+    assert.deepEqual(errors, [], 'no script errors');
+  } finally { await context.close(); }
+});
+
 test('ui: weather: no forecast shows "No forecast yet", a partial failure names the gap, a total failure says so plainly; the fuel plan always shows first, and clearing removes it all', async () => {
   const { page, context, errors } = await open({
     features: WEATHER_ON, fixedNow: SIX, weatherDelayMs: 400,
@@ -876,11 +908,14 @@ test('ui: weather: no forecast shows "No forecast yet", a partial failure names 
     assert.equal(await page.getAttribute('#weather', 'data-state'), 'loading');
     await page.waitForSelector('#weather[data-state="ready"]');
     assert.equal(wxPartial.candidates[0].level, 'unknown');
-    assert.equal(await page.locator('.stop .wxtag').nth(2).textContent(), 'No forecast yet', 'the fuel stop with no forecast');
-    assert.match(await page.locator('.stop .wxtag').nth(2).getAttribute('class'), /\blvl-unknown\b/);
-    const gap = page.locator('.wxb', { has: page.locator('.wxb-name', { hasText: 'Gas 8 · fuel' }) }).nth(1);
+    // Not knowing isn't quiet: like some weather, a balloon and a tag wherever it isn't clear, and the legend.
+    assert.deepEqual(await page.locator('.stop').evaluateAll(rs => rs.map(r => r.querySelectorAll('.wxtag').length)), [0, 0, 1, 0, 0], 'a tag only on the fuel stop with no forecast');
+    assert.equal(await page.locator('.stop .wxtag').textContent(), 'No forecast yet');
+    assert.match(await page.locator('.stop .wxtag').getAttribute('class'), /\blvl-unknown\b/);
+    const gap = page.locator('.wxb', { has: page.locator('.wxb-name', { hasText: 'Gas 8 · fuel' }) });
     assert.equal(await gap.locator('.wxb-cond').textContent(), 'No forecast yet');
-    assert.equal(await page.locator('.wxb-cond', { hasText: /^Clear$/ }).count(), sample.stops.length + 1, 'the rest are clear; the gap is never shown as clear');
+    assert.equal(await page.locator('.wxb-cond', { hasText: /^Clear$/ }).count(), 0, 'no balloon where it is clear; the gap is never shown as clear');
+    assert.equal(await page.isVisible('.wxlegend'), true);
     assert.equal(await text(page, '#wxNote'), 'No forecast yet at mile 550 and at mile 650. ' + wxPartial.alertsNote);
     assert.match(wxPartial.alertsNote, /couldn't be checked at mile 600, between mile 800 and 880/);
     assert.equal(await text(page, '#wxSentence'), wxPartial.candidates[0].sentence);
@@ -973,7 +1008,7 @@ test('ui: weather: with the daily weather limit reached, Leave on and At stay, f
   } finally { await context.close(); }
 });
 
-test('ui: stops: with the weather on, the "Around" times and the search follow the departure picked on screen, a stop re-plan keeps it, and the added stop gets its own balloon, weather tag and time', async () => {
+test('ui: stops: with the weather on, the "Around" times and the search follow the departure picked on screen, a stop re-plan keeps it, and the added stop gets its time, and on a stormy departure its own balloon and weather tag', async () => {
   await stopFixtures();
   const wxWithStop = await weatherOver(withStop, { weather: STORMY }, { twoZones: true });
   const wed9 = Date.parse('2026-12-09T16:00:00Z'); // a new day keeps the time of day
@@ -1008,15 +1043,9 @@ test('ui: stops: with the weather on, the "Around" times and the search follow t
       assert.equal(clock, 'Mon 12:25 pm');
       const row = page.locator('.stop', { has: page.locator('.stopremove') });
       assert.equal(await row.locator('.wxclock').textContent(), clock, 'the stop\'s row has its arrival time');
-      assert.equal(await row.locator('.wxtag').textContent(), 'Clear · 40°F', 'and its weather tag');
-      assert.deepEqual(await page.locator('.stop').evaluateAll(rs => rs.map(r => r.querySelectorAll('.wxclock').length + r.querySelectorAll('.wxtag').length)), [2, 2, 2, 2, 2, 2], 'one time and one tag on every row');
-      assert.equal(await page.locator('.wxb').count(), withStop.stops.length + 2, 'a balloon for the start, the stop, each fuel stop and the end; 9:00 am is clear');
-      const boxes = await rects(page.locator('.wxb'));
-      for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) assert.ok(apart(boxes[i], boxes[j]), `balloon ${i + 1} overlaps balloon ${j + 1}`);
-      if (!phone) {
-        assert.deepEqual(await page.locator('.wxb .wxb-name').allTextContents(), ['Provo · start', 'Popular Tacos · stop', 'Gas 8 · fuel', 'Gas 8 · fuel', 'Gas 10 · fuel', 'Albany · arrive']);
-        assert.equal(await page.locator('.wxb', { hasText: 'Popular Tacos · stop' }).locator('.wxb-time').textContent(), clock, 'its own balloon, at its time');
-      }
+      // 9:00 am is clear: quiet, so a time on every row but no tags and no balloons.
+      assert.deepEqual(await page.locator('.stop').evaluateAll(rs => rs.map(r => [r.querySelectorAll('.wxclock').length, r.querySelectorAll('.wxtag').length])), withStop.stops.concat([0, 0]).map(() => [1, 0]), 'one time and no tag on every row');
+      assert.equal(await page.locator('.wxb').count(), 0, 'no balloons on a clear trip');
       // #78: leaving at 6:00 am (Now) moves it 3 hours: the sheet asks, its time on the clock where it is, as the row's; Escape
       // goes back to 9:00 am.
       assert.equal(await row.locator('.stopmine').textContent(), 'You added this');
@@ -1052,6 +1081,19 @@ test('ui: stops: with the weather on, the "Around" times and the search follow t
       await page.waitForFunction(() => window.__calls.weather.length === 4 && document.querySelector('.stopremove') && document.querySelector('#weather[data-state="ready"]'));
       assert.equal(await page.isVisible('#stopSheet'), false);
       assert.equal(await text(page, '#wxSwitch'), 'Leave Mon 9:00 am instead');
+      // Leaving 6:00 am is stormy: the added stop gets its own balloon and tag with the rest.
+      await settled(page);
+      const at6 = wxWithStop.candidates.find(c => c.departure === SIX), sp6 = at6.points.find(p => p.kind === 'stop');
+      assert.equal(at6.level, 'postpone');
+      assert.deepEqual(await page.locator('.stop').evaluateAll(rs => rs.map(r => [r.querySelectorAll('.wxclock').length, r.querySelectorAll('.wxtag').length])), withStop.stops.concat([0, 0]).map(() => [1, 1]), 'one time and one tag on every row');
+      assert.equal(await row.locator('.wxtag').textContent(), `Clear · ${sp6.tempF}°F`, 'the stop\'s own tag');
+      assert.equal(await page.locator('.wxb').count(), withStop.stops.length + 3, 'a balloon for the start, the stop, each fuel stop, the end and the snow');
+      const boxes = await rects(page.locator('.wxb'));
+      for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) assert.ok(apart(boxes[i], boxes[j]), `balloon ${i + 1} overlaps balloon ${j + 1}`);
+      if (!phone) {
+        assert.deepEqual(await page.locator('.wxb .wxb-name').allTextContents(), ['Provo · start', 'Popular Tacos · stop', 'Gas 8 · fuel', '129 mi past Gas 8', 'Gas 8 · fuel', 'Gas 10 · fuel', 'Albany · arrive']);
+        assert.equal(await page.locator('.wxb', { hasText: 'Popular Tacos · stop' }).locator('.wxb-time').textContent(), await row.locator('.wxclock').textContent(), 'its own balloon, at its row\'s time');
+      }
       await page.click('#wxSwitch');
       await page.waitForSelector('#stopSheet[open]');
       assert.deepEqual(await page.locator('.stopsheet-card').evaluateAll(cs => cs.map(c => c.innerText.split(/\n+/))), [['Popular Tacos · Town popular, ID', 'Now 12:25 pm, 3h 26m into the trip.', 'You picked it for around 12:30 pm.']]);
@@ -1211,8 +1253,8 @@ test('ui: stops: times: a trip across three zones shows each time in its own pla
     assert.deepEqual(await page.locator('.stop .wxclock').allTextContents(), want, 'rows: each in its own zone, labelled; the start\'s zone unlabelled');
     assert.equal(want[0], 'Mon 6:00 am');
     assert.equal(await text(page, '#wxWhen'), `LEAVING MON DEC 7 6:00 AM · ARRIVING ${want.at(-1).slice(4).toUpperCase()}`, 'the arrival in Eastern time, labelled');
-    assert.equal(await page.locator('.wxb', { hasText: 'Provo · start' }).locator('.wxb-time').textContent(), want[0], 'the start\'s balloon unlabelled');
-    assert.equal(await page.locator('.wxb', { hasText: 'Albany · arrive' }).locator('.wxb-time').textContent(), want.at(-1), 'the end\'s balloon labelled');
+    assert.equal(wx.candidates[0].level, 'clear');
+    assert.equal(await page.locator('.wxb').count(), 0, 'a clear trip has no balloons; its times still come from the forecast');
     // Around: the zone lines are about 12:08 pm Pacific (1:08 pm Mountain, 2:08 pm Central) and 3:09 pm Pacific (6:09 pm
     // Eastern). 11:30 and 12:30 are read in Mountain; 1:30 pm is skipped at the Mountain-Central line (the clock jumps from
     // 1:08 to 2:08), so it is left out; 6:30 pm is read in Eastern.
@@ -1418,7 +1460,7 @@ test('ui: stops: while a stop is added or removed the trip stays on screen, noth
       await page.fill('#stopQuery', 'tacos'); await page.click('#stopFind'); await page.waitForSelector('#stopResults:not([hidden])');
       await settled(page);
       const plain = await tripOnScreen(page);
-      assert.equal(plain.weather, 'ready'); assert.ok(plain.balloons > 0 && plain.map > 0, 'weather, balloons and the route are drawn');
+      assert.equal(plain.weather, 'ready'); assert.ok(plain.balloons === 0 && plain.map > 0, 'weather and the route are drawn; 9:00 am is clear, so no balloons');
 
       // Holds a re-plan open after `press`, checks the screen against `shown` while it waits, then lets it finish.
       const whilePending = async (press, busy, shown, watch, why) => {
@@ -1449,7 +1491,7 @@ test('ui: stops: while a stop is added or removed the trip stays on screen, noth
         await page.waitForFunction(n => document.querySelectorAll('#stops .stop').length === n && window.__releaseWeather, wantCount);
         await idle(page);
         await inPlace(page, at, `${why}, the trip swapped in`);
-        assert.equal(await page.locator('.stop').evaluateAll(rs => rs.filter(r => r.querySelectorAll('.wxclock').length !== 1 || r.querySelectorAll('.wxtag').length !== 1).length), 0, `${why}: each row keeps the room of its time and tag`);
+        assert.equal(await page.locator('.stop').evaluateAll(rs => rs.filter(r => r.querySelectorAll('.wxclock').length !== 1 || r.querySelectorAll('.wxtag').length !== 0).length), 0, `${why}: each row keeps the room of its time, and none for a tag on a clear trip`);
         const weatherAndBox = o => Object.fromEntries(['weather', 'when', 'sentence', 'balloons', 'box', 'results', 'where'].map(k => [k, o[k]]));
         assert.deepEqual(weatherAndBox(await tripOnScreen(page)), weatherAndBox(shown), `${why}: the weather and the stops box stay while the new forecast loads`);
         await page.evaluate(() => { const r = window.__releaseWeather; window.__releaseWeather = null; r(); });

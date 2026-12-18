@@ -18,6 +18,9 @@
 // times are in this device's zone (the start's zone comes with its forecast) and the rows' times come from the trip. With a
 // forecast, a departure that is not one of its candidates is scored by one more weatherFor call with that departure (the
 // forecasts are cached, so it asks Google nothing); the better-time button still offers only a candidate.
+// Quiet when the weather is quiet (plan 9.5), by the departure's worst level: clear all the way keeps the sentence and the
+// source line but draws no balloons, legend or row tags; some weather (or no forecast somewhere) shows the legend, and a
+// balloon and a row tag only where a point isn't clear, the start and the arrival included; postpone shows everything.
 // Hook for Stops along the way (stops.js): every draw, with a forecast or without, announces 'fuelway:departure' (detail:
 // { trip, departure, zone, zones, loading }; zone undefined: this device's; zones: each forecast point's { secondsFromStart,
 // mile, timeZone }, or null without a forecast; loading: a forecast may still come), and stops.js's re-plans carry that
@@ -66,6 +69,8 @@
   };
 
   // ---------- what a point shows ----------
+  // Everything at postpone; otherwise only where it isn't clear (so nothing on a clear trip).
+  const loud = p => state.chosen.level === 'postpone' || p.level !== 'clear';
   const condition = p => (p.level === 'unknown' ? 'No forecast yet' : p.level === 'clear' ? p.conditionWord || 'Clear' : p.condition || p.conditionWord);
   const temp = p => (p.level !== 'unknown' && p.tempF != null ? `${Math.round(p.tempF)}°F` : null);
   function iconKind(p) {
@@ -218,6 +223,7 @@
     $('wxNote').textContent = notes.join(' ');
     show('ready');
     $('wxNote').hidden = !notes.length;
+    box.querySelector('.wxlegend').hidden = chosen.level === 'clear';
 
     markRows();
     if (state.view.map && window.L) { drawRoute(); drawBalloons(); }
@@ -276,18 +282,21 @@
       if (!p || !row.el) continue;
       const time = el('div', 'wxclock', localTime(p));
       row.el.prepend(time); state.added.push(time);
-      if (state.plain) continue;
+      if (state.plain || !loud(p)) continue;
       const t = el('span', `wxtag lvl-${p.level}`, [condition(p), temp(p)].filter(Boolean).join(' · '));
       row.el.append(t); state.added.push(t);
     }
   }
 
   // A re-planned trip's rows keep the room their time and tag take until its forecast is drawn, so the page doesn't shrink.
+  // With a forecast on screen, a tag's room is kept only if it shows tags (a clear trip shows none).
   function holdRows(view) {
+    const tags = state.plain || state.chosen.points.some(loud);
     for (const row of view.rows || []) {
       if (!row.el) continue;
-      const time = el('div', 'wxclock', '…'), t = el('span', 'wxtag wxhold', '…');
-      row.el.prepend(time); row.el.append(t); state.added.push(time, t);
+      const time = el('div', 'wxclock', '…');
+      row.el.prepend(time); state.added.push(time);
+      if (tags) { const t = el('span', 'wxtag wxhold', '…'); row.el.append(t); state.added.push(t); }
     }
   }
 
@@ -330,11 +339,12 @@
     if (stretches.length) state.view.map.eachLayer(l => { if (l instanceof L.CircleMarker) l.bringToFront(); });
   }
 
-  // One balloon over the start, each fuel stop, each extra stop and the destination, plus the worst moment when it is somewhere else.
+  // One balloon over the start, each fuel stop, each extra stop and the destination, plus the worst moment when it is
+  // somewhere else; below postpone, only those that aren't clear.
   function drawBalloons() {
     const points = state.chosen.points;
     const worst = state.chosen.level === 'clear' ? null : points.find(p => p.level === state.chosen.level);
-    const shown = points.filter(p => BALLOON_KINDS.includes(p.kind) || p === worst);
+    const shown = points.filter(p => (BALLOON_KINDS.includes(p.kind) || p === worst) && loud(p));
     state.balloons = shown.map(p => {
       const b = el('div', `wxb lvl-${p.level}`);
       const words = el('div', 'wxb-words');
