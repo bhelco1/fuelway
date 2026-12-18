@@ -8,8 +8,8 @@
 // { trip, departure }); with weather off it uses the trip's departure, or else the moment the trip was planned.
 // openAt is a copy of core hours.js, so this file stays removable on its own.
 // Find an open station: a fuel stop row closed when you get there also has a button that re-plans the trip once for that
-// departure (app.js's 'fuelway:replan', detail { departure }, marked fresh so it is not a recent trip planned for another
-// departure); the planner then passes over stations closed on arrival. A row still closed after that, for the same departure,
+// departure (app.js's 'fuelway:replan', detail { departure }; with this switch on, app.js reuses a recent trip only for the
+// same departure); the planner then passes over stations closed on arrival. A row still closed after that, for the same departure,
 // says "· no open station nearby" and has no button. A food stop's fill-up gets no button: its station is chosen without hours.
 // With the openHours switch off nothing is drawn.
 (() => {
@@ -83,9 +83,7 @@
     if (!trip || asked !== null) return;
     asked = departure();
     document.querySelectorAll('.stop .openfind').forEach(b => { b.disabled = true; });
-    const ask = new CustomEvent('fuelway:replan', { detail: { departure: new Date(asked).toISOString() } });
-    ask.fresh = true;
-    document.dispatchEvent(ask);
+    document.dispatchEvent(new CustomEvent('fuelway:replan', { detail: { departure: new Date(asked).toISOString() } }));
   }
 
   // ---------- events ----------
