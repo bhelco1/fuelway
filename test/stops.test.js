@@ -14,7 +14,7 @@ const { INPUT, MPH, CONSISTENT_MILES, fakeGoogle, fakeDrive } = require('./fake-
 const DEPART = '2026-12-07T09:00:00-07:00'; // a Monday, Mountain time
 const departMs = Date.parse(DEPART);
 const atSeconds = s => departMs + s * 1000;
-const updateTime = '2026-12-01T00:00:00Z';
+const updateTime = new Date().toISOString();
 let planned;
 const trip = async () => (planned = planned || await planFullTrip(INPUT, { apiKey: 'k', fetchImpl: fakeGoogle({ updateTime }).fetchImpl }));
 const RECORD = ['id', 'name', 'address', 'lat', 'lng', 'minutes', 'driveMeters', 'driveSeconds', 'backMeters', 'backSeconds', 'detourMeters', 'detourSeconds'];
