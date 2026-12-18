@@ -49,17 +49,20 @@
       "id": "9",
       "name": "For drivers who wing it",
       "status": "done"
+    },
+    {
+      "id": "10",
+      "name": "Places you can trust: pick places as you type, swap start and destination",
+      "status": "active"
     }
   ],
-  "now": "Phase 9 done overnight: saved cars, what you saved, open when you get there, quiet weather, Google-style place cards (127 tests). New builds from 4a4295a.",
+  "now": "Building 10.1: pick places as you type, and swap start and destination. Phase 9 done and tried by Bobby on desktop and phone.",
   "next": [
-    "Bobby: try the new builds on a real trip",
+    "Merge 10.1 after review, then new builds",
     "Finish C4 with Bobby, then D1r: share the builds",
-    "Later: live trip mode (designed, saved); gas-desert warnings (documented)"
+    "Later: bug #100 (weather every 50 mi), live trip mode, gas-desert warnings"
   ],
   "waitingOnBobby": [
-    "Try the 4a4295a builds (Mac, Windows, APK) on a real trip",
-    "Decide: move \"What you saved\" under the cost card?",
-    "Decide: offer a re-plan when a later departure leaves a closed fuel stop?"
+    "Decide: on a clear trip, add a temperature line under \"Dry roads the whole way\"?"
   ]
 }
